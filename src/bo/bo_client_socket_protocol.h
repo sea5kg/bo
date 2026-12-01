@@ -2,32 +2,57 @@
 
 #include <string>
 
-#include "bo_utils.h"
+#include "bo_config.h"
+#include "bo_socket.h"
 
+namespace bo {
+
+// The client side of the protocol of bo (see docs/PROTOCOL.md).
+// Connection problems are fatal: fatal() is called.
+// The constructor connects, reads the welcome message and, when the server offers it,
+// switches the connection to TLS (checking the pinned fingerprint) and authenticates
 class BoClientSocketProtocol {
 public:
-    BoClientSocketProtocol(const std::string &host, int port, int timeout = 15);
-    ~BoClientSocketProtocol();
+  // homeDir: BO_HOME, for the identity of this machine (id.crt / id.key, shown to a server
+  // that asks for a client certificate) and for known_hosts. timeoutSec: the send/receive
+  // inactivity timeout (<= 0: no timeout)
+  BoClientSocketProtocol(const ServerConfig &server, const std::string &homeDir, int timeoutSec);
+  ~BoClientSocketProtocol();
+  BoClientSocketProtocol(const BoClientSocketProtocol &) = delete;
+  BoClientSocketProtocol &operator=(const BoClientSocketProtocol &) = delete;
+  BoClientSocketProtocol(BoClientSocketProtocol &&other) noexcept;
+  BoClientSocketProtocol &operator=(BoClientSocketProtocol &&other) noexcept;
 
-    BoClientSocketProtocol(const BoClientSocketProtocol &) = delete;
-    BoClientSocketProtocol &operator=(const BoClientSocketProtocol &) = delete;
+  const std::string &welcome() const {
+    return m_welcome;
+  }
 
-    BoClientSocketProtocol(BoClientSocketProtocol &&other) noexcept;
-    BoClientSocketProtocol &operator=(BoClientSocketProtocol &&other) noexcept;
+  void sendParam(const std::string &name, const std::string &value);
+  void sendParam(const std::string &name, long long value);
 
-    void send_param(const std::string &name, const std::string &value);
-    std::string action_request();
-    bool output_request();
-    void send_file(const std::string &filepath);
+  // The next action of the server ("ACTIONS_COMPLETED", "ACTION_..." or "" if the connection is lost)
+  std::string actionRequest();
+
+  // Reads the next part of the output of a remote command. Returns true while the output continues
+  bool outputRequest();
+
+  // The exit status of the last remote command or -1 if it is unknown
+  int lastExitStatus() const {
+    return m_lastExitStatus;
+  }
+
+  void sendFile(const std::string &filepath);
 
 private:
-    std::string host_;
-    int         port_;
-    int         timeout_;
+  std::string readReply(size_t maxSize);
+  void startTls(const ServerConfig &server);
+  void authenticate(const ServerConfig &server);
 
-#ifdef _WIN32
-    SOCKET sock_ = INVALID_SOCKET;
-#else
-    int    sock_ = -1;
-#endif
+  Socket m_socket;
+  std::string m_welcome;
+  std::string m_homeDir;
+  bool m_clientCertificateAnnounced;
+  int m_lastExitStatus;
 };
+
+} // namespace bo

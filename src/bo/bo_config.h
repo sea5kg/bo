@@ -1,98 +1,66 @@
 #pragma once
 
+#include <string>
+#include <utility>
+#include <vector>
+
 #include "bo_global.h"
-#include <filesystem>
-#include <sstream>
+#include "bo_yaml.h"
+
+namespace bo {
 
 struct ServerConfig {
   std::string host = "127.0.0.1";
-  int port = bo::DEFAULT_PORT;
+  int port = DEFAULT_PORT;
   std::string target_dir;
   std::string cache_path;
+  std::string tls = "auto";    // "off": never switch to TLS (if the server offers it)
+  std::string tls_fingerprint; // the expected SHA-256 of the server certificate (pinning)
+  std::string auth_token;      // the token of BO_AUTH_TOKEN of the server
 };
 
-struct WorkdirConfig {
-  std::string workdir;
-  ServerConfig server; // base
-  std::map<std::string, std::vector<std::string>> commands;
-};
+typedef std::vector<std::pair<std::string, std::vector<std::string>>> CommandsConfig;
 
+// The config of bo (BO_HOME/config.yml): a YAML file, the keys of workdirs are quoted
 class BoConfig {
 public:
-  std::string config_path;
-  std::string bo_home_config_dir;
-  std::vector<WorkdirConfig> workdirs;
+  // Uses BO_HOME (or $HOME/.bo-by-sea5kg), creates the directory and loads config.yml.
+  // Calls fatal() if the directory can not be created or the file can not be parsed
+  void init();
 
-  void init() {
-    const char *bo_home = std::getenv("BO_HOME");
-    // std::cout << "bo_home: " << bo_home << std::endl;
-    if (bo_home) {
-      bo_home_config_dir = std::string(bo_home);
-    } else {
-      std::cout << "env.BO_HOME not found " << std::endl;
-      const char *home = std::getenv("HOME");
-      bo_home_config_dir = std::string(home ? home : ".") + "/.bo-by-sea5kg";
-    }
-    std::cout << "bo_home_config_dir " << bo_home_config_dir << std::endl;
-    std::filesystem::create_directories(bo_home_config_dir);
-    config_path = bo_home_config_dir + "/config.yml";
-    load();
+  const std::string &homeDir() const {
+    return m_homeDir;
+  }
+  const std::string &filePath() const {
+    return m_filePath;
   }
 
-  void load() {
-    workdirs.clear();
-    std::ifstream f(config_path);
-    if (!f)
-      return;
-    std::string line;
-    WorkdirConfig cur;
-    bool in_workdir = false;
-    while (std::getline(f, line)) {
-      line = bo::trim(line);
-      if (line.empty())
-        continue;
-      if (line.rfind("workdir:", 0) == 0) {
-        if (in_workdir)
-          workdirs.push_back(cur);
-        cur = WorkdirConfig{};
-        cur.workdir = bo::trim(line.substr(8));
-        in_workdir = true;
-      } else if (line.rfind("host:", 0) == 0) {
-        cur.server.host = bo::trim(line.substr(5));
-      } else if (line.rfind("port:", 0) == 0) {
-        cur.server.port = std::stoi(bo::trim(line.substr(5)));
-      } else if (line.rfind("target_dir:", 0) == 0) {
-        cur.server.target_dir = bo::trim(line.substr(11));
-      } else if (line.rfind("cache_path:", 0) == 0) {
-        cur.server.cache_path = bo::trim(line.substr(11));
-      }
-    }
-    if (in_workdir)
-      workdirs.push_back(cur);
-  }
+  // The registered directories in the order of the file
+  std::vector<std::string> workdirs() const;
+  bool hasWorkdir(const std::string &workdir) const;
 
-  void save() {
-    std::ofstream f(config_path);
-    for (const auto &w : workdirs) {
-      f << "workdir: " << w.workdir << "\n";
-      f << "host: " << w.server.host << "\n";
-      f << "port: " << w.server.port << "\n";
-      f << "target_dir: " << w.server.target_dir << "\n";
-      f << "cache_path: " << w.server.cache_path << "\n";
-    }
-  }
+  // The registered directory of a project: dir itself or the nearest parent that is registered
+  bool findWorkdir(const std::string &dir, std::string &workdir) const;
 
-  WorkdirConfig *find(const std::string &dir) {
-    for (auto &w : workdirs)
-      if (dir.rfind(w.workdir, 0) == 0)
-        return &w;
-    return nullptr;
-  }
+  std::vector<std::string> serverNames(const std::string &workdir) const;
+  bool getServer(const std::string &workdir, const std::string &name, ServerConfig &server) const;
 
-  WorkdirConfig *find_exact(const std::string &dir) {
-    for (auto &w : workdirs)
-      if (w.workdir == dir)
-        return &w;
-    return nullptr;
-  }
+  void addWorkdir(const std::string &workdir, const ServerConfig &server);
+  void removeWorkdir(const std::string &workdir);
+
+  CommandsConfig commands(const std::string &workdir) const;
+  void setCommands(const std::string &workdir, const CommandsConfig &commands);
+
+  bool save(std::string &error);
+
+private:
+  YamlValue *workdirsNode();
+  YamlValue *workdirNode(const std::string &workdir);
+  const YamlValue *workdirNode(const std::string &workdir) const;
+
+  std::string m_homeDir;
+  std::string m_filePath;
+  YamlValue m_root;
 };
+
+} // namespace bo

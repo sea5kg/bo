@@ -128,13 +128,34 @@
         <BCC_UseClassicCompiler>false</BCC_UseClassicCompiler>
     </PropertyGroup>
     <ItemGroup>
+        <CppCompile Include="src\bo\bo_client.cpp">
+            <BuildOrder>1</BuildOrder>
+        </CppCompile>
         <CppCompile Include="src\bo\bo_client_socket_protocol.cpp">
+            <BuildOrder>1</BuildOrder>
+        </CppCompile>
+        <CppCompile Include="src\bo\bo_config.cpp">
+            <BuildOrder>1</BuildOrder>
+        </CppCompile>
+        <CppCompile Include="src\bo\bo_files_cache.cpp">
+            <BuildOrder>1</BuildOrder>
+        </CppCompile>
+        <CppCompile Include="src\bo\bo_process.cpp">
+            <BuildOrder>1</BuildOrder>
+        </CppCompile>
+        <CppCompile Include="src\bo\bo_socket.cpp">
             <BuildOrder>1</BuildOrder>
         </CppCompile>
         <CppCompile Include="src\bo\bo_utils.cpp">
             <BuildOrder>1</BuildOrder>
         </CppCompile>
         <CppCompile Include="src\bo\bo_server.cpp">
+            <BuildOrder>1</BuildOrder>
+        </CppCompile>
+        <CppCompile Include="src\bo\bo_tls.cpp">
+            <BuildOrder>1</BuildOrder>
+        </CppCompile>
+        <CppCompile Include="src\bo\bo_yaml.cpp">
             <BuildOrder>1</BuildOrder>
         </CppCompile>
         <CppCompile Include="src\third_party\md5\md5.cpp">

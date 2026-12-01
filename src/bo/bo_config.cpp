@@ -1,0 +1,230 @@
+#include "bo_config.h"
+
+#include <filesystem>
+
+#include "bo_utils.h"
+
+namespace fs = std::filesystem;
+
+namespace bo {
+
+namespace {
+
+// The home directory of the user: $HOME on posix, %USERPROFILE% (or %HOMEDRIVE%%HOMEPATH%) on windows
+std::string homeDirectory() {
+#ifdef _WIN32
+  std::string home = envVar("USERPROFILE");
+  if (home.empty()) {
+    home = envVar("HOMEDRIVE") + envVar("HOMEPATH");
+  }
+  return home.empty() ? "." : home;
+#else
+  return envVar("HOME");
+#endif
+}
+
+std::string scalarText(const YamlValue *value, const std::string &defaultValue) {
+  return value != nullptr && value->isScalar() ? value->scalar : defaultValue;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------
+// load / save
+
+void BoConfig::init() {
+  std::string env = trim(envVar("BO_HOME"));
+  if (!env.empty()) {
+    std::string expanded = env;
+    if (!expanded.empty() && expanded[0] == '~') {
+      expanded = homeDirectory() + expanded.substr(1);
+    }
+    std::string normalized = fs::path(expanded).lexically_normal().string();
+    if (isFile(normalized)) {
+      // BO_HOME points to a file (e.g. the config itself): use its directory
+      std::string parent = fs::path(normalized).parent_path().string();
+      m_homeDir = parent.empty() ? normalized : parent;
+    } else {
+      m_homeDir = normalized; // a directory: existing, or created below
+    }
+  } else {
+    m_homeDir = (fs::path(homeDirectory()) / ".bo-by-sea5kg").string();
+  }
+  if (!isDir(m_homeDir) && !makeDirs(m_homeDir)) {
+    fatal(1, "Could not create directory: '" + m_homeDir + "'");
+  }
+  m_filePath = (fs::path(m_homeDir) / "config.yml").string();
+
+  std::string content;
+  bool isNew = false;
+  if (readFile(m_filePath, content)) {
+    std::string error;
+    if (!yamlParse(content, m_root, error) || !m_root.isMap()) {
+      fatal(2, "Problem with reading config, description: " + (error.empty() ? "config must be a mapping" : error));
+    }
+  } else {
+    isNew = true;
+    m_root = YamlValue::makeMap();
+  }
+  if (m_root.find("workdirs") == nullptr || !m_root.find("workdirs")->isMap()) {
+    m_root.set("workdirs", YamlValue::makeMap());
+  }
+  if (isNew) {
+    std::string error;
+    if (!save(error)) {
+      fatal(1, error);
+    }
+  }
+}
+
+bool BoConfig::save(std::string &error) {
+  m_root.set("bo_version", YamlValue::makeString(WSJCPP_APP_VERSION));
+  if (!writeFile(m_filePath, yamlToString(m_root))) {
+    error = "Could not write the config file " + m_filePath;
+    return false;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------------
+// workdirs
+
+YamlValue *BoConfig::workdirsNode() {
+  return m_root.find("workdirs");
+}
+
+YamlValue *BoConfig::workdirNode(const std::string &workdir) {
+  YamlValue *workdirs = workdirsNode();
+  return workdirs != nullptr ? workdirs->find(workdir) : nullptr;
+}
+
+const YamlValue *BoConfig::workdirNode(const std::string &workdir) const {
+  const YamlValue *workdirs = m_root.find("workdirs");
+  return workdirs != nullptr ? workdirs->find(workdir) : nullptr;
+}
+
+std::vector<std::string> BoConfig::workdirs() const {
+  std::vector<std::string> result;
+  const YamlValue *workdirs = m_root.find("workdirs");
+  if (workdirs == nullptr) {
+    return result;
+  }
+  for (const auto &item : workdirs->map) {
+    result.push_back(item.first);
+  }
+  return result;
+}
+
+bool BoConfig::hasWorkdir(const std::string &workdir) const {
+  const YamlValue *workdirs = m_root.find("workdirs");
+  return workdirs != nullptr && workdirs->find(workdir) != nullptr;
+}
+
+bool BoConfig::findWorkdir(const std::string &dir, std::string &workdir) const {
+  fs::path current(dir);
+  for (;;) {
+    std::string candidate = current.string();
+    if (hasWorkdir(candidate)) {
+      workdir = candidate;
+      return true;
+    }
+    if (!current.has_parent_path() || current.parent_path() == current) {
+      return false;
+    }
+    current = current.parent_path();
+  }
+}
+
+// ---------------------------------------------------------------------
+// servers
+
+std::vector<std::string> BoConfig::serverNames(const std::string &workdir) const {
+  std::vector<std::string> result;
+  const YamlValue *node = workdirNode(workdir);
+  const YamlValue *servers = node != nullptr ? node->find("servers") : nullptr;
+  if (servers == nullptr || !servers->isMap()) {
+    return result;
+  }
+  for (const auto &item : servers->map) {
+    result.push_back(item.first);
+  }
+  return result;
+}
+
+bool BoConfig::getServer(const std::string &workdir, const std::string &name, ServerConfig &server) const {
+  const YamlValue *node = workdirNode(workdir);
+  const YamlValue *servers = node != nullptr ? node->find("servers") : nullptr;
+  const YamlValue *item = servers != nullptr ? servers->find(name) : nullptr;
+  if (item == nullptr || !item->isMap()) {
+    return false;
+  }
+  server.host = scalarText(item->find("host"), "127.0.0.1");
+  long long port = DEFAULT_PORT;
+  const YamlValue *portNode = item->find("port");
+  if (portNode != nullptr && !portNode->toLongLong(port)) {
+    port = DEFAULT_PORT;
+  }
+  server.port = static_cast<int>(port);
+  server.target_dir = scalarText(item->find("target_dir"), "");
+  server.cache_path = scalarText(item->find("cache_path"), "");
+  server.tls = scalarText(item->find("tls"), "auto");
+  server.tls_fingerprint = toLower(trim(scalarText(item->find("tls_fingerprint"), "")));
+  server.auth_token = trim(scalarText(item->find("auth_token"), ""));
+  return true;
+}
+
+// ---------------------------------------------------------------------
+// modifications
+
+void BoConfig::addWorkdir(const std::string &workdir, const ServerConfig &server) {
+  YamlValue serverNode = YamlValue::makeMap();
+  serverNode.set("host", YamlValue::makeString(server.host));
+  serverNode.set("port", YamlValue::makeNumber(server.port));
+  serverNode.set("target_dir", YamlValue::makeString(server.target_dir));
+  serverNode.set("cache_path", YamlValue::makeString(server.cache_path));
+  YamlValue servers = YamlValue::makeMap();
+  servers.set("base", serverNode);
+  YamlValue node = YamlValue::makeMap();
+  node.set("servers", servers);
+  workdirsNode()->set(workdir, node);
+}
+
+void BoConfig::removeWorkdir(const std::string &workdir) {
+  YamlValue *workdirs = workdirsNode();
+  if (workdirs != nullptr) {
+    workdirs->remove(workdir);
+  }
+}
+
+CommandsConfig BoConfig::commands(const std::string &workdir) const {
+  CommandsConfig result;
+  const YamlValue *node = workdirNode(workdir);
+  const YamlValue *commands = node != nullptr ? node->find("commands") : nullptr;
+  if (commands == nullptr || !commands->isMap()) {
+    return result;
+  }
+  for (const auto &item : commands->map) {
+    std::vector<std::string> lines;
+    for (const YamlValue &line : item.second.seq) {
+      if (line.isScalar()) {
+        lines.push_back(line.scalar);
+      }
+    }
+    result.push_back(std::make_pair(item.first, lines));
+  }
+  return result;
+}
+
+void BoConfig::setCommands(const std::string &workdir, const CommandsConfig &commands) {
+  YamlValue node = YamlValue::makeMap();
+  for (const auto &item : commands) {
+    YamlValue lines = YamlValue::makeSequence();
+    for (const std::string &line : item.second) {
+      lines.seq.push_back(YamlValue::makeString(line));
+    }
+    node.set(item.first, lines);
+  }
+  workdirNode(workdir)->set("commands", node);
+}
+
+} // namespace bo

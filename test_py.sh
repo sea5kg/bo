@@ -15,14 +15,23 @@ check_ret() {
     fi
 }
 
-python3 -m pylint bo.py
-check_ret $? "pylint bo.py"
+BO_BIN="$(pwd)/bo"
+if [ ! -x "$BO_BIN" ]; then
+    echo "!!! $BO_BIN not found: build it first with ./build_simple.sh"
+    exit 1
+fi
 
-python3 -m pycodestyle --max-line-length=100 bo.py
-check_ret $? "pycodestyle bo.py"
+for py_file in tests/bo_test_utils.py tests/test_bo_sync.py tests/test_bo_remote.py tests/test_bo_protocol.py tests/test_bo_tls.py; do
+    python3 -m pylint $py_file
+    check_ret $? "pylint $py_file"
 
-python3 -m pylint tests/test_bo_sync.py
-check_ret $? "pylint tests/test_bo_sync.py"
+    python3 -m pycodestyle --max-line-length=100 $py_file
+    check_ret $? "pycodestyle $py_file"
+done
 
-python3 -m pycodestyle --max-line-length=100 tests/test_bo_sync.py
-check_ret $? "pycodestyle tests/test_bo_sync.py"
+export BO_TEST_CLIENT="$BO_BIN"
+export BO_TEST_SERVER="$BO_BIN"
+for test_file in tests/test_bo_sync.py tests/test_bo_remote.py tests/test_bo_protocol.py tests/test_bo_tls.py; do
+    python3 $test_file
+    check_ret $? "$test_file"
+done

@@ -1,0 +1,200 @@
+#include "bo_files_cache.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <iostream>
+#include <set>
+
+#include "bo_utils.h"
+#include "bo_yaml.h"
+
+namespace bo {
+
+namespace {
+
+std::string scalarText(const YamlValue *value, const std::string &defaultValue) {
+  return value != nullptr && value->isScalar() ? value->scalar : defaultValue;
+}
+
+long long scalarNumber(const YamlValue *value, long long defaultValue) {
+  long long result = defaultValue;
+  if (value != nullptr) {
+    value->toLongLong(result);
+  }
+  return result;
+}
+
+std::string formatLastModify(long long seconds, long long nanoseconds) {
+  char buf[64];
+  std::snprintf(buf, sizeof(buf), "%lld.%07lld", seconds, nanoseconds / 100);
+  return std::string(buf);
+}
+
+} // namespace
+
+BoFilesCache::BoFilesCache(const std::string &cachePath) {
+  // config.yml files written long ago point to a ".sqlite" cache (the old python
+  // version): the cache of bo gets its own name unless the path is already a ".yml" file
+  m_cachePath =
+    cachePath.size() > 4 && cachePath.compare(cachePath.size() - 4, 4, ".yml") == 0 ? cachePath : cachePath + ".yml";
+}
+
+// ---------------------------------------------------------------------
+// load / save
+
+void BoFilesCache::load() {
+  std::string content;
+  if (!readFile(m_cachePath, content)) {
+    return;
+  }
+  YamlValue root;
+  std::string error;
+  if (!yamlParse(content, root, error) || !root.isMap()) {
+    fatal(601, "Could not read the cache file " + m_cachePath + ": " + error);
+  }
+  for (const auto &item : root.map) {
+    const YamlValue *info = &item.second;
+    FileInfo file;
+    file.required_sync = scalarText(info->find("required_sync"), "NONE");
+    file.md5 = scalarText(info->find("md5"), "");
+    file.size = scalarNumber(info->find("size"), 0);
+    const YamlValue *mtime = info->find("last_modify");
+    double modifyTime = 0.0;
+    if (mtime != nullptr && mtime->isScalar()) {
+      modifyTime = std::atof(mtime->scalar.c_str());
+    }
+    double seconds = 0;
+    double fraction = std::modf(modifyTime, &seconds);
+    file.lastModifySec = static_cast<long long>(seconds);
+    file.lastModifyNs = static_cast<long long>(fraction * 1000000000.0);
+    file.version = static_cast<int>(scalarNumber(info->find("version"), 0));
+    m_files[item.first] = file;
+  }
+}
+
+bool BoFilesCache::save() const {
+  YamlValue root = YamlValue::makeMap();
+  for (const auto &item : m_files) {
+    const FileInfo &info = item.second;
+    YamlValue node = YamlValue::makeMap();
+    node.set("required_sync", YamlValue::makeString(info.required_sync));
+    node.set("md5", YamlValue::makeString(info.md5));
+    node.set("size", YamlValue::makeNumber(info.size));
+    YamlValue lastModify;
+    lastModify.scalar = formatLastModify(info.lastModifySec, info.lastModifyNs);
+    node.set("last_modify", lastModify);
+    node.set("version", YamlValue::makeNumber(info.version));
+    root.set(item.first, node);
+  }
+  return writeFile(m_cachePath, yamlToString(root));
+}
+
+// ---------------------------------------------------------------------
+// rescan
+
+int BoFilesCache::rescan(const std::string &workdir, bool forceUpdate) {
+  std::cout << "Scanning files...\n" << std::flush;
+  std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+
+  std::vector<std::string> current = listFilesRecursive(workdir);
+  std::sort(current.begin(), current.end());
+  std::set<std::string> currentSet(current.begin(), current.end());
+  int changes = 0;
+  for (const std::string &rel : current) {
+    std::string full = (std::filesystem::path(workdir) / rel).string();
+    auto it = m_files.find(rel);
+    long long sec = 0;
+    long long ns = 0;
+    if (!fileMtime(full, sec, ns)) {
+      continue; // disappeared or not readable
+    }
+    if (it == m_files.end()) {
+      FileInfo info;
+      info.required_sync = "UPDATE";
+      md5_of_file(full, info.md5);
+      fileSize(full, info.size);
+      info.lastModifySec = sec;
+      info.lastModifyNs = ns;
+      info.version = 0;
+      m_files[rel] = info;
+      changes++;
+    } else if (sec != it->second.lastModifySec || ns != it->second.lastModifyNs) {
+      it->second.required_sync = "UPDATE";
+      md5_of_file(full, it->second.md5);
+      fileSize(full, it->second.size);
+      it->second.lastModifySec = sec;
+      it->second.lastModifyNs = ns;
+      it->second.version++;
+      changes++;
+    } else if (forceUpdate) {
+      it->second.required_sync = "UPDATE";
+      it->second.version++;
+      changes++;
+    }
+  }
+  for (auto &item : m_files) {
+    if (currentSet.find(item.first) == currentSet.end()) {
+      if (item.second.required_sync != "DELETE") {
+        changes++; // a deleted (not synced yet) file is counted only once
+      }
+      item.second.required_sync = "DELETE";
+      item.second.version++;
+    }
+  }
+
+  double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  std::cout << "Done. Found all files: " << current.size() << ". \n"
+            << "   Changes:  " << changes << " , Elapsed " << elapsed << "sec\n";
+  return changes;
+}
+
+// ---------------------------------------------------------------------
+// snapshot
+
+std::string BoFilesCache::snapshot() const {
+  YamlValue root = YamlValue::makeMap();
+  for (const auto &item : m_files) {
+    const FileInfo &info = item.second;
+    if (info.required_sync == "NONE") {
+      continue;
+    }
+    YamlValue node = YamlValue::makeMap();
+    YamlValue lastModify;
+    lastModify.scalar = formatLastModify(info.lastModifySec, info.lastModifyNs);
+    node.set("last_modify", lastModify);
+    node.set("last_modify_formatted", YamlValue::makeString(formatCtime(info.lastModifySec)));
+    node.set("md5", YamlValue::makeString(info.md5));
+    node.set("required_sync", YamlValue::makeString(info.required_sync));
+    node.set("size", YamlValue::makeNumber(info.size));
+    node.set("version", YamlValue::makeNumber(info.version));
+    root.set(item.first, node);
+  }
+  return yamlToString(root);
+}
+
+int BoFilesCache::numberOfFilesToUpdate() const {
+  int count = 0;
+  for (const auto &item : m_files) {
+    if (item.second.required_sync != "NONE") {
+      count++;
+    }
+  }
+  return count;
+}
+
+void BoFilesCache::remove(const std::string &file) {
+  m_files.erase(file);
+}
+
+void BoFilesCache::markSynced(const std::string &file) {
+  auto it = m_files.find(file);
+  if (it != m_files.end()) {
+    it->second.required_sync = "NONE";
+    it->second.version++;
+  }
+}
+
+} // namespace bo

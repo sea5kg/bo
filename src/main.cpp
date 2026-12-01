@@ -1,470 +1,398 @@
-// bo.cpp
-// Аналог утилиты "bo" на C++17
-// Компиляция: g++ -std=c++17 -O2 -pthread bo.cpp -o bo -lssl -lcrypto
-
-#ifdef _WIN32
-#include <tchar.h>
-#endif
-
 #include <algorithm>
-#include <cerrno>
-#include <cstring>
-#include <ctime>
-#include <fstream>
+#include <csignal>
+#include <filesystem>
 #include <iostream>
-#include <map>
-#include <memory>
-#include <regex>
-#include <sstream>
 #include <string>
-#include <thread>
 #include <vector>
 
-#include <sys/stat.h>
-
-#include "bo/bo_client_socket_protocol.h"
-#include "bo/bo_utils.h"
-#include "bo/bo_server.h"
+#include "bo/bo_client.h"
 #include "bo/bo_config.h"
+#include "bo/bo_server.h"
+#include "bo/bo_tls.h"
+#include "bo/bo_utils.h"
+#include "bo_global.h"
 
 namespace fs = std::filesystem;
 
+namespace {
 
+const std::vector<std::string> RESERVED_SUBCOMMANDS = {"config", "sync", "server", "remote"};
 
-std::vector<std::string> get_all_files(const fs::path &startdir) {
-  std::vector<std::string> result;
-  for (auto it = fs::recursive_directory_iterator(
-           startdir, fs::directory_options::skip_permission_denied);
-       it != fs::recursive_directory_iterator(); ++it) {
-    const auto &p = it->path();
-    if (it->is_directory() && p.filename() == ".git") {
-      it.disable_recursion_pending();
-      continue;
-    }
-    if (it->is_regular_file()) {
-      result.push_back(fs::relative(p, startdir).generic_string());
-    }
-  }
-  return result;
-}
-
-struct FileInfo {
-  std::string required_sync = "NONE"; // NONE / UPDATE / DELETE
-  std::string md5;
-  long long size = 0;
-  long long last_modify = 0;
-  int version = 0;
-};
-
-class FilesCache {
+class ArgsParser {
 public:
-  FilesCache(const std::string &cache_path)
-      : cache_path_(cache_path),
-        cache_path_to_update_(cache_path.substr(0, cache_path.size() - 4) +
-                              "_to_update.yml") {
-    load();
+  ArgsParser(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) {
+      m_args.push_back(argv[i]);
+    }
   }
 
-  bool has(const std::string &file) const { return files_.count(file) > 0; }
-
-  void add(const std::string &file, const fs::path &fullpath) {
-    FileInfo info;
-    info.required_sync = "UPDATE";
-    info.md5 = bo::md5_by_file(fullpath.string());
-    info.size = static_cast<long long>(fs::file_size(fullpath));
-    auto ftime = fs::last_write_time(fullpath);
-    info.last_modify =
-        static_cast<long long>(std::chrono::duration_cast<std::chrono::seconds>(
-                                   ftime.time_since_epoch())
-                                   .count());
-    files_[file] = info;
+  bool empty() const {
+    return m_args.empty();
   }
 
-  void update(const std::string &file, const std::string &sync) {
-    auto &info = files_[file];
-    if (!sync.empty())
-      info.required_sync = sync;
-    info.version++;
+  std::string getArg(size_t idx) const {
+    return idx < m_args.size() ? m_args[idx] : "";
   }
 
-  void remove(const std::string &file) { files_.erase(file); }
-
-  const std::map<std::string, FileInfo> &files() const { return files_; }
-  std::map<std::string, FileInfo> &files() { return files_; }
-
-  std::string cache_path() const { return cache_path_; }
-  std::string cache_path_to_update() const { return cache_path_to_update_; }
-
-  int number_of_files_to_update() const {
-    int n = 0;
-    for (const auto &[_, i] : files_)
-      if (i.required_sync != "NONE")
-        ++n;
-    return n;
-  }
-
-  void rescan(const fs::path &workdir, bool force_update) {
-    std::cout << "Scanning files...\n";
-    auto start = std::chrono::steady_clock::now();
-
-    auto current = get_all_files(workdir);
-    std::map<std::string, bool> current_set;
-    for (const auto &f : current)
-      current_set[f] = true;
-
-    int changes = 0;
-    for (const auto &rel : current) {
-      fs::path full = workdir / rel;
-      if (!has(rel)) {
-        add(rel, full);
-        ++changes;
-      } else {
-        auto &info = files_[rel];
-        auto mtime = static_cast<long long>(
-            std::chrono::duration_cast<std::chrono::seconds>(
-                fs::last_write_time(full).time_since_epoch())
-                .count());
-        if (mtime != info.last_modify) {
-          info.required_sync = "UPDATE";
-          info.md5 = bo::md5_by_file(full.string());
-          info.size = static_cast<long long>(fs::file_size(full));
-          info.last_modify = mtime;
-          ++changes;
-        }
-        if (force_update) {
-          info.required_sync = "UPDATE";
-          ++changes;
+  bool hasArg(const std::vector<std::string> &names) const {
+    for (const std::string &arg : m_args) {
+      for (const std::string &name : names) {
+        if (arg == name) {
+          return true;
         }
       }
     }
-    for (auto &[file, info] : files_) {
-      if (!current_set.count(file)) {
-        info.required_sync = "DELETE";
-        ++changes;
-      }
-    }
-
-    auto end = std::chrono::steady_clock::now();
-    double sec = std::chrono::duration<double>(end - start).count();
-    std::cout << "Done. Found all files: " << current.size()
-              << ". Changes: " << changes << ", Elapsed " << sec << " sec\n";
+    return false;
   }
 
-  void save() {
-    write_file(cache_path_, false);
-    write_file(cache_path_to_update_, true);
+  std::vector<std::string> after(size_t idx) const {
+    std::vector<std::string> result;
+    for (size_t i = idx; i < m_args.size(); i++) {
+      result.push_back(m_args[i]);
+    }
+    return result;
   }
 
 private:
-  std::map<std::string, FileInfo> files_;
-  std::string cache_path_;
-  std::string cache_path_to_update_;
-
-  // Простейший формат: file|required_sync|md5|size|last_modify
-  void load() {
-    std::ifstream f(cache_path_);
-    if (!f)
-      return;
-    std::string line;
-    while (std::getline(f, line)) {
-      if (line.empty())
-        continue;
-      std::istringstream ss(line);
-      std::string file, sync, md5, size, lm;
-      std::getline(ss, file, '|');
-      std::getline(ss, sync, '|');
-      std::getline(ss, md5, '|');
-      std::getline(ss, size, '|');
-      std::getline(ss, lm, '|');
-      FileInfo info;
-      info.required_sync = sync.empty() ? "NONE" : sync;
-      info.md5 = md5;
-      info.size = size.empty() ? 0 : std::stoll(size);
-      info.last_modify = lm.empty() ? 0 : std::stoll(lm);
-      files_[file] = info;
-    }
-  }
-
-  void write_file(const std::string &path, bool only_updates) {
-    std::ofstream f(path);
-    if (!f)
-      return;
-    for (const auto &[file, info] : files_) {
-      if (only_updates && info.required_sync == "NONE")
-        continue;
-      f << file << '|' << info.required_sync << '|' << info.md5 << '|'
-        << info.size << '|' << info.last_modify << '\n';
-    }
-  }
+  std::vector<std::string> m_args;
 };
 
-class BoClientSocketHandler {
-public:
-  BoClientSocketHandler(const std::string &host, int port,
-                        const std::string &target_dir)
-      : host_(host), port_(port), target_dir_(target_dir) {}
-
-  void run_sync(FilesCache &cache) {
-    std::string cache_md5 = bo::md5_by_file(cache.cache_path_to_update());
-    long long cache_size =
-        static_cast<long long>(fs::file_size(cache.cache_path_to_update()));
-
-    BoClientSocketProtocol proto(host_, port_, 15);
-    proto.send_param("TARGET_DIR", target_dir_);
-    proto.send_param("CACHE_MD5", cache_md5);
-    proto.send_param("CACHE_SIZE", std::to_string(cache_size));
-    proto.send_param("SEND_BUFFER_SIZE", std::to_string(bo::SEND_BUFFER));
-    proto.send_param("CACHE_SEND", "1");
-    proto.send_file(cache.cache_path_to_update());
-
-    auto start = std::chrono::steady_clock::now();
-    int synced = 0;
-    int total = cache.number_of_files_to_update();
-    auto print_stats = [&](int done, int all) {
-      double sec = std::chrono::duration<double>(
-                       std::chrono::steady_clock::now() - start)
-                       .count();
-      double remaining =
-          (done > 0 && all > done) ? (all - done) / (done / sec) : 0.0;
-      std::cout << "Updated " << done << "/" << all << " at " << sec
-                << " sec. Remaining: " << remaining << " sec\n";
-    };
-
-    while (true) {
-      std::string action = proto.action_request();
-      if (action == "ACTIONS_COMPLETED")
-        break;
-      if (action.rfind("ACTION_DELETED ", 0) == 0) {
-        std::string file = action.substr(15);
-        cache.remove(file);
-        ++synced;
-        print_stats(synced, total);
-        if (synced % 100 == 0)
-          cache.save();
-      } else if (action.rfind("ACTION_SEND_ME_FILE ", 0) == 0) {
-        std::string file = action.substr(19);
-        std::string full = (fs::path(workdir_) / file).string();
-        proto.send_file(full);
-        cache.update(file, "NONE");
-        ++synced;
-        print_stats(synced, total);
-        if (synced % 100 == 0)
-          cache.save();
-      } else {
-        std::cout << "ERROR UNKNOWN ACTION -> " << action << "\n";
-      }
-    }
-    print_stats(synced, total);
-    cache.save();
-  }
-
-  void run_command(const std::string &subdir,
-                   const std::vector<std::string> &commands) {
-    BoClientSocketProtocol proto(host_, port_, -1);
-    proto.send_param("TARGET_DIR", target_dir_);
-    proto.send_param("SUB_DIR", subdir);
-
-    std::string json = "[";
-    for (size_t i = 0; i < commands.size(); ++i) {
-      json += "\"" + commands[i] + "\"";
-      if (i + 1 < commands.size())
-        json += ",";
-    }
-    json += "]";
-    proto.send_param("RUN_COMMAND", json);
-
-    while (proto.output_request()) {
-    }
-  }
-
-  void set_workdir(const std::string &w) { workdir_ = w; }
-
-private:
-  std::string host_;
-  int port_;
-  std::string target_dir_;
-  std::string workdir_;
-};
-
-static void print_help() {
+void printHelp() {
   std::cout << "Usage:\n"
                "    'bo config init' - add current directory to config\n"
                "    'bo config info' - print info about current directory\n"
                "    'bo config deinit' - remove current directory from config\n"
                "    'bo config command' - Init command for current directory\n"
-               "    'bo config remove-command <cmd_name>' - remove command\n"
+               "    'bo config remove-command <cmd_name>' - remove command for current directory\n"
                "    'bo config ls' - print configs\n"
                "    'bo config path' - path to config file\n"
+               "    'bo config pubkey' - print the public key of this machine (for authorized_keys / known_hosts on "
+               "the other side)\n"
                "    'bo sync' - partial sync to remote server\n"
                "    'bo sync -f' - force sync all files to remote server\n"
-               "    'bo remote run <cmd> <arg1> ... <argN>' - call command on "
-               "remote host\n"
+               "    'bo remote run <cmd> <arg1> <arg2> ... <argN>' - call command on remote host\n"
                "    'bo server' - start server\n\n";
 }
 
+std::string prompt(const std::string &text) {
+  std::cout << text << std::flush;
+  std::string line;
+  if (!std::getline(std::cin, line)) {
+    return "";
+  }
+  return line;
+}
+
+void saveConfig(bo::BoConfig &config) {
+  std::string error;
+  if (!config.save(error)) {
+    bo::fatal(1, error);
+  }
+}
+
+std::string subdirOf(const std::string &cur, const std::string &workdir) {
+  return cur == workdir ? "" : cur.substr(workdir.size() + 1);
+}
+
+void selectServer(
+  const bo::BoConfig &config,
+  const std::string &workdir,
+  const ArgsParser &args,
+  size_t argIdx,
+  const std::string &defaultName,
+  bo::ServerConfig &server,
+  std::string &serverName
+) {
+  serverName = defaultName;
+  std::vector<std::string> names = config.serverNames(workdir);
+  if (std::find(names.begin(), names.end(), args.getArg(argIdx)) != names.end()) {
+    serverName = args.getArg(argIdx);
+  }
+  server.port = bo::DEFAULT_PORT;
+  if (!config.getServer(workdir, serverName, server)) {
+    bo::fatal(6, "Not found server '" + serverName + "' for directory '" + workdir + "'");
+  }
+}
+
+int runConfigCommand(
+  bo::BoConfig &config, const ArgsParser &args, const std::string &cur, const std::string &workdir, bool hasWorkdir
+) {
+  std::string sub = args.getArg(1);
+  if (sub == "init") {
+    if (hasWorkdir) {
+      bo::fatal(4, "Already initialized directory: " + cur);
+    }
+    std::string host = bo::trim(prompt("Server: "));
+    bo::ServerConfig server;
+    server.host = host;
+    server.target_dir = bo::trim(prompt("Target dir: "));
+    server.cache_path = config.homeDir() + "/" + bo::md5_by_string(cur + "|" + server.target_dir + "|" + host) + ".yml";
+    config.addWorkdir(cur, server);
+    saveConfig(config);
+    std::cout << "Done.\n";
+  } else if (sub == "deinit") {
+    if (!hasWorkdir) {
+      bo::fatal(5, "Not found initialized directory: " + cur);
+    }
+    std::cout << "Removing " << workdir << " from config\n\n";
+    config.removeWorkdir(workdir);
+    saveConfig(config);
+    std::cout << "Done.\n";
+  } else if (sub == "command") {
+    if (!hasWorkdir) {
+      bo::fatal(4, "Not initialized current directory: " + cur);
+    }
+    bo::CommandsConfig commands = config.commands(workdir);
+    std::string name = args.getArg(2);
+    if (name.empty()) {
+      name = bo::trim(prompt("Command Name: "));
+    } else {
+      std::cout << "Command Name: " << name << "\n";
+    }
+    if (name.empty()) {
+      bo::fatal(103, "Command '" + name + "' could not be empty");
+    }
+    bool exists = false;
+    for (const auto &item : commands) {
+      exists = exists || item.first == name;
+    }
+    if (exists) {
+      bo::fatal(
+        104,
+        "Command '" + name +
+          "' - alredy defined, please try another command or remove: "
+          "'bo config remove-command " +
+          name + "'"
+      );
+    }
+    if (std::find(RESERVED_SUBCOMMANDS.begin(), RESERVED_SUBCOMMANDS.end(), name) != RESERVED_SUBCOMMANDS.end()) {
+      bo::fatal(105, "Command '" + name + "' is reserved command name, please try again with another name");
+    }
+    std::vector<std::string> lines;
+    for (;;) {
+      std::string line = bo::trim(prompt("Command (empty string will be finish entry): "));
+      if (line.empty()) {
+        break;
+      }
+      lines.push_back(line);
+    }
+    commands.push_back(std::make_pair(name, lines));
+    config.setCommands(workdir, commands);
+    saveConfig(config);
+    std::cout << "Done.\n";
+  } else if (sub == "remove-command") {
+    std::string name = args.getArg(2);
+    if (name.empty()) {
+      bo::fatal(
+        110,
+        "Expected name of command for remove, like "
+        "'bo config remove-command cmd_name' replace cmd_name to your existing command"
+      );
+    }
+    if (!hasWorkdir) {
+      bo::fatal(111, "Not initialized current directory: " + cur);
+    }
+    bo::CommandsConfig commands = config.commands(workdir);
+    bool found = false;
+    for (size_t i = 0; i < commands.size(); i++) {
+      if (commands[i].first == name) {
+        commands.erase(commands.begin() + static_cast<long>(i));
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      bo::fatal(112, "Not found registered command " + name);
+    }
+    config.setCommands(workdir, commands);
+    saveConfig(config);
+    std::cout << "Done.\n";
+  } else if (sub == "ls") {
+    for (const std::string &dir : config.workdirs()) {
+      std::cout << "Dir: " << dir << "\n";
+      for (const std::string &name : config.serverNames(dir)) {
+        bo::ServerConfig server;
+        config.getServer(dir, name, server);
+        std::cout << "  -> Server '" << name << "'\n"
+                  << "     - Host: " << server.host << "\n"
+                  << "     - Target Directory: " << server.target_dir << "\n"
+                  << "     - Cache: " << server.cache_path << "\n";
+      }
+    }
+    std::cout << "\n";
+  } else if (sub == "path") {
+    std::cout << "BO_CONFIG_FILEPATH: " << config.filePath() << "\n";
+  } else if (sub == "pubkey") {
+    std::string error;
+    if (!bo::Tls::ensureIdentity(config.homeDir(), error)) {
+      bo::fatal(12, "Could not create the identity: " + error);
+    }
+    bo::Identity identity = bo::Identity::inDirectory(config.homeDir());
+    std::vector<std::string> hashes;
+    std::string publicKey;
+    if (
+      !bo::readFile(identity.pubPath, publicKey) ||
+      !bo::Tls::publicKeyHashesFromFile(identity.pubPath, hashes, error) || hashes.empty()
+    ) {
+      bo::fatal(12, "Could not read the public key " + identity.pubPath + ": " + error);
+    }
+    std::cout << "Identity: " << identity.keyPath << " (the private key: keep it secret)\n"
+              << "Public key: " << identity.pubPath << "\n"
+              << "Public key sha256: " << hashes[0] << "\n\n"
+              << publicKey
+              << "\nAdd this public key to 'authorized_keys' in BO_HOME of a server that must accept this machine,\n"
+              << "or to 'known_hosts' in BO_HOME of a client that must trust this machine as a server.\n";
+  } else if (sub == "info") {
+    if (!hasWorkdir) {
+      bo::fatal(4, "Not initialized current directory: " + cur);
+    }
+    bo::ServerConfig server;
+    if (!config.getServer(workdir, "base", server)) {
+      bo::fatal(4, "Not found server 'base' for directory '" + workdir + "'");
+    }
+    std::cout << "\nWorkdir: " << workdir << "\n"
+              << "Target host: " << server.host << ":" << server.port << "\n"
+              << "Target directory: " << server.target_dir << "\n"
+              << "Cache Files Info: " << server.cache_path << "\n\n";
+  } else {
+    printHelp();
+    bo::fatal(3, "Unknown sub command '" + sub + "'");
+  }
+  return 0;
+}
+
+int runCommandStack(
+  const std::string &name,
+  const std::vector<std::string> &lines,
+  const bo::BoConfig &config,
+  const std::string &workdir,
+  const std::string &cur
+) {
+  bo::ServerConfig server;
+  std::string serverName;
+  ArgsParser noArgs(0, nullptr);
+  selectServer(config, workdir, noArgs, 0, "base", server, serverName);
+  std::cout << "Found command " << name << "\n";
+  for (const std::string &cmd : lines) {
+    size_t pos = cmd.find(':');
+    if (pos == std::string::npos) {
+      bo::fatal(701, "Expected in command from config '<cmd-target>: ...'");
+    }
+    std::string target = bo::trim(cmd.substr(0, pos));
+    std::string value = bo::trim(cmd.substr(pos + 1));
+    if (target == "local") {
+      std::cout << "local> " << value << "\n" << std::flush;
+      if (std::system(value.c_str()) != 0) {
+        bo::fatal(702, "Local command '" + value + "' ");
+      }
+    } else if (target == "remote-run") {
+      std::cout << "remote-run (" << server.host << ":" << server.port << ")> " << value << "\n";
+      bo::BoClientSocketHandler client(server, config.homeDir());
+      int status = -1;
+      client.runCommand(subdirOf(cur, workdir), {value}, status);
+      if (status != 0) {
+        bo::fatal(703, "Remote command failed (exit status " + std::to_string(status) + "): " + value);
+      }
+    } else {
+      bo::fatal(701, "Unexpected '" + target + "' in command '" + cmd + "'");
+    }
+  }
+  return 0;
+}
+
+} // namespace
+
 int main(int argc, char **argv) {
-  std::cout
-      << "Welcome to bo (" << WSJCPP_APP_VERSION << ") c++ version!\n"
-      << "Utility for sync files (like rsync) and "
-         "run build on remote server (or Virtual Machine in local network).\n";
+  std::cout << "Welcome to bo (" << WSJCPP_APP_VERSION << ") c++ version!\n"
+            << "Utility for sync files (like rsync) and "
+               "run build on remote server (or Virtual Machine in local network).\n";
 
-  bo::init_win_sockets _init_win_sockets_;
+  bo::init_win_sockets initSockets;
+#ifndef _WIN32
+  std::signal(SIGPIPE, SIG_IGN); // a connection closed by the peer must not kill the process
+#endif
 
-  BoConfig config;
+  ArgsParser args(argc, argv);
+  bo::BoConfig config;
   config.init();
 
-  fs::path current_dir = fs::current_path();
-  std::string cur = current_dir.string();
-  WorkdirConfig *wd = config.find(cur);
+  std::string cur;
+  try {
+    cur = fs::path(fs::current_path()).lexically_normal().string();
+  } catch (const std::exception &err) {
+    bo::fatal(1, std::string("Could not get the current directory: ") + err.what());
+  }
+  std::string workdir;
+  bool hasWorkdir = config.findWorkdir(cur, workdir);
+  if (hasWorkdir) {
+    std::cout << "Found workdir in config: " << workdir << "\n";
+  }
 
-  std::vector<std::string> args(argv + 1, argv + argc);
-
-  auto has_arg = [&](std::initializer_list<const char *> names) {
-    for (auto &a : args)
-      for (auto n : names)
-        if (a == n)
-          return true;
-    return false;
-  };
-
-  if (has_arg({"help", "/?", "-h", "--help"}) || args.empty()) {
-    print_help();
+  if (args.hasArg({"help", "/?", "-h", "--help"})) {
+    printHelp();
     return 0;
   }
 
-  if (args[0] == "config") {
-    if (args.size() < 2) {
-      print_help();
-      return 0;
-    }
-    const std::string &sub = args[1];
+  std::string command = args.getArg(0);
+  if (command == "config") {
+    return runConfigCommand(config, args, cur, workdir, hasWorkdir);
+  }
 
-    if (sub == "init") {
-      if (config.find_exact(cur))
-        bo::fatal(4, "Already initialized directory: " + cur);
-      std::string server, target;
-      std::cout << "Server: ";
-      std::getline(std::cin, server);
-      std::cout << "Target dir: ";
-      std::getline(std::cin, target);
-      WorkdirConfig w;
-      w.workdir = cur;
-      w.server.host = bo::trim(server);
-      w.server.port = bo::DEFAULT_PORT;
-      w.server.target_dir = bo::trim(target);
-      std::string hash_src =
-          cur + "|" + w.server.target_dir + "|" + w.server.host;
-      w.server.cache_path =
-          config.bo_home_config_dir + "/" + bo::md5_by_string(hash_src) + ".yml";
-      config.workdirs.push_back(w);
-      config.save();
-      std::cout << "Done.\n";
-    } else if (sub == "deinit") {
-      if (!wd)
-        bo::fatal(5, "Not found initialize directory: " + cur);
-      for (size_t i = 0; i < config.workdirs.size(); ++i)
-        if (config.workdirs[i].workdir == wd->workdir) {
-          config.workdirs.erase(config.workdirs.begin() + i);
-          break;
-        }
-      config.save();
-      std::cout << "Done.\n";
-    } else if (sub == "ls") {
-      for (const auto &w : config.workdirs) {
-        std::cout << "Dir: " << w.workdir << "\n";
-        std::cout << "  -> Server 'base'\n";
-        std::cout << "     - Host: " << w.server.host << "\n";
-        std::cout << "     - Target Directory: " << w.server.target_dir << "\n";
-        std::cout << "     - Cache: " << w.server.cache_path << "\n";
-      }
-      std::cout << "\n";
-    } else if (sub == "path") {
-      std::cout << "BO_CONFIG_FILEPATH: " << config.config_path << "\n";
-    } else if (sub == "info") {
-      if (!wd)
-        bo::fatal(4, "Not initialized current directory: " + cur);
-      std::cout << "\nWorkdir: " << wd->workdir << "\n";
-      std::cout << "Target host: " << wd->server.host << ":" << wd->server.port
-                << "\n";
-      std::cout << "Target directory: " << wd->server.target_dir << "\n";
-      std::cout << "Cache Files Info: " << wd->server.cache_path << "\n\n";
-    } else {
-      print_help();
-      bo::fatal(3, "Unknown sub command '" + sub + "'");
+  if (command == "sync") {
+    if (!hasWorkdir) {
+      bo::fatal(6, "Not found config for directory '" + cur + "'");
+    }
+    bo::ServerConfig server;
+    std::string serverName;
+    selectServer(config, workdir, args, 1, "base", server, serverName);
+    std::cout << "Start syncing files\n    >from: " << workdir << " \n"
+              << "    >to: " << server.host << ":" << server.port << "\n";
+    bo::BoFilesCache cache(server.cache_path);
+    cache.load();
+    cache.rescan(workdir, args.hasArg({"-f", "--force"}));
+    if (!cache.save()) {
+      bo::fatal(601, "Could not save the cache file " + cache.cachePath());
+    }
+    bo::BoClientSocketHandler client(server, config.homeDir());
+    client.setWorkdir(workdir);
+    if (!client.runSync(cache)) {
+      bo::fatal(7, "Sync failed, not all actions completed");
     }
     return 0;
   }
 
-  if (args[0] == "sync") {
-    if (!wd)
-      bo::fatal(6, "Not found config for directory: " + cur);
-    bool force = has_arg({"-f", "--force"});
-    std::cout << "Start syncing files\n    >from: " << wd->workdir
-              << "\n    >to: " << wd->server.host << ":" << wd->server.port
-              << "\n";
-
-    FilesCache cache(wd->server.cache_path);
-    cache.rescan(wd->workdir, force);
-    cache.save();
-
-    BoClientSocketHandler handler(wd->server.host, wd->server.port,
-                                  wd->server.target_dir);
-    handler.set_workdir(wd->workdir);
-    handler.run_sync(cache);
-    return 0;
-  }
-
-  if (args[0] == "server") {
-    bo::BoServer server("0.0.0.0", bo::DEFAULT_PORT);
+  if (command == "server") {
+    bo::BoServer server("0.0.0.0", bo::DEFAULT_PORT, config.homeDir());
     server.start();
     return 0;
   }
 
-  if (args[0] == "remote") {
-    if (!wd)
-      bo::fatal(6, "Not found config for directory: " + cur);
-    if (args.size() < 3)
-      bo::fatal(10, "Usage: bo remote run <cmd> ...");
-    if (args[1] == "run") {
-      std::cout << "Run command on remote host " << wd->server.host << ":"
-                << wd->server.port << "\n";
-      std::string subdir = cur.substr(wd->workdir.size() + 1);
-      std::vector<std::string> cmds(args.begin() + 2, args.end());
-
-      BoClientSocketHandler handler(wd->server.host, wd->server.port,
-                                    wd->server.target_dir);
-      handler.run_command(subdir, cmds);
-      return 0;
+  if (command == "remote") {
+    if (!hasWorkdir) {
+      bo::fatal(6, "Not found config for directory '" + cur + "'");
     }
-    bo::fatal(11, "Unknown remote subcommand '" + args[1] + "'");
+    bo::ServerConfig server;
+    std::string serverName;
+    selectServer(config, workdir, args, 2, "base", server, serverName);
+    if (args.getArg(1) == "run") {
+      std::cout << "Run command on remote host " << server.host << ":" << server.port << "\n";
+      bo::BoClientSocketHandler client(server, config.homeDir());
+      int status = -1;
+      client.runCommand(subdirOf(cur, workdir), args.after(2), status);
+      return status >= 0 ? status : 1; // the exit code of bo is the exit code of the remote command
+    }
+    std::cerr << "Unknown subcommand for remote '" << args.getArg(1) << "'\n";
+    return 1;
   }
 
-  if (wd && wd->commands.count(args[0])) {
-    for (const auto &cmd : wd->commands[args[0]]) {
-      auto pos = cmd.find(':');
-      if (pos == std::string::npos)
-        bo::fatal(701, "Expected '<target>: ...' in command");
-      std::string target = bo::trim(cmd.substr(0, pos));
-      std::string value = bo::trim(cmd.substr(pos + 1));
-
-      if (target == "local") {
-        std::cout << "local> " << value << "\n";
-        if (std::system(value.c_str()) != 0)
-          bo::fatal(702, "Local command failed: " + value);
-      } else if (target == "remote-run") {
-        std::cout << "remote-run (" << wd->server.host << ":" << wd->server.port
-                  << ")> " << value << "\n";
-        std::string subdir = cur.substr(wd->workdir.size() + 1);
-        BoClientSocketHandler handler(wd->server.host, wd->server.port,
-                                      wd->server.target_dir);
-        handler.run_command(subdir, {value});
-      } else {
-        bo::fatal(701, "Unexpected target '" + target + "' in command");
+  if (hasWorkdir) {
+    for (const auto &item : config.commands(workdir)) {
+      if (item.first == command) {
+        return runCommandStack(item.first, item.second, config, workdir, cur);
       }
     }
-    return 0;
   }
 
-  print_help();
+  printHelp();
   bo::fatal(104, "Could not understand please call 'bo help'");
 }
