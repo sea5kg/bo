@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Simple end-to-end test for bo.py:
-  - starts 'bo.py server' in a subprocess
+Simple end-to-end test for bo (the built binary in the root of the repository):
+  - starts 'bo server' in a subprocess
   - creates a temp workdir and a temp target dir
   - registers workdir in an isolated BO_HOME/config.yml
-  - runs 'bo.py sync' and verifies file trees match
+  - runs 'bo sync' and verifies file trees match
   - modifies files, re-syncs, verifies again
   - stops server, cleans up
 
@@ -17,21 +17,27 @@ import sys
 import shutil
 import socket
 import subprocess
+import threading
 import time
 import hashlib
+import shlex
 import yaml
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-PYTHON_VERSION = True
-if PYTHON_VERSION:
-    BO_CMD = [
-        sys.executable,
-        os.path.normpath(os.path.join(SCRIPT_DIR, "..", "bo.py"))
-    ]
-else:  # c++, binary
-    BO_CMD = [
-        os.path.normpath(os.path.join(SCRIPT_DIR, "..", "bo"))
-    ]
+
+
+def app_command(env_name):
+    """Command line of a 'bo' application: the command from the environment variable
+    (BO_TEST_CLIENT / BO_TEST_SERVER, e.g. a sanitized build, or 'wine ./bo.exe' for a
+    windows binary) or ./bo by default."""
+    app = os.environ.get(env_name, "").strip()
+    if app:
+        return shlex.split(app)
+    return [os.path.normpath(os.path.join(SCRIPT_DIR, "..", "bo"))]
+
+
+BO_CMD = app_command("BO_TEST_CLIENT")  # the client run by the tests
+SERVER_CMD = app_command("BO_TEST_SERVER")  # the application started with 'server'
 
 
 TMP_TEST_BO_SYNC = os.path.join(SCRIPT_DIR, "tmp_test_bo_sync")
@@ -76,6 +82,15 @@ def wait_port(host, port, timeout=5.0):
     return False
 
 
+def drain_output(proc, lines):
+    """Read the output of the process in a background thread (so it never blocks on a full pipe)."""
+    def reader():
+        """append every line of the output to the list"""
+        for line in proc.stdout:
+            lines.append(line.decode("utf-8", errors="replace"))
+    threading.Thread(target=reader, daemon=True).start()
+
+
 def write_file(path, content):
     """Write content to a file, creating parent dirs if needed."""
     parent = os.path.dirname(path)
@@ -86,7 +101,7 @@ def write_file(path, content):
 
 
 def run_sync(workdir, env):
-    """Run 'bo.py sync' from workdir with isolated BO_HOME."""
+    """Run 'bo sync' from workdir with isolated BO_HOME."""
     proc = subprocess.run(
         BO_CMD + ["sync"],
         cwd=workdir,
@@ -139,15 +154,22 @@ def prepare_initial_files(workdir):
     write_file(os.path.join(workdir, "sub", "nested.txt"), "nested content\n")
     write_file(os.path.join(workdir, "sub", "deep", "deep.txt"), "deep content\n")
     write_file(os.path.join(workdir, "empty.txt"), "")
+    # names that need quoting or escaping in the YAML snapshot,
+    # and a path longer than 128 characters
+    write_file(os.path.join(workdir, "юникод и пробел.txt"), "unicode\n")
+    write_file(os.path.join(workdir, "it's.txt"), "apostrophe\n")
+    write_file(os.path.join(workdir, "hash # not special.txt"), "special\n")
+    long_name = "long/" + "x" * 45 + "/" + "y" * 45 + "/" + "z" * 45 + ".txt"
+    write_file(os.path.join(workdir, long_name), "long path\n")
 
 
-def write_test_config(workdir, target_dir, bo_home):
-    """Write bo config.yml into isolated BO_HOME."""
-    cache_filename = workdir + "|" + target_dir + "|" + SERVER_HOST
-    cache_path = os.path.join(
-        bo_home,
-        hashlib.md5(cache_filename.encode()).hexdigest() + ".sqlite"
-    )
+def write_test_config(workdir, target_dir, bo_home, port=SERVER_PORT, cache_path=None, **client):
+    """Write bo config.yml into isolated BO_HOME. Optional: the server port, the cache path and
+    the security settings of the client (tls, tls_fingerprint, auth_token)."""
+    if cache_path is None:
+        cache_name = workdir + "|" + target_dir + "|" + SERVER_HOST
+        cache_path = os.path.join(
+            bo_home, hashlib.md5(cache_name.encode()).hexdigest() + ".sqlite")
     cfg = {
         "bo_version": "test",
         "workdirs": {
@@ -155,9 +177,10 @@ def write_test_config(workdir, target_dir, bo_home):
                 "servers": {
                     "base": {
                         "host": SERVER_HOST,
-                        "port": SERVER_PORT,
+                        "port": port,
                         "target_dir": target_dir,
                         "cache_path": cache_path,
+                        **client,
                     }
                 }
             }
@@ -174,8 +197,8 @@ def main():
     """Run end-to-end test."""
     print("=== bo end-to-end test ===")
 
-    if not os.path.isfile(BO_CMD[-1]):
-        print("ERROR: bo.py not found at", BO_CMD[-1])
+    if not (os.path.isfile(BO_CMD[-1]) and os.path.isfile(SERVER_CMD[-1])):
+        print("ERROR: application not found:", BO_CMD[-1], "/", SERVER_CMD[-1])
         sys.exit(1)
 
     workdir, target_dir, bo_home, child_env = prepare_dirs()
@@ -188,17 +211,19 @@ def main():
     # Popen is a context manager since 3.2: __exit__ closes pipes and waits.
     # We still terminate explicitly to make sure the child stops.
     with subprocess.Popen(
-        BO_CMD + ["server"],
+        SERVER_CMD + ["server"],
         cwd=TMP_TEST_BO_SYNC,
         env=child_env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
     ) as server_proc:
+        server_output = []
+        drain_output(server_proc, server_output)
         try:
             if not wait_port(SERVER_HOST, SERVER_PORT, timeout=5.0):
                 print("ERROR: server did not start on", SERVER_HOST, SERVER_PORT)
-                if server_proc.poll() is not None:
-                    print(server_proc.stdout.read().decode(errors="replace"))
+                time.sleep(0.3)
+                print("".join(server_output[-20:]))
                 exit_code = 2
             else:
                 print("Server is up on", SERVER_HOST, SERVER_PORT)
@@ -227,6 +252,7 @@ def run_test_sequence(workdir, target_dir, child_env):
     write_file(os.path.join(workdir, "new.txt"), "brand new file\n")
     os.remove(os.path.join(workdir, "empty.txt"))
     write_file(os.path.join(workdir, "sub", "nested.txt"), "nested v2\n")
+    write_file(os.path.join(workdir, "юникод и пробел.txt"), "unicode v2\n")
     run_sync(workdir, child_env)
     exit_code = check_trees_match(workdir, target_dir, "second sync", 4)
     if exit_code:
@@ -236,6 +262,7 @@ def run_test_sequence(workdir, target_dir, child_env):
     print("\n--- delete and re-sync ---")
     time.sleep(1.1)
     os.remove(os.path.join(workdir, "new.txt"))
+    os.remove(os.path.join(workdir, "it's.txt"))
     shutil.rmtree(os.path.join(workdir, "sub", "deep"))
     run_sync(workdir, child_env)
     exit_code = check_trees_match(workdir, target_dir, "third sync", 5)

@@ -1,226 +1,261 @@
 #include "bo_client_socket_protocol.h"
-#include "bo_utils.h"
 
+#include <algorithm>
+#include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <vector>
 
-#ifdef _WIN32
-// winsock2.h уже подключён в bo_utils.h
-#else
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-#endif
+#include "bo_global.h"
+#include "bo_utils.h"
 
-namespace {
-constexpr size_t SEND_BUFFER = 512;
-}
+namespace bo {
 
-// ---------------------------------------------------------------
-// Конструктор
-// ---------------------------------------------------------------
-BoClientSocketProtocol::BoClientSocketProtocol(const std::string &host,
-                                               int port, int timeout)
-    : host_(host), port_(port), timeout_(timeout) {
+// ---------------------------------------------------------------------
+// construction
 
-#ifdef _WIN32
-  sock_ = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  if (sock_ == INVALID_SOCKET)
-    bo::fatal(10, "Socket creation failed");
-#else
-  sock_ = ::socket(AF_INET, SOCK_STREAM, 0);
-  if (sock_ < 0)
-    bo::fatal(10, "Socket creation failed");
-#endif
-
-  if (timeout_ > 0) {
-#ifdef _WIN32
-    DWORD tv = static_cast<DWORD>(timeout_ * 1000); // мс
-    setsockopt(sock_, SOL_SOCKET, SO_RCVTIMEO,
-               reinterpret_cast<const char *>(&tv), sizeof(tv));
-    setsockopt(sock_, SOL_SOCKET, SO_SNDTIMEO,
-               reinterpret_cast<const char *>(&tv), sizeof(tv));
-#else
-    struct timeval tv{timeout_, 0};
-    setsockopt(sock_, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-    setsockopt(sock_, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-#endif
+BoClientSocketProtocol::BoClientSocketProtocol(const ServerConfig &server, const std::string &homeDir, int timeoutSec)
+    : m_homeDir(homeDir), m_clientCertificateAnnounced(false), m_lastExitStatus(-1) {
+  std::string error;
+  m_socket = Socket::connect(server.host, server.port, timeoutSec, error);
+  if (!m_socket.isValid()) {
+    fatal(error == "Connection refused" ? 9 : 10, error);
   }
-
-  sockaddr_in addr{};
-  addr.sin_family = AF_INET;
-  addr.sin_port = htons(static_cast<uint16_t>(port_));
-
-#ifdef _WIN32
-  if (InetPtonA(AF_INET, host_.c_str(), &addr.sin_addr) != 1) {
-    // попытка resolve через getaddrinfo
-    addrinfo hints{};
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    addrinfo *res = nullptr;
-    if (getaddrinfo(host_.c_str(), nullptr, &hints, &res) != 0 || !res) {
-      bo::fatal(10, "Cannot resolve host: " + host_);
+  m_welcome = readReply(1024);
+  std::cout << "WELCOME " << trim(m_welcome) << "\n";
+  if (!startsWith(trim(m_welcome), "Welcome to bo server")) {
+    std::cout << "WARNING: are you sure that is bo server?\n";
+  }
+  bool tlsOffered = false;
+  bool authRequired = false;
+  for (const std::string &line : split(m_welcome, '\n')) {
+    tlsOffered = tlsOffered || startsWith(line, "TLS ");
+    authRequired = authRequired || line == "AUTH";
+    m_clientCertificateAnnounced = m_clientCertificateAnnounced || line == "MTLS";
+  }
+  bool tlsDisabled = toLower(trim(server.tls)) == "off";
+  bool tlsPinned = !server.tls_fingerprint.empty();
+  if (tlsDisabled) {
+    if (tlsPinned) {
+      fatal(12, "tls is 'off' in the config, but tls_fingerprint is set");
     }
-    addr.sin_addr = reinterpret_cast<sockaddr_in *>(res->ai_addr)->sin_addr;
-    freeaddrinfo(res);
+  } else if (tlsOffered) {
+    startTls(server);
+  } else if (tlsPinned) {
+    fatal(12, "The server does not support TLS, but tls_fingerprint is set in the config");
   }
-#else
-  inet_pton(AF_INET, host_.c_str(), &addr.sin_addr);
-#endif
-
-  if (::connect(sock_, reinterpret_cast<sockaddr *>(&addr), sizeof(addr))
-#ifdef _WIN32
-      == SOCKET_ERROR
-#else
-      < 0
-#endif
-  ) {
-    int err = SOCKET_ERRNO;
-    if (err == ECONNREFUSED_WIN)
-      bo::fatal(9, "Connection refused");
-    bo::fatal(10, "Socket error: " + std::to_string(err));
-  }
-
-  char buf[1024] = {0};
-  int n = ::recv(sock_, buf, sizeof(buf) - 1, 0);
-  if (n > 0) {
-    std::string welcome(buf, static_cast<size_t>(n));
-    std::cout << "WELCOME " << bo::trim(welcome) << "\n";
+  if (authRequired) {
+    authenticate(server);
   }
 }
 
-// ---------------------------------------------------------------
-// Деструктор
-// ---------------------------------------------------------------
+void BoClientSocketProtocol::startTls(const ServerConfig &server) {
+  if (!m_socket.sendAll("STARTTLS\n")) {
+    fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
+  }
+  std::string reply = readReply(1024);
+  if (!startsWith(reply, "OK")) {
+    fatal(12, "The server refused STARTTLS: [" + reply + "]");
+  }
+  std::string error;
+  Identity identity = Identity::inDirectory(m_homeDir);
+  std::string certPath;
+  std::string keyPath;
+  if (Tls::ensureIdentity(m_homeDir, error)) {
+    certPath = identity.certPath; // shown to a server that asks for a client certificate
+    keyPath = identity.keyPath;
+  } else {
+    std::cout << "WARNING: the identity of this machine could not be created (" << error
+              << "): a server with authorized_keys will not accept this client\n";
+  }
+  TlsContext context = TlsContext::createClient(certPath, keyPath, error);
+  if (!context.isValid() && !certPath.empty()) {
+    std::cout << "WARNING: the identity could not be loaded (" << error
+              << "): connecting without a client certificate\n";
+    context = TlsContext::createClient("", "", error);
+  }
+  if (!m_socket.startTls(context, false, error)) {
+    if (m_clientCertificateAnnounced) {
+      error += " (the server requires a client certificate: the public key of this machine, 'bo config pubkey',"
+               " must be in its authorized_keys)";
+    }
+    fatal(12, error);
+  }
+  std::string fingerprint;
+  if (!m_socket.peerFingerprint(fingerprint)) {
+    fatal(12, "The server did not show its TLS certificate");
+  }
+  std::cout << "TLS: " << Tls::version() << ", the server certificate sha256 " << fingerprint << "\n";
+  if (!server.tls_fingerprint.empty() && server.tls_fingerprint != fingerprint) {
+    fatal(
+      12,
+      "The fingerprint of the server certificate does not match the config: expected " + server.tls_fingerprint +
+        ", got " + fingerprint
+    );
+  }
+  std::string hash;
+  if (!m_socket.peerPublicKeyHash(hash)) {
+    fatal(12, "The public key of the server certificate could not be read");
+  }
+  std::string knownHosts = (std::filesystem::path(m_homeDir) / "known_hosts").string();
+  if (!isFile(knownHosts)) {
+    std::cout << "TLS: the server public key sha256 " << hash << " (not pinned: add it to " << knownHosts
+              << " to trust only this key)\n";
+    return;
+  }
+  std::vector<std::string> known;
+  if (!Tls::publicKeyHashesFromFile(knownHosts, known, error)) {
+    fatal(12, error);
+  }
+  if (std::find(known.begin(), known.end(), hash) == known.end()) {
+    fatal(12, "The public key of the server (sha256 " + hash + ") is not in " + knownHosts);
+  }
+  std::cout << "TLS: the server public key sha256 " << hash << " (known_hosts)\n";
+}
+
+void BoClientSocketProtocol::authenticate(const ServerConfig &server) {
+  if (server.auth_token.empty()) {
+    fatal(13, "The server requires authentication: set 'auth_token' for it in the config");
+  }
+  if (server.auth_token.find_first_of(" \t\r\n") != std::string::npos) {
+    fatal(13, "auth_token must not contain spaces or line breaks");
+  }
+  if (!m_socket.sendAll("AUTH " + server.auth_token + "\n")) {
+    fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
+  }
+  std::string reply = readReply(1024);
+  if (!startsWith(reply, "ACCEPTED")) {
+    fatal(13, "Authentication failed: wrong auth_token?");
+  }
+}
+
 BoClientSocketProtocol::~BoClientSocketProtocol() {
-#ifdef _WIN32
-  if (sock_ != INVALID_SOCKET)
-    CLOSE_SOCKET(sock_);
-#else
-  if (sock_ >= 0)
-    CLOSE_SOCKET(sock_);
-#endif
 }
 
-// ---------------------------------------------------------------
-// Перемещение
-// ---------------------------------------------------------------
-BoClientSocketProtocol::BoClientSocketProtocol(
-    BoClientSocketProtocol &&other) noexcept
-    : host_(std::move(other.host_)), port_(other.port_),
-      timeout_(other.timeout_), sock_(other.sock_) {
-#ifdef _WIN32
-  other.sock_ = INVALID_SOCKET;
-#else
-  other.sock_ = -1;
-#endif
+BoClientSocketProtocol::BoClientSocketProtocol(BoClientSocketProtocol &&other) noexcept
+    : m_socket(std::move(other.m_socket)), m_welcome(std::move(other.m_welcome)),
+      m_lastExitStatus(other.m_lastExitStatus) {
 }
 
-BoClientSocketProtocol &
-BoClientSocketProtocol::operator=(BoClientSocketProtocol &&other) noexcept {
+BoClientSocketProtocol &BoClientSocketProtocol::operator=(BoClientSocketProtocol &&other) noexcept {
   if (this != &other) {
-#ifdef _WIN32
-    if (sock_ != INVALID_SOCKET)
-      CLOSE_SOCKET(sock_);
-#else
-    if (sock_ >= 0)
-      CLOSE_SOCKET(sock_);
-#endif
-    host_ = std::move(other.host_);
-    port_ = other.port_;
-    timeout_ = other.timeout_;
-    sock_ = other.sock_;
-#ifdef _WIN32
-    other.sock_ = INVALID_SOCKET;
-#else
-    other.sock_ = -1;
-#endif
+    m_socket = std::move(other.m_socket);
+    m_welcome = std::move(other.m_welcome);
+    m_lastExitStatus = other.m_lastExitStatus;
   }
   return *this;
 }
 
-// ---------------------------------------------------------------
-// send_param
-// ---------------------------------------------------------------
-void BoClientSocketProtocol::send_param(const std::string &name,
-                                        const std::string &value) {
-  std::string cmd = name + " " + value + "\n";
-  ::send(sock_, cmd.data(), static_cast<int>(cmd.size()), 0);
+// ---------------------------------------------------------------------
+// low level
 
-  char buf[1024] = {0};
-  int n = ::recv(sock_, buf, sizeof(buf) - 1, 0);
-  if (n <= 0 || std::string(buf, 8) != "ACCEPTED") {
-    bo::fatal(557, std::string("Expected [ACCEPTED] but got [") +
-                   std::string(buf, n > 0 ? static_cast<size_t>(n) : 0) + "]");
+std::string BoClientSocketProtocol::readReply(size_t maxSize) {
+  std::string reply;
+  int r = m_socket.recv(reply, maxSize);
+  if (r < 0) {
+    if (m_socket.timedOut()) {
+      fatal(558, "Socket timeout");
+    }
+    fatal(551, "Socket error");
+  }
+  return reply;
+}
+
+// ---------------------------------------------------------------------
+// commands
+
+void BoClientSocketProtocol::sendParam(const std::string &name, const std::string &value) {
+  std::string command = trim(trim(name) + " " + trim(value));
+  if (!m_socket.sendAll(command + "\n")) {
+    fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
+  }
+  std::string reply = readReply(1024);
+  if (!startsWith(reply, "ACCEPTED")) {
+    fatal(557, "Expected [ACCEPTED] but got [" + reply + "]");
   }
 }
 
-// ---------------------------------------------------------------
-// action_request
-// ---------------------------------------------------------------
-std::string BoClientSocketProtocol::action_request() {
-  std::string cmd = "ACTION_REQUEST\n";
-  ::send(sock_, cmd.data(), static_cast<int>(cmd.size()), 0);
-
-  char buf[1024] = {0};
-  int n = ::recv(sock_, buf, sizeof(buf) - 1, 0);
-  if (n <= 0)
-    return "NO_CONNECTION";
-  return bo::trim(std::string(buf, static_cast<size_t>(n)));
+void BoClientSocketProtocol::sendParam(const std::string &name, long long value) {
+  sendParam(name, std::to_string(value));
 }
 
-// ---------------------------------------------------------------
-// output_request
-// ---------------------------------------------------------------
-bool BoClientSocketProtocol::output_request() {
-  std::string cmd = "OUTPUT_REQUEST\n";
-  ::send(sock_, cmd.data(), static_cast<int>(cmd.size()), 0);
+std::string BoClientSocketProtocol::actionRequest() {
+  if (!m_socket.sendAll("ACTION_REQUEST\n")) {
+    fatal(m_socket.timedOut() ? 553 : 554, m_socket.timedOut() ? "Socket timeout" : "Socket error");
+  }
+  std::string reply;
+  int r = m_socket.recv(reply, 1024);
+  if (r < 0) {
+    fatal(m_socket.timedOut() ? 553 : 554, m_socket.timedOut() ? "Socket timeout" : "Socket error");
+  }
+  return trim(reply);
+}
 
-  char buf[4096] = {0};
-  int n = ::recv(sock_, buf, sizeof(buf) - 1, 0);
-  if (n <= 0)
+bool BoClientSocketProtocol::outputRequest() {
+  if (!m_socket.sendAll("OUTPUT_REQUEST\n")) {
     return false;
-
-  std::string resp(buf, static_cast<size_t>(n));
-
-  if (resp.rfind("OUTPUT ", 0) == 0) {
-    std::cout << resp.substr(7) << std::flush;
+  }
+  std::string reply;
+  int r = m_socket.recv(reply, OUTPUT_READ_SIZE);
+  if (r <= 0) {
+    return false;
+  }
+  // a long line (longer than a TLS record or a TCP segment) arrives in parts: read them
+  // while the data keeps coming (the server never sends the next line without a request)
+  while (reply.size() >= OUTPUT_LONG_PART) {
+    std::string more;
+    if (m_socket.recvFor(more, OUTPUT_READ_SIZE, 2) <= 0) {
+      break;
+    }
+    reply += more;
+  }
+  if (startsWith(reply, "OUTPUT ")) {
+    std::cout << reply.substr(7);
     return true;
   }
-  if (resp.rfind("OUTPUT_FINISHED ", 0) == 0) {
-    std::cout << ">>>> Exit status: " << resp.substr(16) << "\n\n";
+  if (startsWith(reply, "OUTPUT_FINISHED ")) {
+    std::string status = trim(reply.substr(16));
+    std::cout << ">>>> Exit status: " << status << "\n\n";
+    char *end = nullptr;
+    long value = std::strtol(status.c_str(), &end, 10);
+    if (status.empty() || end == nullptr || *end != '\0') {
+      m_lastExitStatus = -1;
+    } else {
+      m_lastExitStatus = static_cast<int>(value);
+    }
     return false;
   }
-  if (resp.rfind("OUTPUT_FAILED ", 0) == 0) {
-    std::cout << ">>>> FAILED status: " << resp.substr(14) << "\n\n";
+  if (startsWith(reply, "OUTPUT_FAILED ")) {
+    std::cout << ">>>> FAILED status: " << reply.substr(14) << "\n\n";
     return false;
   }
   return true;
 }
 
-// ---------------------------------------------------------------
-// send_file
-// ---------------------------------------------------------------
-void BoClientSocketProtocol::send_file(const std::string &filepath) {
-  std::ifstream f(filepath, std::ios::binary);
-  if (!f)
-    bo::fatal(600, "Cannot open file " + filepath);
+// ---------------------------------------------------------------------
+// files
 
-  std::vector<char> buf(SEND_BUFFER);
-  while (f) {
-    f.read(buf.data(), static_cast<std::streamsize>(buf.size()));
-    std::streamsize n = f.gcount();
-    if (n > 0)
-      ::send(sock_, buf.data(), static_cast<int>(n), 0);
+void BoClientSocketProtocol::sendFile(const std::string &filepath) {
+  if (!isFile(filepath)) {
+    fatal(600, "File not found: " + filepath);
   }
-  ::send(sock_, "", 0, 0);
-
-  char resp[1024] = {0};
-  int n = ::recv(sock_, resp, sizeof(resp) - 1, 0);
-  if (n <= 0 || std::string(resp, 8) != "ACCEPTED") {
-    bo::fatal(8, std::string("Expected [ACCEPTED] but got [") +
-                 std::string(resp, n > 0 ? static_cast<size_t>(n) : 0) + "]");
+  std::ifstream f(filepath, std::ios::binary);
+  if (!f) {
+    fatal(600, "Could not open file " + filepath);
+  }
+  char buf[SEND_BUFFER];
+  while (f) {
+    f.read(buf, sizeof(buf));
+    std::streamsize n = f.gcount();
+    if (n > 0 && !m_socket.sendAll(std::string(buf, static_cast<size_t>(n)))) {
+      fatal(600, "Could not send file '" + filepath + "'");
+    }
+  }
+  std::string reply = readReply(1024);
+  if (!startsWith(reply, "ACCEPTED")) {
+    fatal(8, "Expected [ACCEPTED] but got [" + reply + "]");
   }
 }
+
+} // namespace bo
