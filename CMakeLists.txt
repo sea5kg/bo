@@ -58,6 +58,11 @@ install(
         ${CMAKE_INSTALL_PREFIX}/bin
 )
 
+# enable testing functionality
+enable_testing()
+add_subdirectory(src/tests)
+
+
 # tests: the python test scripts in tests/ (they need python3 with the module 'yaml');
 # the end-to-end ones are run against the built binary (BO_TEST_CLIENT / BO_TEST_SERVER).
 # For a cross build (e.g. mingw) the binary can not be run here: run the scripts yourself,
