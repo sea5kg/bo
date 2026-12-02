@@ -39,13 +39,29 @@ Requirements: a C++17 compiler and CMake 3.18 or newer. OpenSSL is not needed fo
 it is loaded at run time and only for TLS (see Security).
 
 ```sh
-$ ./build_simple.sh                 # configures (tmp/release), builds ./bo and runs the tests
+$ ./build_simple.sh                 # configures (tmp/release), builds ./bo, runs the tests,
+                                    # and builds bo.exe when the cross compiler is installed
 $ sudo ln -s "$(pwd)/bo" /usr/local/bin/bo
 ```
 
 ### Windows (MinGW-w64)
 
-Either C++Builder (`bo.cbproj`) or the MinGW-w64 compiler, also as a cross build from Linux:
+Either C++Builder (`bo.cbproj`) or the MinGW-w64 compiler — on Windows, or as a cross build
+from Linux.
+
+What to install for the cross build (Ubuntu/Debian, verified):
+
+```sh
+$ sudo apt-get install g++-mingw-w64-x86-64
+```
+
+This one package brings the compiler (`x86_64-w64-mingw32-g++` and its `-posix` variant),
+binutils, the headers and the runtime of mingw-w64, and the import library of winsock
+(`ws2_32`) that `bo` links with. Nothing else is needed: OpenSSL is not linked, and for the
+direct build CMake is not needed either. Other distributions ship the same toolchain under
+the name mingw-w64.
+
+Build:
 
 ```sh
 $ x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -pthread -I src -I src/include \
@@ -53,7 +69,24 @@ $ x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -pthread -I src -I src/include \
 ```
 
 `-static` makes `bo.exe` depend on the system DLLs only (otherwise it needs the
-MinGW runtime DLLs next to it). With CMake use a toolchain file (`CMAKE_SYSTEM_NAME=Windows`).
+MinGW runtime DLLs next to it).
+
+With CMake, use a toolchain file:
+
+```cmake
+# mingw.cmake
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_C_COMPILER x86_64-w64-mingw32-gcc-posix)
+set(CMAKE_CXX_COMPILER x86_64-w64-mingw32-g++-posix)
+```
+
+```sh
+$ cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=mingw.cmake && cmake --build build -j$(nproc)
+```
+
+The tests are not registered by CMake for a cross build (the binary can not be run there);
+run them yourself, see Tests below.
+
 The build was verified with MinGW-w64 GCC 13 and run under Wine 10, see `misc/PROBLEMS.md`.
 
 ## Tests
@@ -182,3 +215,15 @@ $ bo remote run "ls -la"
 ```
 
 The exit code of `bo remote run` is the exit code of the remote command.
+
+
+## Authors and credits
+
+- **Evgenii Sopov (sea5kg)** — author, maintainer — [github.com/sea5kg](https://github.com/sea5kg)
+- **zai (AI assistant, GLM)** — pair programming: binary protocol implementation, client code generator, smoke tests
+
+### Third-party
+
+- [SQLITE](https://www.sqlite.org/download.html) (v3.53.1) - SQLite is in the Public Domain
+- [HowardHinnant/date](https://github.com/HowardHinnant/date) (v3.0.4) - Parser for datetime
+- [nlohmann/json](https://github.com/nlohmann/json) (v3.12.0) - Reader/Writer for json format
