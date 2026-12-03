@@ -181,6 +181,15 @@ std::pair<std::string, std::string> publicKey(const std::string &boHome, const s
        i < out.size() && hash.size() < 64 && std::isxdigit(static_cast<unsigned char>(out[i])); i++) {
     hash += static_cast<char>(std::tolower(static_cast<unsigned char>(out[i])));
   }
+  // the identity exists now: the second call must work too (it crashed once: the TLS library
+  // was not loaded in that path), and a lost id.pub is made again from the certificate
+  RunResult again = runBo({"config", "pubkey"}, cwd);
+  check(again.exitCode == 0 && contains(again.output, pem),
+        "config pubkey works again when the identity exists already (exit " + std::to_string(again.exitCode) + ")");
+  removeFile(Identity::inDirectory(boHome).pubPath);
+  RunResult restored = runBo({"config", "pubkey"}, cwd);
+  check(restored.exitCode == 0 && contains(restored.output, pem) && isFile(Identity::inDirectory(boHome).pubPath),
+        "config pubkey makes a lost id.pub again (exit " + std::to_string(restored.exitCode) + ")");
   return {pem, hash};
 }
 

@@ -21,6 +21,8 @@
   its key to known_hosts? [y/N]". `y` adds the line `<host>:<port> <sha-256>` to
   `BO_HOME/known_hosts`; `n` or no answer (a script) refuses the session (code 12). A known
   server with another key is refused without a question
+- Fixed: `bo config pubkey` crashed when the identity existed already (the TLS library was
+  not loaded in that path); every function of `Tls` loads it now
 
 ## [v0.1.1] - (2026 Dec 03)
 

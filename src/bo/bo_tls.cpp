@@ -545,6 +545,9 @@ bool writePublicKeyFile(const std::string &pubPath, X509 *cert) {
 }
 
 bool Tls::ensureIdentity(const std::string &homeDir, std::string &error) {
+  if (!loadOnce(error)) {
+    return false; // the files of an existing identity are read with the library too
+  }
   Identity identity = Identity::inDirectory(homeDir);
   if (isFile(identity.keyPath) && isFile(identity.certPath)) {
     if (isFile(identity.pubPath)) {
@@ -636,6 +639,10 @@ bool Tls::ensureIdentity(const std::string &homeDir, std::string &error) {
 
 bool Tls::publicKeyHashOfPem(const std::string &pem, std::string &hash) {
   hash.clear();
+  std::string error;
+  if (!loadOnce(error)) {
+    return false; // the library may not be loaded in this process yet ('bo config pubkey')
+  }
   if (!pem.empty() && pem.find("-----BEGIN CERTIFICATE-----") != std::string::npos) {
     BIO *bio = g_BIO_new_mem_buf(pem.data(), static_cast<int>(pem.size()));
     X509 *cert = bio != nullptr ? g_PEM_read_bio_X509(bio, nullptr, nullptr, nullptr) : nullptr;
@@ -664,6 +671,9 @@ bool Tls::publicKeyHashOfPem(const std::string &pem, std::string &hash) {
 
 bool Tls::publicKeyHashesFromFile(const std::string &path, std::vector<std::string> &hashes, std::string &error) {
   hashes.clear();
+  if (!loadOnce(error)) {
+    return false;
+  }
   std::string text;
   if (!readFile(path, text)) {
     error = "Could not read " + path;
