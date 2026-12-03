@@ -33,9 +33,10 @@ void prepareInitialFiles(const std::string &workdir) {
   writeFile(pathJoin(workdir, longName), "long path\n");
 }
 
-// Runs 'bo sync' from workdir with the isolated BO_HOME. Returns false when it failed
+// Runs 'bo sync' from workdir with the isolated BO_HOME. Returns false when it failed.
+// The server is not known to the client at first: "y" trusts its key (known_hosts)
 bool runSync(const std::string &workdir) {
-  RunResult result = runBo({"sync"}, workdir);
+  RunResult result = runBo({"sync"}, workdir, "y\n");
   std::cout << result.output << std::flush;
   if (result.exitCode != 0) {
     std::cout << "ERROR: bo sync exited with the code " << result.exitCode << std::endl;

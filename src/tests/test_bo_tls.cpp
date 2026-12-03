@@ -8,6 +8,9 @@
 //   - a wrong fingerprint: the client refuses the server, nothing is synced
 //   - tls 'off': the client stays on the plain connection
 //   - BO_REQUIRE_TLS: plain connections are rejected
+//   - a server that is not in known_hosts: the client asks "trust this server?" — "y" adds
+//     the key to known_hosts (like in ssh), "n" or no answer refuses; a known server with
+//     another key is refused without a question
 //   - mutual authentication by public keys: the server has authorized_keys (the public keys
 //     of the clients, like in ssh), the client has known_hosts (the public keys of servers)
 //
@@ -75,17 +78,18 @@ RunResult runProgram(const std::vector<std::string> &command, const std::string 
 // ---------------------------------------------------------------------
 // what a case checks
 
-// the sync works (inside TLS or not) and the remote command too
+// the sync works (inside TLS or not) and the remote command too.
+// The server is not known to the client at first: "y" answers the question about its key
 void expectSynced(const std::string &workdir, const std::string &targetDir, bool tls) {
-  RunResult result = runBo({"sync"}, workdir, "", 120);
+  RunResult result = runBo({"sync"}, workdir, "y\n", 120);
   check(result.exitCode == 0 && listFiles(workdir) == listFiles(targetDir),
         "sync works (exit " + std::to_string(result.exitCode) + ")");
   check(contains(result.output, MARKER) == tls, tls ? "TLS was used" : "TLS was not used");
-  result = runBo({"remote", "run", "echo", "via", "tls"}, workdir, "", 120);
+  result = runBo({"remote", "run", "echo", "via", "tls"}, workdir, "y\n", 120);
   check(result.exitCode == 0 && contains(result.output, "via tls\n"),
         "remote command works (exit " + std::to_string(result.exitCode) + ")");
   // a line longer than one TLS record (16 KB) has to arrive complete
-  result = runBo({"remote", "run", "head -c 20000 /dev/zero | tr '\\0' a"}, workdir, "", 120);
+  result = runBo({"remote", "run", "head -c 20000 /dev/zero | tr '\\0' a"}, workdir, "y\n", 120);
   check(result.exitCode == 0 && contains(result.output, std::string(20000, 'a')),
         "a long output line is not truncated (exit " + std::to_string(result.exitCode) + ")");
 }
@@ -264,10 +268,16 @@ void prepareMtls(Mtls &m) {
   m.authorizedKeys = pathJoin(m.srvHome, "authorized_keys");
 }
 
-// run the client of the mTLS cases
+// run the client of the mTLS cases (without a standard input: its questions are not answered)
 RunResult mtlsClient(const Mtls &m, const std::vector<std::string> &args) {
   setEnvVar("BO_HOME", m.cliHome);
   return runBo(args, m.workdir, "", 120);
+}
+
+// the same with the answer typed in
+RunResult mtlsClientWithAnswer(const Mtls &m, const std::vector<std::string> &args, const std::string &answer) {
+  setEnvVar("BO_HOME", m.cliHome);
+  return runBo(args, m.workdir, answer, 120);
 }
 
 // the sync works and the server key is pinned by known_hosts
@@ -317,20 +327,62 @@ void mtlsCasesAuthorizedKeys(const Mtls &m) {
   removeFile(m.authorizedKeys);
 }
 
+// a server that is not known: the question about its key
+void mtlsCasesUnknownServer(const Mtls &m, const std::string &serverHash) {
+  std::cout << "--- a server that is not in known_hosts ---\n";
+  removeFile(m.knownHosts); // the server is not known at all
+  std::string address = std::string(SERVER_HOST) + ":" + std::to_string(SERVER_PORT);
+  RunResult result = mtlsClientWithAnswer(m, {"sync"}, "n\n");
+  bool refused = result.exitCode == 12 && contains(result.output, "not trusted") &&
+                 contains(result.output, "Trust this server");
+  std::string knownHosts;
+  bool kept = !exists(m.knownHosts) || (readFile(m.knownHosts, knownHosts) && !contains(knownHosts, serverHash));
+  check(refused && kept, "an unknown server: 'n' — the client refuses and known_hosts is not changed");
+  result = mtlsClient(m, {"sync"}); // no answer: the standard input is closed
+  bool hinted = result.exitCode == 12 && contains(result.output, "in a terminal once") &&
+                contains(result.output, address + " " + serverHash);
+  check(hinted, "an unknown server without an answer (a script): the client refuses and tells how to trust it");
+  result = mtlsClientWithAnswer(m, {"sync"}, "y\n");
+  bool asked = result.exitCode == 0 && contains(result.output, "Trust this server and add its key to known_hosts?") &&
+               contains(result.output, "added to " + m.knownHosts);
+  check(asked, "an unknown server: 'y' — the client trusts it and goes on");
+  bool added = readFile(m.knownHosts, knownHosts) && contains(knownHosts, "\n" + address + " " + serverHash + "\n");
+  check(added, "'y' adds the line '<host>:<port> <sha-256 of the key>' to known_hosts");
+  result = mtlsClient(m, {"sync"});
+  bool noQuestion = result.exitCode == 0 && !contains(result.output, "Trust this server") &&
+                    contains(result.output, "(known_hosts)");
+  check(noQuestion, "the trusted server is not asked about again");
+
+  std::cout << "--- a known server with another key ---\n";
+  std::string line = address + " " + serverHash;
+  size_t at = knownHosts.find(line);
+  if (at != std::string::npos) {
+    knownHosts.replace(at, line.size(), address + " " + std::string(64, '0'));
+    writeFile(m.knownHosts, knownHosts);
+  }
+  result = mtlsClientWithAnswer(m, {"sync"}, "y\n"); // would be trusted if the client asked
+  bool changed = result.exitCode == 12 && contains(result.output, "has changed") &&
+                 !contains(result.output, "Trust this server");
+  check(changed, "a known server shows another key: the client refuses without a question");
+  writeFile(m.knownHosts, m.srvPub);
+}
+
 // what the client trusts: known_hosts
-void mtlsCasesKnownHosts(const Mtls &m) {
+void mtlsCasesKnownHosts(const Mtls &m, const std::string &serverHash) {
   writeFile(m.authorizedKeys, m.cliPub);
   std::cout << "--- known_hosts = the key of another machine ---\n";
   writeFile(m.knownHosts, m.otherPub);
-  mtlsRefused(m, "a server with another key", "known_hosts");
+  mtlsRefused(m, "a server that is not known yet", "known_hosts");
   writeFile(m.knownHosts, m.srvCert);
   mtlsSyncWorks(m, "the certificate of the server instead of its public key");
-  std::cout << "--- known_hosts is removed: the server is not pinned ---\n";
+  std::cout << "--- known_hosts is removed: the client asks about the server again ---\n";
   removeFile(m.knownHosts);
-  RunResult result = mtlsClient(m, {"sync"});
-  check(result.exitCode == 0 && contains(result.output, "not pinned"),
-        "without known_hosts the client connects and reports the server key");
+  RunResult result = mtlsClientWithAnswer(m, {"sync"}, "y\n");
+  bool askedAgain = result.exitCode == 0 && contains(result.output, "Trust this server") &&
+                    contains(result.output, "added to " + m.knownHosts);
+  check(askedAgain, "without known_hosts the client asks about the server and 'y' makes a new file");
   writeFile(m.knownHosts, m.srvPub);
+  mtlsCasesUnknownServer(m, serverHash);
 }
 
 } // namespace
@@ -373,7 +425,9 @@ int main() {
     check(false, "server did not start");
   } else {
     mtlsCasesAuthorizedKeys(m);
-    mtlsCasesKnownHosts(m);
+    std::string serverHash;
+    bo::Tls::publicKeyHashOfPem(m.srvPub, serverHash);
+    mtlsCasesKnownHosts(m, serverHash);
     server.stop();
   }
   return finish(server);
