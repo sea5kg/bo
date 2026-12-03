@@ -26,6 +26,7 @@
 - When the server does not accept the key of the machine, the client prints the public key
   and the instruction to add it to the keys file of the server (the same output as
   `bo config pubkey`); the refusal of the server names the keys file, not authorized_keys
+- Added copyrights to source files
 
 ## [v0.1.1] - (2026 Dec 03)
 
