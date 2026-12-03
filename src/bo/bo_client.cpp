@@ -34,8 +34,8 @@ BoClientSocketHandler::BoClientSocketHandler(const ServerConfig &server, const s
 // ---------------------------------------------------------------------
 // sync
 
-bool BoClientSocketHandler::runSync(BoFilesCache &cache, int &skipped) {
-  skipped = 0;
+bool BoClientSocketHandler::runSync(BoFilesCache &cache, std::vector<SkippedFile> &skipped) {
+  skipped.clear();
   std::string snapshotPath = cache.snapshotPath();
   if (!writeFile(snapshotPath, cache.snapshot())) {
     fatal(601, "Could not write the cache snapshot " + snapshotPath);
@@ -79,8 +79,7 @@ bool BoClientSocketHandler::runSync(BoFilesCache &cache, int &skipped) {
         cache.markSynced(file);
       } else {
         // the file stays marked for update: it will be sent again by the next sync
-        skipped++;
-        std::cout << "SKIPPED on the server: " << file << " (" << proto.lastSkipReason() << ")\n";
+        skipped.emplace_back(file, proto.lastSkipReason());
       }
       synced++;
       printStatistics(start, synced, total);
@@ -97,7 +96,7 @@ bool BoClientSocketHandler::runSync(BoFilesCache &cache, int &skipped) {
   if (!cache.save()) {
     fatal(601, "Could not save the cache file " + cache.cachePath());
   }
-  return completed && skipped == 0;
+  return completed && skipped.empty();
 }
 
 // ---------------------------------------------------------------------

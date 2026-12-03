@@ -349,12 +349,15 @@ def test_actions(target_dir):
 
 
 def test_skipped_file(target_dir):
-    """ a file the server can not move into place is skipped; the session goes on """
+    """ files the server can not write are skipped; the session goes on """
     obstacle = os.path.join(target_dir, "skipped.txt")
     # a directory where the file must go: the move fails every time
     os.makedirs(obstacle, exist_ok=True)
+    blocker = os.path.join(target_dir, "blocker")
+    write_file(blocker, "a file where the directory 'blocker' must be created")
     entries = {
         "after.txt": update_entry(b"after"),
+        "blocker/inner.txt": update_entry(b"inner"),
         "skipped.txt": update_entry(b"skipped"),
         "zz-last.txt": update_entry(b"last"),
     }
@@ -368,8 +371,15 @@ def test_skipped_file(target_dir):
         client.send(b"after")
         check(client.recv() == b"ACCEPTED", "skipped file: the first file is accepted")
         client.send(ACTION_REQUEST)
+        check(client.recv() == b"ACTION_SEND_ME_FILE blocker/inner.txt",
+              "skipped file: the file without a directory is requested")
+        client.send(b"inner")
+        reply = client.recv()
+        check(reply.startswith(b"SKIPPED could not create the directory"),
+              f"skipped file: the directory can not be created -> SKIPPED (got {reply!r})")
+        client.send(ACTION_REQUEST)
         check(client.recv() == b"ACTION_SEND_ME_FILE skipped.txt",
-              "skipped file: the file is requested")
+              "skipped file: the data of the skipped file is discarded, the next file is requested")
         client.send(b"skipped")
         started = time.time()
         reply = client.recv()
@@ -386,11 +396,14 @@ def test_skipped_file(target_dir):
         client.send(ACTION_REQUEST)
         check(client.recv() == b"ACTIONS_COMPLETED", "skipped file: ACTIONS_COMPLETED at the end")
     check(os.path.isdir(obstacle), "skipped file: the obstacle is not touched")
+    check(read_bytes(blocker) == b"a file where the directory 'blocker' must be created",
+          "skipped file: the file that blocks the directory is not touched")
     check(read_bytes(os.path.join(target_dir, "zz-last.txt")) == b"last",
           "skipped file: the next file is written")
     leftovers = [name for name in os.listdir(target_dir) if name.startswith(".bo-")]
     check(not leftovers, "skipped file: no temporary file is left")
     os.rmdir(obstacle)
+    os.remove(blocker)
 
 
 def test_file_errors(target_dir):
