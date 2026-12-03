@@ -1,6 +1,7 @@
 #!/bin/bash
 # The windows build under wine: bo-win-<version>.zip (made by build_simple.sh) is unpacked and
-#   1. the test suites are run with the windows server (the client is ./bo of this machine),
+#   1. the test suites are run with the windows server (the client is ./bo of this machine):
+#      the python ones in tests/ and the conformance test of the protocol (a C++ binary),
 #   2. the windows client and the windows server work together with non-ascii (utf-8) paths:
 #      in the working directory, in the target directory, in BO_HOME (the TLS identity is
 #      created there) and in the directory of a remote command. The suites can not do this:
@@ -34,6 +35,7 @@ BO_EXE="$WORK/unz/bo.exe"
 export WINEDEBUG=-all WINEDLLOVERRIDES=mscoree,mshtml@,mshtml@ WINEPREFIX="$WORK/prefix"
 PORT=4319
 STATUS=0
+PROTOCOL_TEST="${BO_TEST_PROTOCOL_BIN:-$PWD/tmp/release/tests/test_bo_protocol}"  # made by build_simple.sh
 
 free_port() {
     # the server of a previous scenario must be gone (nothing else listens on the port of bo)
@@ -59,7 +61,7 @@ echo "=== 1. the test suites with the windows server ($ARCHIVE) ==="
 export BO_TEST_CLIENT="$PWD/bo"
 export BO_TEST_SERVER="wine $BO_EXE"
 KNOWN='remote run |remote command works|output line is not truncated'  # cmd.exe and CRLF under wine
-for suite in sync remote protocol tls; do
+for suite in sync remote tls; do
     timeout 900 python3 "tests/test_bo_$suite.py" > "$WORK/$suite.log" 2>&1
     unexpected=$(grep '^FAIL' "$WORK/$suite.log" | grep -v -E "$KNOWN")
     echo "test_bo_$suite: $(grep -c '^OK' "$WORK/$suite.log") OK, $(grep '^FAIL' "$WORK/$suite.log" | grep -c -E "$KNOWN") known under wine"
@@ -67,6 +69,23 @@ for suite in sync remote protocol tls; do
     STATUS=$((STATUS + $(echo "$unexpected" | grep -c -v '^$')))
     free_port || STATUS=$((STATUS + 1))
 done
+# the conformance test of the protocol is a C++ binary: it runs natively, the server is bo.exe
+if [ -x "$PROTOCOL_TEST" ]; then
+    timeout 900 "$PROTOCOL_TEST" > "$WORK/protocol.log" 2>&1
+    code=$?
+    failed=$(grep -c '^FAIL' "$WORK/protocol.log")
+    echo "test_bo_protocol (c++): $(grep -c '^OK' "$WORK/protocol.log") OK, $failed FAIL"
+    grep '^FAIL' "$WORK/protocol.log" | cut -c1-150
+    STATUS=$((STATUS + failed))
+    if [ "$code" -ne 0 ] && [ "$failed" -eq 0 ]; then
+        echo "FAIL: the conformance test exited with the code $code"
+        STATUS=$((STATUS + 1))
+    fi
+else
+    echo "FAIL: $PROTOCOL_TEST not found (build it: ./build_simple.sh)"
+    STATUS=$((STATUS + 1))
+fi
+free_port || STATUS=$((STATUS + 1))
 
 echo "=== 2. the windows client and the windows server with non-ascii paths ==="
 W="$WORK/w"
@@ -123,6 +142,11 @@ for _ in $(seq 1 40); do
     sleep 1
 done
 
+if grep -a -q "activeCodePage" "$BO_EXE"; then
+    echo "OK: the manifest (activeCodePage UTF-8) is embedded in bo.exe"
+else
+    echo "NOTE: bo.exe has no manifest inside (built without windres?)"
+fi
 run_client "$WORK_DIR" "$W/sync1.log" sync
 expect "the first sync (over TLS)" $? "$W/sync1.log" "TLS: OpenSSL"
 check "the TLS identity is created in a non-ascii BO_HOME" test -f "$HOME_DIR/id.key" -a -f "$HOME_DIR/id.crt"

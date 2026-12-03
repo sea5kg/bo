@@ -6,7 +6,7 @@ Utility for sync files (like rsync) and run build on remote server (or Virtual M
 
 ```
 $ bo help
-Welcome to bo (v0.1.1)!
+Welcome to bo (v0.1.2)!
 Utility for sync files (like rsync) and run build on remote server (or Virtual Machine in local network)
 
 Usage:
@@ -123,19 +123,21 @@ The build was verified with MinGW-w64 GCC 13 and run under Wine 10, see `misc/PR
 
 ## Tests
 
-The tests are python scripts (they need `python3` with the module `pyyaml`): they start
-`bo server` in a subprocess and run `bo` against it.
+The conformance test of the protocol is written in C++ (`src/tests/`, the binary
+`tmp/release/tests/test_bo_protocol` after the build): it starts `bo server` in a subprocess and
+talks to it over a raw socket. The end-to-end tests are python scripts in `tests/` (they need
+`python3` with the module `pyyaml`): they start `bo server` too and run `bo` against it.
 
 ```sh
 $ ./build_simple.sh                 # ctest runs all the tests against the built ./bo
-$ ./test_py.sh                      # lints the test scripts and runs them against ./bo
+$ ./test_py.sh                      # lints the python tests and runs them against ./bo
 ```
 
 `BO_TEST_CLIENT` and `BO_TEST_SERVER` point the tests to another command, for example a
 sanitized build — or the windows binary under Wine (the conformance test needs the server only):
 ```sh
 $ BO_TEST_CLIENT=/tmp/bo-asan BO_TEST_SERVER=/tmp/bo-asan python3 tests/test_bo_tls.py
-$ BO_TEST_SERVER="wine ./bo.exe" python3 tests/test_bo_protocol.py
+$ BO_TEST_SERVER="wine ./bo.exe" tmp/release/tests/test_bo_protocol
 ```
 
 `tests/wine_check.sh` runs the windows archive under Wine (when it is installed): the suites

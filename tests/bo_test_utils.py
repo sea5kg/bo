@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """
-Shared helpers for the end-to-end tests of bo (test_bo_remote.py, test_bo_protocol.py,
-test_bo_tls.py).
-Not a test itself.
+Shared helpers for the end-to-end tests of bo (test_bo_remote.py, test_bo_tls.py).
+Not a test itself. The conformance test of the protocol is written in C++ (src/tests/).
 """
 
 import contextlib
