@@ -66,7 +66,10 @@ else
     WIN_PREFIX="${WIN_CXX%-g++-posix}"
     WIN_PREFIX="${WIN_PREFIX%-g++}"
     WIN_RES=()
-    if command -v "$WIN_PREFIX-windres" > /dev/null 2>&1; then
+    if [ ! -f src/bo-win.manifest ]; then
+        skipped "the manifest of bo.exe: src/bo-win.manifest is missing in this checkout" \
+            "it has to be in the repository (git pull), bo.exe is built without it for now"
+    elif command -v "$WIN_PREFIX-windres" > /dev/null 2>&1; then
         # from the directory of the resource script: older versions of windres look up the
         # manifest named in it relative to the current directory only
         if (cd src && "$WIN_PREFIX-windres" -i bo-win.rc -O coff -o ../tmp/win-manifest.res); then

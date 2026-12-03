@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity type="win32" name="bo" version="0.1.0.0"/>
+  <!-- Windows 10 1903 and newer: the narrow (A) functions of the system take utf-8.
+       The paths of bo are utf-8 strings on every platform; bo itself uses the wide functions,
+       the manifest covers the rest (for example the file functions of OpenSSL and std::system) -->
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings xmlns:ws2019="http://schemas.microsoft.com/SMI/2019/WindowsSettings">
+      <ws2019:activeCodePage>UTF-8</ws2019:activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>
