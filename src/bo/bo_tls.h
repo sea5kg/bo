@@ -66,6 +66,10 @@ public:
   // Creates the identity (id.key, id.crt, id.pub) in homeDir if it does not exist yet
   static bool ensureIdentity(const std::string &homeDir, std::string &error);
 
+  // What 'bo config pubkey' shows: the files of the identity (it is created when there is
+  // none), the sha-256 of the public key and the public key as PEM. Returns false with the error
+  static bool publicKeyReport(const std::string &homeDir, std::string &report, std::string &error);
+
   // SHA-256 of the DER certificate as a hex string
   static bool certificateFingerprint(const std::string &certPath, std::string &fingerprint, std::string &error);
 

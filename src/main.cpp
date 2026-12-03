@@ -293,25 +293,15 @@ int runConfigCommand(
   } else if (sub == "path") {
     std::cout << "BO_CONFIG_FILEPATH: " << config.filePath() << "\n";
   } else if (sub == "pubkey") {
+    std::string report;
     std::string error;
-    if (!bo::Tls::ensureIdentity(config.homeDir(), error)) {
+    if (!bo::Tls::publicKeyReport(config.homeDir(), report, error)) {
       bo::fatal(12, "Could not create the identity: " + error);
     }
-    bo::Identity identity = bo::Identity::inDirectory(config.homeDir());
-    std::vector<std::string> hashes;
-    std::string publicKey;
-    if (
-      !bo::readFile(identity.pubPath, publicKey) ||
-      !bo::Tls::publicKeyHashesFromFile(identity.pubPath, hashes, error) || hashes.empty()
-    ) {
-      bo::fatal(12, "Could not read the public key " + identity.pubPath + ": " + error);
-    }
-    std::cout << "Identity: " << identity.keyPath << " (the private key: keep it secret)\n"
-              << "Public key: " << identity.pubPath << "\n"
-              << "Public key sha256: " << hashes[0] << "\n\n"
-              << publicKey
-              << "\nAdd this public key to 'authorized_keys' in BO_HOME of a server that must accept this machine,\n"
-              << "or to 'known_hosts' in BO_HOME of a client that must trust this machine as a server.\n";
+    std::cout << report
+              << "\nAdd this public key to the keys file of the server that must accept this machine ('clients'\n"
+                 "in its bo-server.yml, auth_keys by default), or to 'known_hosts' in BO_HOME of a client\n"
+                 "that must trust this machine as a server.\n";
   } else if (sub == "info") {
     if (!hasWorkdir) {
       bo::fatal(4, "Not initialized current directory: " + cur);

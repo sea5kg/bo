@@ -299,11 +299,16 @@ std::string mtlsSyncWorks(const Mtls &m, const std::string &name) {
   return result.output;
 }
 
-// the client is refused with the reason in the output
-void mtlsRefused(const Mtls &m, const std::string &name, const std::string &text) {
+// the client is refused with the reason in the output; its public key is shown with the
+// instruction to add it to the keys file of the server
+void mtlsRefused(const Mtls &m, const std::string &name) {
   RunResult result = mtlsClient(m, {"sync"});
-  check(result.exitCode != 0 && contains(result.output, text),
+  check(result.exitCode != 0 && contains(result.output, "not in the keys file"),
         name + ": the client is refused (exit " + std::to_string(result.exitCode) + ")");
+  bool shown = contains(result.output, "Add this public key to the keys file of the server") &&
+               contains(result.output, "-----BEGIN PUBLIC KEY-----") &&
+               contains(result.output, "Public key sha256: ");
+  check(shown, name + ": the client shows its public key and where to add it");
 }
 
 // what the server accepts: authorized_keys
@@ -318,13 +323,13 @@ void mtlsCasesAuthorizedKeys(const Mtls &m) {
   check(ran, "a remote command works over mTLS (exit " + std::to_string(result.exitCode) + ")");
   std::cout << "--- authorized_keys = the key of another machine ---\n";
   writeFile(m.authorizedKeys, m.otherPub);
-  mtlsRefused(m, "a client with another key", "authorized_keys");
+  mtlsRefused(m, "a client with another key");
   std::cout << "--- authorized_keys = comments, the certificate of the client, a second key ---\n";
   writeFile(m.authorizedKeys, "# the client of Alice\n\n" + m.cliCert + "\n# a second key:\n" + m.otherPub);
   mtlsSyncWorks(m, "a certificate instead of the public key");
   std::cout << "--- an empty authorized_keys: nobody is authorized ---\n";
   writeFile(m.authorizedKeys, "");
-  mtlsRefused(m, "an empty authorized_keys", "authorized_keys");
+  mtlsRefused(m, "an empty keys file");
   std::cout << "--- no authorized_keys: any client, without a client certificate ---\n";
   removeFile(m.authorizedKeys);
   result = mtlsClient(m, {"sync"});
@@ -332,7 +337,7 @@ void mtlsCasesAuthorizedKeys(const Mtls &m) {
         "without authorized_keys any client is accepted (exit " + std::to_string(result.exitCode) + ")");
   std::cout << "--- authorized_keys appears while the server is running ---\n";
   writeFile(m.authorizedKeys, m.otherPub);
-  mtlsRefused(m, "a file added at run time", "authorized_keys");
+  mtlsRefused(m, "a keys file added at run time");
   removeFile(m.authorizedKeys);
 }
 
@@ -381,7 +386,9 @@ void mtlsCasesKnownHosts(const Mtls &m, const std::string &serverHash) {
   writeFile(m.authorizedKeys, m.cliPub);
   std::cout << "--- known_hosts = the key of another machine ---\n";
   writeFile(m.knownHosts, m.otherPub);
-  mtlsRefused(m, "a server that is not known yet", "known_hosts");
+  RunResult unknown = mtlsClient(m, {"sync"}); // the question about its key is not answered
+  check(unknown.exitCode != 0 && contains(unknown.output, "known_hosts"),
+        "a server that is not known yet: the client is refused (exit " + std::to_string(unknown.exitCode) + ")");
   writeFile(m.knownHosts, m.srvCert);
   mtlsSyncWorks(m, "the certificate of the server instead of its public key");
   std::cout << "--- known_hosts is removed: the client asks about the server again ---\n";

@@ -419,7 +419,7 @@ private:
           "Rejected " + m_peer + ": the public key of the client (" + (hash.empty() ? "none" : "sha256 " + hash) +
           ") is not in " + authorizedPath
         );
-        m_socket.sendAll("FAILED the public key of this client is not in authorized_keys of the server");
+        m_socket.sendAll("FAILED the public key of this client is not in the keys file of the server");
         return false;
       }
       log("TLS established with " + m_peer + ", the client public key sha256 " + hash);

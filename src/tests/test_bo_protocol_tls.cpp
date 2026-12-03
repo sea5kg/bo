@@ -37,8 +37,8 @@ void testMtlsWithCertificate(ProtocolState &state, const Identity &identity, boo
     std::string data;
     bool closed = client.readAll(data);
     bool refused = startsWith(first, "FAILED") && closed && data.empty();
-    check(refused, refused ? "MTLS: a client whose key is not in authorized_keys is refused"
-                           : withGot("MTLS: a client whose key is not in authorized_keys is refused", first));
+    check(refused, refused ? "MTLS: a client whose key is not in the keys file is refused"
+                           : withGot("MTLS: a client whose key is not in the keys file is refused", first));
     return;
   }
   checkStartsWith(first, "ACCEPTED", "MTLS: a client with an authorized key works inside TLS");

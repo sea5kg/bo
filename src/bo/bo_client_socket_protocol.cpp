@@ -296,6 +296,21 @@ std::string BoClientSocketProtocol::readReply(size_t maxSize) {
 // ---------------------------------------------------------------------
 // commands
 
+// The server refused the key of this machine: show the key and tell where to add it,
+// like 'bo config pubkey' does
+void BoClientSocketProtocol::explainRefusedKey() {
+  std::cout << "The server does not accept the key of this machine: it is not in the keys file of the server.\n"
+               "Add this public key to the keys file of the server ('clients' in its bo-server.yml,\n"
+               "auth_keys by default, next to bo-server.yml) and connect again:\n";
+  std::string report;
+  std::string error;
+  if (Tls::publicKeyReport(m_homeDir, report, error)) {
+    std::cout << "\n" << report << "\n";
+  } else {
+    std::cout << "The public key of this machine could not be made (" << error << ")\n";
+  }
+}
+
 void BoClientSocketProtocol::sendParam(const std::string &name, const std::string &value) {
   std::string command = trim(trim(name) + " " + trim(value));
   if (!m_socket.sendAll(command + "\n")) {
@@ -303,6 +318,9 @@ void BoClientSocketProtocol::sendParam(const std::string &name, const std::strin
   }
   std::string reply = readReply(1024);
   if (!startsWith(reply, "ACCEPTED")) {
+    if (reply.find("public key of this client is not in") != std::string::npos) {
+      explainRefusedKey();
+    }
     fatal(557, "Expected [ACCEPTED] but got [" + reply + "]");
   }
 }
