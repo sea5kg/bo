@@ -23,6 +23,9 @@
   server with another key is refused without a question
 - Fixed: `bo config pubkey` crashed when the identity existed already (the TLS library was
   not loaded in that path); every function of `Tls` loads it now
+- When the server does not accept the key of the machine, the client prints the public key
+  and the instruction to add it to the keys file of the server (the same output as
+  `bo config pubkey`); the refusal of the server names the keys file, not authorized_keys
 
 ## [v0.1.1] - (2026 Dec 03)
 

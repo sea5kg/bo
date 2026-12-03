@@ -501,6 +501,27 @@ bool usePrivateKey(SSL_CTX *ctx, const std::string &keyPath) {
   return ok;
 }
 
+bool Tls::publicKeyReport(const std::string &homeDir, std::string &report, std::string &error) {
+  if (!ensureIdentity(homeDir, error)) {
+    return false;
+  }
+  Identity identity = Identity::inDirectory(homeDir);
+  std::vector<std::string> hashes;
+  std::string publicKey;
+  if (
+    !readFile(identity.pubPath, publicKey) || !publicKeyHashesFromFile(identity.pubPath, hashes, error) ||
+    hashes.empty()
+  ) {
+    error = "Could not read the public key " + identity.pubPath + ": " + error;
+    return false;
+  }
+  report = "Identity: " + identity.keyPath + " (the private key: keep it secret)\n"
+           "Public key: " + identity.pubPath + "\n"
+           "Public key sha256: " + hashes[0] + "\n\n" +
+           publicKey;
+  return true;
+}
+
 bool Tls::certificateFingerprint(const std::string &certPath, std::string &fingerprint, std::string &error) {
   if (!loadOnce(error)) {
     return false;
