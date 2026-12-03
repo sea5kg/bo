@@ -34,7 +34,8 @@ BoClientSocketHandler::BoClientSocketHandler(const ServerConfig &server, const s
 // ---------------------------------------------------------------------
 // sync
 
-bool BoClientSocketHandler::runSync(BoFilesCache &cache) {
+bool BoClientSocketHandler::runSync(BoFilesCache &cache, int &skipped) {
+  skipped = 0;
   std::string snapshotPath = cache.snapshotPath();
   if (!writeFile(snapshotPath, cache.snapshot())) {
     fatal(601, "Could not write the cache snapshot " + snapshotPath);
@@ -51,7 +52,9 @@ bool BoClientSocketHandler::runSync(BoFilesCache &cache) {
   proto.sendParam("CACHE_SIZE", size);
   proto.sendParam("SEND_BUFFER_SIZE", static_cast<long long>(SEND_BUFFER));
   proto.sendParam("CACHE_SEND", static_cast<long long>(1));
-  proto.sendFile(snapshotPath);
+  if (proto.sendFile(snapshotPath) == FileReply::Skipped) {
+    fatal(8, "The server could not save the cache snapshot: " + proto.lastSkipReason());
+  }
 
   int synced = 0;
   int total = cache.numberOfFilesToUpdate();
@@ -72,8 +75,13 @@ bool BoClientSocketHandler::runSync(BoFilesCache &cache) {
       printStatistics(start, synced, total);
     } else if (startsWith(action, ACTION_SEND_ME_FILE)) {
       std::string file = action.substr(ACTION_SEND_ME_FILE.size());
-      proto.sendFile((fs::path(m_workdir) / file).string());
-      cache.markSynced(file);
+      if (proto.sendFile((fs::path(m_workdir) / file).string()) == FileReply::Accepted) {
+        cache.markSynced(file);
+      } else {
+        // the file stays marked for update: it will be sent again by the next sync
+        skipped++;
+        std::cout << "SKIPPED on the server: " << file << " (" << proto.lastSkipReason() << ")\n";
+      }
       synced++;
       printStatistics(start, synced, total);
     } else {
@@ -89,7 +97,7 @@ bool BoClientSocketHandler::runSync(BoFilesCache &cache) {
   if (!cache.save()) {
     fatal(601, "Could not save the cache file " + cache.cachePath());
   }
-  return completed;
+  return completed && skipped == 0;
 }
 
 // ---------------------------------------------------------------------

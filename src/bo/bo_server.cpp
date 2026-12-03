@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -37,6 +38,14 @@ public:
   explicit HandlerError(const std::string &message) : std::runtime_error(message) {
   }
 };
+
+// the outcome of receiving one file
+enum class FileResult { Accepted, WrongMd5, Skipped };
+
+// Moving a received file into place is retried: on windows the target is often locked
+// for a moment (an antivirus, an indexer, an editor)
+constexpr int REPLACE_ATTEMPTS = 5;
+constexpr int REPLACE_PAUSE_MS[REPLACE_ATTEMPTS - 1] = {500, 1000, 2000, 4000};
 
 std::string parentPath(const std::string &path) {
   size_t pos = path.find_last_of("/\\");
@@ -152,6 +161,10 @@ public:
       log("ERROR in connection handler (" + m_peer + "): " + err.what());
       m_socket.sendAll("FAILED");
     }
+    // let the peer read the last answer (for example the reason of a rejection) before the
+    // connection is closed: a client that has already sent its next command would otherwise
+    // get a reset instead of the answer
+    m_socket.closeGraceful(1);
   }
 
 private:
@@ -353,9 +366,27 @@ private:
     return reply("ACCEPTED " + std::to_string(m_sendBuffer));
   }
 
+  // Moves the file into place: up to REPLACE_ATTEMPTS times with growing pauses.
+  // Returns an empty string on success, the reason of the last failure otherwise
+  std::string moveIntoPlace(const std::string &from, const std::string &to) {
+    std::string error;
+    for (int attempt = 1; attempt <= REPLACE_ATTEMPTS; attempt++) {
+      if (replaceFile(from, to, error)) {
+        return "";
+      }
+      if (attempt < REPLACE_ATTEMPTS) {
+        log("Could not move the file to " + to + " (attempt " + std::to_string(attempt) + " of " +
+            std::to_string(REPLACE_ATTEMPTS) + "): " + error);
+        std::this_thread::sleep_for(std::chrono::milliseconds(REPLACE_PAUSE_MS[attempt - 1]));
+      }
+    }
+    return error;
+  }
+
   // Receives size bytes, checks md5. The data is written to a temporary file that
-  // is moved to finalPath only when the md5 is correct. Replies ACCEPTED or WRONG_MD5.
-  bool receiveFile(const std::string &finalPath, const std::string &expectedMd5, long long size) {
+  // is moved to finalPath only when the md5 is correct. Replies ACCEPTED or WRONG_MD5,
+  // or SKIPPED with the reason when the file could not be moved into place
+  FileResult receiveFile(const std::string &finalPath, const std::string &expectedMd5, long long size) {
     std::string dir = parentPath(finalPath);
     if (!dir.empty() && !makeDirs(dir)) {
       throw HandlerError("Could not create the directory " + dir);
@@ -393,8 +424,13 @@ private:
       ok = md5_of_file(tmp, md5) && md5 == expectedMd5;
       if (ok) {
         setFileMode(tmp, mode);
-        if (!replaceFile(tmp, finalPath)) {
-          throw HandlerError("Could not move the file to " + finalPath);
+        std::string moveError = moveIntoPlace(tmp, finalPath);
+        if (!moveError.empty()) {
+          // the client is told that the file is skipped and goes on with the other files
+          log("SKIPPED: could not move the file to " + finalPath + ": " + moveError);
+          removeFile(tmp);
+          reply("SKIPPED could not replace the file: " + moveError);
+          return FileResult::Skipped;
         }
       } else {
         log("WRONG_MD5: expected " + expectedMd5 + ", got " + md5);
@@ -405,8 +441,11 @@ private:
     }
     if (!ok) {
       removeFile(tmp);
+      reply("WRONG_MD5");
+      return FileResult::WrongMd5;
     }
-    return reply(ok ? "ACCEPTED" : "WRONG_MD5") && ok;
+    reply("ACCEPTED");
+    return FileResult::Accepted;
   }
 
   bool onCacheSend() {
@@ -421,7 +460,7 @@ private:
     if (tmp.empty()) {
       throw HandlerError(error);
     }
-    bool received = false;
+    FileResult received = FileResult::WrongMd5;
     try {
       received = receiveFile(tmp, m_cacheMd5, m_cacheSize);
     } catch (...) {
@@ -431,11 +470,11 @@ private:
     bool valid = false;
     std::string content;
     std::string yamlError;
-    if (received && readFile(tmp, content)) {
+    if (received == FileResult::Accepted && readFile(tmp, content)) {
       valid = yamlParse(content, m_cache, yamlError) && validateCache(m_cache, yamlError);
     }
     removeFile(tmp);
-    if (!received) {
+    if (received != FileResult::Accepted) {
       log("The cache file is corrupted, close connection " + m_peer);
       return false;
     }
@@ -478,10 +517,12 @@ private:
         if (!reply("ACTION_SEND_ME_FILE " + path)) {
           return false;
         }
-        if (!receiveFile(full, info.find("md5")->scalar, size)) {
+        FileResult received = receiveFile(full, info.find("md5")->scalar, size);
+        if (received == FileResult::WrongMd5) {
           log("Failed to receive " + path + ", close connection " + m_peer);
           return false;
         }
+        // Skipped: the file stays in the cache of the client, it will be sent again by the next sync
       }
       std::string name;
       std::string value;
@@ -566,6 +607,14 @@ private:
 
 ServerSecurity BoServer::initSecurity() {
   ServerSecurity security;
+  std::error_code cwdError;
+  fs::path cwd = fs::current_path(cwdError);
+  log("Working directory: " + (cwdError ? std::string("(unknown)") : cwd.string()));
+  std::string executable = executablePath();
+  if (!executable.empty()) {
+    log("Executable: " + executable);
+  }
+  log("BO_HOME: " + m_homeDir);
   std::string requireTls = toLower(trim(envVar("BO_REQUIRE_TLS")));
   security.requireTls = !requireTls.empty() && requireTls != "0" && requireTls != "false" && requireTls != "no";
   security.authToken = trim(envVar("BO_AUTH_TOKEN"));

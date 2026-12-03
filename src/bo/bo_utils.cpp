@@ -13,6 +13,10 @@
 #include <iostream>
 #include <iterator>
 #include <system_error>
+#ifdef __APPLE__
+#include <climits>
+#include <mach-o/dyld.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -76,6 +80,36 @@ std::string toLower(std::string s) {
 std::string envVar(const std::string &name) {
   const char *value = std::getenv(name.c_str());
   return value != nullptr ? std::string(value) : "";
+}
+
+// ---------------------------------------------------------------------
+// the executable
+
+std::string executablePath() {
+#ifdef _WIN32
+  wchar_t buf[MAX_PATH + 1] = {0};
+  DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH + 1);
+  if (n == 0 || n > MAX_PATH) {
+    return "";
+  }
+  std::string utf8 = fs::path(std::wstring(buf, n)).u8string(); // utf-8: the path may have non-ascii letters
+  return utf8;
+#elif defined(__APPLE__)
+  char buf[4096] = {0};
+  uint32_t size = sizeof(buf);
+  if (_NSGetExecutablePath(buf, &size) != 0) {
+    return "";
+  }
+  char resolved[PATH_MAX] = {0};
+  return realpath(buf, resolved) != nullptr ? std::string(resolved) : std::string(buf);
+#else
+  char buf[4096] = {0};
+  ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
+  if (n <= 0) {
+    return "";
+  }
+  return std::string(buf, static_cast<size_t>(n));
+#endif
 }
 
 // ---------------------------------------------------------------------
@@ -707,12 +741,15 @@ bool setFileMode(const std::string &path, unsigned int mode) {
 #endif
 }
 
-bool replaceFile(const std::string &from, const std::string &to) {
-#ifdef _WIN32
-  return MoveFileExA(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING) != 0;
-#else
-  return std::rename(from.c_str(), to.c_str()) == 0;
-#endif
+bool replaceFile(const std::string &from, const std::string &to, std::string &error) {
+  error.clear();
+  std::error_code ec;
+  fs::rename(from, to, ec);
+  if (ec) {
+    error = ec.message();
+    return false;
+  }
+  return true;
 }
 
 bool readFile(const std::string &path, std::string &content) {

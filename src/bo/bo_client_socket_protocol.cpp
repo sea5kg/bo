@@ -236,7 +236,7 @@ bool BoClientSocketProtocol::outputRequest() {
 // ---------------------------------------------------------------------
 // files
 
-void BoClientSocketProtocol::sendFile(const std::string &filepath) {
+FileReply BoClientSocketProtocol::sendFile(const std::string &filepath) {
   if (!isFile(filepath)) {
     fatal(600, "File not found: " + filepath);
   }
@@ -253,9 +253,15 @@ void BoClientSocketProtocol::sendFile(const std::string &filepath) {
     }
   }
   std::string reply = readReply(1024);
-  if (!startsWith(reply, "ACCEPTED")) {
-    fatal(8, "Expected [ACCEPTED] but got [" + reply + "]");
+  if (startsWith(reply, "ACCEPTED")) {
+    return FileReply::Accepted;
   }
+  if (startsWith(reply, "SKIPPED ")) {
+    m_skipReason = trim(reply.substr(8));
+    return FileReply::Skipped;
+  }
+  fatal(8, "Expected [ACCEPTED] but got [" + reply + "]");
+  return FileReply::Accepted;
 }
 
 } // namespace bo

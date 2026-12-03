@@ -79,6 +79,7 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 | S→C | `ACTION_DELETED <path>` | the file is deleted on the server |
 | S→C | `ACTIONS_COMPLETED` | no more actions |
 | S→C | `WRONG_MD5` | the md5 of the received bytes does not match the expected one |
+| S→C | `SKIPPED <reason>` | the file is received, but could not be moved into place (it is locked or not writable) even after 5 attempts; the file is skipped, the session goes on |
 | S→C | `FAILED` | an error on the server, the connection is closed |
 | S→C | `OUTPUT <text>` | a header or a line of the command output |
 | S→C | `OUTPUT_FINISHED <code>` | the command has finished with the exit code |
@@ -210,13 +211,16 @@ became empty up the path; `TARGET_DIR` itself is not removed.
 C->S  ACTION_REQUEST\n
 S->C  ACTION_SEND_ME_FILE <path>
 C->S  <size bytes — the file content>
-S->C  ACCEPTED  or  WRONG_MD5
+S->C  ACCEPTED  or  WRONG_MD5  or  SKIPPED <reason>
 ```
 
 The server creates the missing directories, receives the file (section 5) and compares the
 md5 with the `md5` field of the entry. After `ACCEPTED` the client marks the entry as
 synchronized and sends the next `ACTION_REQUEST`. On `WRONG_MD5` the server closes the
-connection without sending `ACTIONS_COMPLETED`.
+connection without sending `ACTIONS_COMPLETED`. On `SKIPPED <reason>` the file on the server
+is not changed, the entry stays `UPDATE` in the cache of the client, the client prints the
+reason and goes on with the next `ACTION_REQUEST` — the file will be sent again by the next
+`bo sync`, which exits with code 7 when at least one file was skipped.
 
 ### 4.4 Example of a session
 
@@ -261,7 +265,7 @@ client to the server.
 
 ```
 C->S  exactly <size> bytes
-S->C  ACCEPTED  or  WRONG_MD5
+S->C  ACCEPTED  or  WRONG_MD5  or  SKIPPED <reason>
 ```
 
 - The size is known in advance: `CACHE_SIZE` for the snapshot, the `size` field of the entry
@@ -274,6 +278,12 @@ S->C  ACCEPTED  or  WRONG_MD5
   matches, the temporary file is moved to the place of the target one; the mode of an
   existing file is kept, a new file gets `0644`. When it does not match — the temporary
   file is deleted, the target file stays as it was.
+- Moving the temporary file into place is tried up to 5 times — with pauses of 0.5, 1, 2 and
+  4 seconds between the attempts: on Windows the target file is often locked for a moment by
+  an antivirus, an indexer or an editor. When all the attempts fail, the server deletes the
+  temporary file and answers `SKIPPED <reason>` with the text of the system error; the target
+  file stays as it was. For a project file the session goes on (section 4.3); for the cache
+  snapshot such an answer is followed by closing the connection.
 - The md5 is calculated over the written bytes and compared with the expected one —
   `CACHE_MD5` for the snapshot, the `md5` field of the entry for a file.
 - A file of zero size: the client does not send a single byte, the server answers at once.
@@ -383,6 +393,7 @@ Reaction of the server to errors:
 | Snapshot: YAML not parsed, not a mapping, an entry without a mandatory field or with a different `required_sync` | sends `FAILED` after `ACCEPTED` and closes the connection |
 | The path of a snapshot entry leads outside `TARGET_DIR`: `..`, an absolute path | answers `FAILED` to `ACTION_REQUEST` and closes the connection |
 | File: md5 does not match | `WRONG_MD5`, closes the connection; the file on the server is not changed |
+| File: could not be moved into place after 5 attempts (section 5) | `SKIPPED <reason>`, the connection stays open; the file on the server is not changed |
 | After `RUN_COMMAND` something other than `OUTPUT_REQUEST` was received | `FAILED`, closes the connection |
 | `STARTTLS` when TLS is not available or is already on | `FAILED`, closes the connection |
 | `AUTH` with a wrong token | `FAILED`, closes the connection |
@@ -400,6 +411,9 @@ Reaction of the client `bo`:
   the work is over.
 - An answer that is not a known action — `ERROR UNKNOWN ACTION -> <answer>`, the session
   is over, `bo sync` exits with code 7.
+- `SKIPPED <reason>` to a file — `SKIPPED on the server: <path> (<reason>)`, the entry stays
+  `UPDATE` in the cache, the session goes on; `bo sync` exits with code 7 when at least one
+  file was skipped.
 - On an abnormal end the snapshot entries stay in the cache (`UPDATE` or `DELETE`) and will
   be sent again in the next session.
 - `bo remote run` exits with the exit code of the remote command, or with code 1 when the

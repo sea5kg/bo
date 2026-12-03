@@ -165,9 +165,9 @@ prints the public key of this machine (`BO_HOME/id.pub`) and its sha-256.
   A server whose key is not there is refused.
 
 `tls: off` in the client config keeps the plain connection. The C++ version loads OpenSSL
-at run time: on Linux it needs `libssl.so.3` (or `1.1`) installed; on Windows put
-`libssl-3-x64.dll` and `libcrypto-3-x64.dll` (or the 1.1 ones: `libssl-1_1-x64.dll`,
-`libcrypto-1_1-x64.dll`) next to `bo.exe`. Without the library TLS
+at run time and only in version 3: on Linux it needs `libssl.so.3` installed; on Windows put
+`libssl-3-x64.dll` and `libcrypto-3-x64.dll` (or `libssl-3.dll` and `libcrypto-3.dll`) next
+to `bo.exe`. OpenSSL 1.1 is not supported. Without the library TLS
 is not available, everything else keeps working.
 
 ## How to use

@@ -210,6 +210,35 @@ def test_sync_dirs_and_counter(workdir, target_dir, env):
     check(code == 0 and "Changes:  1 ," in out, "Changes counts a modified file")
 
 
+def test_sync_skipped_file(workdir, target_dir, env):
+    """ a file the server can not move into place is reported as skipped (exit code 7)
+        and is sent again by the next sync """
+    write_file(os.path.join(workdir, "skipped.txt"), "to be synced\n")
+    obstacle = os.path.join(target_dir, "skipped.txt")
+    os.makedirs(obstacle)  # a directory where the file must go: the move fails every time
+    write_file(os.path.join(workdir, "zz-last.txt"), "last\n")
+    started = time.time()
+    code, out = run_bo(["sync"], workdir, env)
+    print(f"  (the retries of the server took {time.time() - started:.1f} sec)")
+    reported = "SKIPPED on the server: skipped.txt (" in out and "1 file(s) are skipped" in out
+    tail = out[-300:]
+    check(code == 7 and reported,
+          f"sync reports the skipped file with its reason and exits with 7 (got {code}: {tail!r})")
+    check(time.time() - started >= 7.0, "the server retries the move before skipping the file")
+    check(os.path.isdir(obstacle), "the obstacle is not touched")
+    check(read_bytes(os.path.join(target_dir, "zz-last.txt")) == b"last\n",
+          "the files after the skipped one are synced")
+    leftovers = [name for name in os.listdir(target_dir) if name.startswith(".bo-")]
+    check(not leftovers, "no temporary files are left in the target dir")
+    code, out = run_bo(["sync"], workdir, env)
+    check(code == 7 and "SKIPPED on the server: skipped.txt" in out,
+          "the skipped file is sent again by the next sync")
+    os.rmdir(obstacle)
+    code, out = run_bo(["sync"], workdir, env)
+    check(code == 0 and read_bytes(obstacle) == b"to be synced\n",
+          "the file is synced once the obstacle is gone")
+
+
 def test_server_rejects_bad_cache(target_dir):
     """ the server answers FAILED and closes the connection on a bad snapshot """
     bad_entry = yaml.dump({"hello.txt": {"required_sync": "UPDATE", "size": 5}}).encode("utf-8")
@@ -294,9 +323,14 @@ def main():
     try:
         with bo_server(server_cwd, env):
             if check(run_bo(["sync"], workdir, env)[0] == 0, "first sync"):
+                code, out = run_bo(["sync"], workdir, env)
+                check(code == 0 and "Changes:  0 ," in out and "Updated 0/0" in out,
+                      "a sync without changes has nothing to do (the mtimes survive the cache)")
+
                 test_remote_run(workdir, env)
                 test_sync_corrupted_upload(workdir, target_dir, env, tap)
                 test_sync_dirs_and_counter(workdir, target_dir, env)
+                test_sync_skipped_file(workdir, target_dir, env)
                 test_server_rejects_bad_cache(target_dir)
                 test_command_stack(workdir, env)
                 test_cli_subdir(workdir, env)

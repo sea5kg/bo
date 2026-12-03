@@ -17,8 +17,10 @@ public:
     m_workdir = workdir;
   }
 
-  // Returns true if the server completed all the actions
-  bool runSync(BoFilesCache &cache);
+  // Returns true if the server completed all the actions and no file was skipped.
+  // skipped: how many files the server could not move into place (they stay in the cache
+  // and are sent again by the next sync)
+  bool runSync(BoFilesCache &cache, int &skipped);
 
   // Runs the command in the subdir of the target directory.
   // Returns false if the connection was lost; exitStatus is the exit code of the command (-1 if unknown)
