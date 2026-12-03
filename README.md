@@ -47,8 +47,7 @@ $ sudo ln -s "$(pwd)/bo" /usr/local/bin/bo
 
 ### Windows (MinGW-w64)
 
-Either C++Builder (`bo.cbproj`) or the MinGW-w64 compiler — on Windows, or as a cross build
-from Linux.
+The MinGW-w64 compiler — on Windows, or as a cross build from Linux.
 
 What to install for the cross build (Ubuntu/Debian, verified):
 
