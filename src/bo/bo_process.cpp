@@ -40,12 +40,31 @@ void Process::closePipe() {
 }
 
 bool Process::start(const std::vector<std::string> &args, const std::string &workDir, std::string &error) {
+  return startImpl(args, workDir, nullptr, error);
+}
+
+bool Process::startWithStdin(
+    const std::vector<std::string> &args, const std::string &workDir, const std::string &stdinText, std::string &error
+) {
+  return startImpl(args, workDir, &stdinText, error);
+}
+
+bool Process::startImpl(
+    const std::vector<std::string> &args, const std::string &workDir, const std::string *stdinText, std::string &error
+) {
   if (args.empty()) {
     error = "Empty command";
     return false;
   }
   int fds[2];
   if (pipe(fds) != 0) {
+    error = std::string("pipe() failed: ") + std::strerror(errno);
+    return false;
+  }
+  int in[2] = {-1, -1};
+  if (stdinText != nullptr && pipe(in) != 0) {
+    ::close(fds[0]);
+    ::close(fds[1]);
     error = std::string("pipe() failed: ") + std::strerror(errno);
     return false;
   }
@@ -58,11 +77,22 @@ bool Process::start(const std::vector<std::string> &args, const std::string &wor
   if (pid < 0) {
     ::close(fds[0]);
     ::close(fds[1]);
+    if (in[0] >= 0) {
+      ::close(in[0]);
+      ::close(in[1]);
+    }
     error = std::string("fork() failed: ") + std::strerror(errno);
     return false;
   }
   if (pid == 0) {
     ::close(fds[0]);
+    if (stdinText != nullptr) {
+      dup2(in[0], STDIN_FILENO);
+      ::close(in[1]);
+      if (in[0] != STDIN_FILENO) {
+        ::close(in[0]);
+      }
+    }
     dup2(fds[1], STDOUT_FILENO);
     dup2(fds[1], STDERR_FILENO);
     if (fds[1] != STDOUT_FILENO && fds[1] != STDERR_FILENO) {
@@ -75,6 +105,13 @@ bool Process::start(const std::vector<std::string> &args, const std::string &wor
     _exit(127);
   }
   ::close(fds[1]);
+  if (stdinText != nullptr) {
+    // the text is small: it fits into the pipe, the end of the input comes after it
+    ::close(in[0]);
+    ssize_t ignored = ::write(in[1], stdinText->data(), stdinText->size());
+    (void)ignored;
+    ::close(in[1]);
+  }
   m_pid = pid;
   m_fd = fds[0];
   m_started = true;
@@ -228,6 +265,18 @@ void Process::closePipe() {
 }
 
 bool Process::start(const std::vector<std::string> &args, const std::string &workDir, std::string &error) {
+  return startImpl(args, workDir, nullptr, error);
+}
+
+bool Process::startWithStdin(
+    const std::vector<std::string> &args, const std::string &workDir, const std::string &stdinText, std::string &error
+) {
+  return startImpl(args, workDir, &stdinText, error);
+}
+
+bool Process::startImpl(
+    const std::vector<std::string> &args, const std::string &workDir, const std::string *stdinText, std::string &error
+) {
   if (args.empty()) {
     error = "Empty command";
     return false;
@@ -243,13 +292,24 @@ bool Process::start(const std::vector<std::string> &args, const std::string &wor
     return false;
   }
   SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
+  HANDLE inRead = INVALID_HANDLE_VALUE;
+  HANDLE inWrite = INVALID_HANDLE_VALUE;
+  if (stdinText != nullptr) {
+    if (!CreatePipe(&inRead, &inWrite, &sa, 0)) {
+      CloseHandle(readEnd);
+      CloseHandle(writeEnd);
+      error = "CreatePipe failed: " + std::to_string(GetLastError());
+      return false;
+    }
+    SetHandleInformation(inWrite, HANDLE_FLAG_INHERIT, 0);
+  }
   STARTUPINFOW si;
   std::memset(&si, 0, sizeof(si));
   si.cb = sizeof(si);
   si.dwFlags = STARTF_USESTDHANDLES;
   si.hStdOutput = writeEnd;
   si.hStdError = writeEnd;
-  si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+  si.hStdInput = stdinText != nullptr ? inRead : GetStdHandle(STD_INPUT_HANDLE);
   // the wide api: the command line and the working directory are utf-8 strings with non-ascii letters possible
   std::wstring cmdline = utf8ToWide(windowsCommandLine(args));
   std::vector<wchar_t> cmd(cmdline.begin(), cmdline.end());
@@ -261,6 +321,12 @@ bool Process::start(const std::vector<std::string> &args, const std::string &wor
     workDir.empty() ? nullptr : workingDirectory.c_str(), &si, &m_proc
   );
   CloseHandle(writeEnd);
+  if (stdinText != nullptr) {
+    DWORD written = 0;
+    WriteFile(inWrite, stdinText->data(), static_cast<DWORD>(stdinText->size()), &written, nullptr);
+    CloseHandle(inWrite);
+    CloseHandle(inRead);
+  }
   if (!ok) {
     CloseHandle(readEnd);
     error = "CreateProcess failed: " + std::to_string(GetLastError());

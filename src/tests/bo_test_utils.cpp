@@ -2,10 +2,15 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
+
+#include "bo/bo_yaml.h"
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -24,6 +29,14 @@ namespace fs = std::filesystem;
 namespace bo {
 namespace test {
 
+void initTests() {
+#ifndef _WIN32
+  std::signal(SIGPIPE, SIG_IGN); // a connection closed by the peer must not kill the test
+#endif
+  static init_win_sockets sockets; // windows: wsa is started once
+  (void)sockets;
+}
+
 // ---------------------------------------------------------------------
 // checks
 
@@ -31,6 +44,21 @@ namespace {
 
 std::mutex g_failures_mutex;
 std::vector<std::string> g_failures;
+
+std::vector<std::string> commandFromEnv(const char *envName) {
+  std::vector<std::string> command;
+  std::string env = trim(envVar(envName));
+  if (env.empty()) {
+    command.push_back(BO_TEST_BINARY);
+  } else {
+    for (const std::string &part : split(env, ' ')) {
+      if (!part.empty()) {
+        command.push_back(part);
+      }
+    }
+  }
+  return command;
+}
 
 } // namespace
 
@@ -99,6 +127,10 @@ bool endsWith(const std::string &s, const std::string &suffix) {
   return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
 }
 
+bool contains(const std::string &s, const std::string &part) {
+  return s.find(part) != std::string::npos;
+}
+
 // ---------------------------------------------------------------------
 // paths and files
 
@@ -113,6 +145,11 @@ std::string parentDir(const std::string &path) {
 bool exists(const std::string &path) {
   std::error_code ec;
   return fs::exists(fs::u8path(path), ec);
+}
+
+bool isDirectory(const std::string &path) {
+  std::error_code ec;
+  return fs::is_directory(fs::u8path(path), ec);
 }
 
 bool writeFile(const std::string &path, const std::string &content) {
@@ -144,6 +181,14 @@ std::vector<std::string> listDir(const std::string &dir) {
   return names;
 }
 
+std::map<std::string, std::string> listFiles(const std::string &root) {
+  std::map<std::string, std::string> files;
+  for (const std::string &relative : listFilesRecursive(root)) {
+    files[relative] = md5_by_file(pathJoin(root, relative));
+  }
+  return files;
+}
+
 std::string prepareTestDir(const std::string &name) {
   std::string dir = pathJoin(pathJoin(BO_TEST_BINARY_DIR, "bo-tests"), name);
   removeRecursively(dir);
@@ -159,6 +204,83 @@ void setEnvVar(const std::string &name, const std::string &value) {
 #endif
 }
 
+void unsetEnvVar(const std::string &name) {
+#ifdef _WIN32
+  _putenv_s(name.c_str(), "");
+#else
+  ::unsetenv(name.c_str());
+#endif
+}
+
+std::string which(const std::string &program) {
+  if (program.find('/') != std::string::npos) {
+    return isFile(program) ? program : "";
+  }
+  for (const std::string &dir : split(envVar("PATH"), ':')) {
+    if (dir.empty()) {
+      continue;
+    }
+    std::string candidate = pathJoin(dir, program);
+    if (isFile(candidate)) {
+      return candidate;
+    }
+  }
+  return "";
+}
+
+void sleepSeconds(double seconds) {
+  std::this_thread::sleep_for(std::chrono::duration<double>(seconds));
+}
+
+// ---------------------------------------------------------------------
+// the client as a subprocess
+
+RunResult runBo(const std::vector<std::string> &args, const std::string &workDir, const std::string &stdinText,
+                int timeoutSec) {
+  RunResult result;
+  std::vector<std::string> command = commandFromEnv("BO_TEST_CLIENT");
+  for (const std::string &arg : args) {
+    command.push_back(arg);
+  }
+  Process process;
+  std::string error;
+  bool started = stdinText.empty() ? process.start(command, workDir, error)
+                                   : process.startWithStdin(command, workDir, stdinText, error);
+  if (!started) {
+    result.exitCode = -2;
+    result.output = error;
+    return result;
+  }
+  // the watchdog kills the client when it does not finish in time
+  std::mutex mutex;
+  std::condition_variable signal;
+  bool done = false;
+  bool timedOut = false;
+  std::thread watchdog([&]() {
+    std::unique_lock<std::mutex> lock(mutex);
+    if (!signal.wait_for(lock, std::chrono::seconds(timeoutSec), [&]() { return done; })) {
+      timedOut = true;
+      process.kill();
+    }
+  });
+  std::string line;
+  while (process.readLine(line)) {
+    result.output += line;
+  }
+  {
+    std::lock_guard<std::mutex> lock(mutex); // not at the same time as the kill of the watchdog
+    done = true;
+  }
+  signal.notify_all();
+  watchdog.join();
+  result.exitCode = process.wait();
+  if (timedOut) {
+    result.exitCode = -1;
+    result.output = "<timeout: bo did not finish in " + std::to_string(timeoutSec) + " seconds>";
+  }
+  return result;
+}
+
 // ---------------------------------------------------------------------
 // the server in a subprocess
 
@@ -170,17 +292,7 @@ TestServer::~TestServer() {
 }
 
 bool TestServer::start(const std::string &workDir, std::string &error) {
-  std::vector<std::string> args;
-  std::string command = trim(envVar("BO_TEST_SERVER"));
-  if (command.empty()) {
-    args.push_back(BO_TEST_BINARY);
-  } else {
-    for (const std::string &part : split(command, ' ')) {
-      if (!part.empty()) {
-        args.push_back(part);
-      }
-    }
-  }
+  std::vector<std::string> args = commandFromEnv("BO_TEST_SERVER");
   args.push_back("server");
   if (!m_process.start(args, workDir, error)) {
     return false;
@@ -201,7 +313,7 @@ bool TestServer::start(const std::string &workDir, std::string &error) {
       }
       return true;
     }
-    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    sleepSeconds(0.1);
   }
   error = "the server did not start in 5 seconds";
   return false;
@@ -260,11 +372,126 @@ int finish(TestServer &server) {
 }
 
 // ---------------------------------------------------------------------
+// a TCP proxy between the client and the server
+
+TcpTap::TcpTap(int listenPort, int targetPort)
+    : m_listen(BO_INVALID_SOCKET), m_targetPort(targetPort), m_armed(false) {
+  m_listen = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (m_listen == BO_INVALID_SOCKET) {
+    check(false, "the tap: socket() failed");
+    return;
+  }
+  int reuse = 1;
+  ::setsockopt(m_listen, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&reuse), sizeof(reuse));
+  sockaddr_in address;
+  std::memset(&address, 0, sizeof(address));
+  address.sin_family = AF_INET;
+  address.sin_port = htons(static_cast<unsigned short>(listenPort));
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  bool listening =
+      ::bind(m_listen, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0 && ::listen(m_listen, 8) == 0;
+  if (!listening) {
+    check(false, "the tap can not listen on the port " + std::to_string(listenPort) + ": errno " +
+                     std::to_string(errno));
+    CLOSE_SOCKET(m_listen);
+    m_listen = BO_INVALID_SOCKET;
+    return;
+  }
+  m_acceptor = std::thread(&TcpTap::acceptLoop, this);
+}
+
+TcpTap::~TcpTap() {
+  stop();
+}
+
+void TcpTap::setCorruptFile(const std::string &name) {
+  std::lock_guard<std::mutex> lock(m_mutex);
+  m_corruptFile = name;
+  m_armed = false;
+}
+
+void TcpTap::acceptLoop() {
+  for (;;) {
+    BoSocketHandle handle = ::accept(m_listen, nullptr, nullptr);
+    if (handle == BO_INVALID_SOCKET) {
+      break; // the proxy is stopped
+    }
+    auto client = std::make_shared<Socket>(Socket::fromHandle(handle));
+    client->setTimeouts(0); // the connection lives as long as the client wants
+    std::string error;
+    auto server = std::make_shared<Socket>(Socket::connect(SERVER_HOST, m_targetPort, 0, error));
+    if (!server->isValid()) {
+      continue; // the client socket is closed with the shared pointer
+    }
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_connections.push_back(Connection{client, server});
+    m_threads.emplace_back(&TcpTap::forward, this, client, server, true);
+    m_threads.emplace_back(&TcpTap::forward, this, server, client, false);
+  }
+}
+
+void TcpTap::forward(std::shared_ptr<Socket> from, std::shared_ptr<Socket> to, bool fromClient) {
+  for (;;) {
+    std::string data;
+    if (from->recv(data, 65536) <= 0) {
+      break;
+    }
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      if (!fromClient && !m_corruptFile.empty() && contains(data, "ACTION_SEND_ME_FILE " + m_corruptFile)) {
+        m_armed = true;
+      }
+      if (fromClient && m_armed) {
+        m_armed = false;
+        data[0] = static_cast<char>(data[0] ^ 0xFF);
+      }
+    }
+    if (!to->sendAll(data)) {
+      break;
+    }
+  }
+  to->shutdownWrite(); // the end of the data in this direction
+}
+
+void TcpTap::stop() {
+  if (m_listen == BO_INVALID_SOCKET && !m_acceptor.joinable()) {
+    return;
+  }
+  if (m_listen != BO_INVALID_SOCKET) {
+    // the shutdown wakes up the blocked accept() of the acceptor thread (a close alone
+    // does not do it on linux)
+#ifdef _WIN32
+    ::shutdown(m_listen, SD_BOTH);
+#else
+    ::shutdown(m_listen, SHUT_RDWR);
+#endif
+    CLOSE_SOCKET(m_listen);
+    m_listen = BO_INVALID_SOCKET;
+  }
+  if (m_acceptor.joinable()) {
+    m_acceptor.join();
+  }
+  std::vector<std::thread> threads;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    for (Connection &connection : m_connections) {
+      connection.client->shutdownBoth(); // the blocked recv() of the forwarding threads returns
+      connection.server->shutdownBoth();
+    }
+    m_connections.clear();
+    threads.swap(m_threads);
+  }
+  for (std::thread &thread : threads) {
+    thread.join();
+  }
+}
+
+// ---------------------------------------------------------------------
 // a raw client of the protocol
 
-RawClient::RawClient() {
+RawClient::RawClient(int port) {
   std::string error;
-  m_socket = Socket::connect(SERVER_HOST, SERVER_PORT, 10, error);
+  m_socket = Socket::connect(SERVER_HOST, port, 10, error);
   if (!m_socket.isValid()) {
     check(false, "the connection to the server: " + error);
     return;
@@ -350,6 +577,41 @@ bool checkClosed(RawClient &client, const std::string &message) {
     return check(false, message + " (the server did not close the connection)");
   }
   return check(data.empty(), withGot(message, data));
+}
+
+// ---------------------------------------------------------------------
+// the configuration of the client
+
+std::string writeTestConfig(
+    const std::string &workdir, const std::string &targetDir, const std::string &boHome, int port,
+    const std::vector<std::pair<std::string, std::string>> &settings
+) {
+  std::string cacheName = workdir + "|" + targetDir + "|" + SERVER_HOST;
+  std::string config = "bo_version: test\n"
+                       "workdirs:\n"
+                       "  " +
+                       yamlQuote(workdir) +
+                       ":\n"
+                       "    servers:\n"
+                       "      base:\n"
+                       "        host: " +
+                       yamlQuote(SERVER_HOST) +
+                       "\n"
+                       "        port: " +
+                       std::to_string(port) +
+                       "\n"
+                       "        target_dir: " +
+                       yamlQuote(targetDir) +
+                       "\n"
+                       "        cache_path: " +
+                       yamlQuote(pathJoin(boHome, md5_by_string(cacheName) + ".sqlite")) + "\n";
+  for (const auto &setting : settings) {
+    config += "        " + setting.first + ": " + yamlQuote(setting.second) + "\n";
+  }
+  std::string configPath = pathJoin(boHome, "config.yml");
+  writeFile(configPath, config);
+  std::cout << "Wrote test config: " << configPath << std::endl;
+  return configPath;
 }
 
 } // namespace test

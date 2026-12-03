@@ -84,6 +84,17 @@ bool Socket::shutdownWrite() {
   return ::shutdown(m_handle, SHUTDOWN_WRITE) == 0;
 }
 
+bool Socket::shutdownBoth() {
+  if (!isValid()) {
+    return false;
+  }
+#ifdef _WIN32
+  return ::shutdown(m_handle, SD_BOTH) == 0;
+#else
+  return ::shutdown(m_handle, SHUT_RDWR) == 0;
+#endif
+}
+
 void Socket::closeGraceful(int drainTimeoutSec) {
   if (!isValid()) {
     close();

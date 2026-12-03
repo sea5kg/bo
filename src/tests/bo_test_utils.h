@@ -1,10 +1,13 @@
 #pragma once
 
-// The helpers of the tests written in C++ (src/tests): the checks, the files, the server in a
-// subprocess and a raw client of the protocol (docs/PROTOCOL.md).
-// The application under test is the built 'bo' or the command from BO_TEST_CLIENT /
-// BO_TEST_SERVER (for example "wine ./bo.exe"), like for the python tests in tests/.
+// The helpers of the tests written in C++ (src/tests): the checks, the files, the client
+// and the server as subprocesses, a TCP proxy and a raw client of the protocol
+// (docs/PROTOCOL.md).
+// The applications under test are the built 'bo' or the commands from BO_TEST_CLIENT /
+// BO_TEST_SERVER (for example "wine ./bo.exe"), like for the python tests that were here.
 
+#include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -18,6 +21,9 @@ namespace test {
 
 constexpr const char *SERVER_HOST = "127.0.0.1";
 constexpr int SERVER_PORT = 4319; // 'bo server' always listens here
+
+// Has to be the first call of main(): a connection closed by the peer must not kill the test
+void initTests();
 
 // ---------------------------------------------------------------------
 // checks
@@ -42,6 +48,8 @@ bool checkStartsWith(const std::string &reply, const std::string &prefix, const 
 
 bool endsWith(const std::string &s, const std::string &suffix);
 
+bool contains(const std::string &s, const std::string &part);
+
 // ---------------------------------------------------------------------
 // paths and files
 
@@ -52,6 +60,8 @@ std::string parentDir(const std::string &path);
 
 bool exists(const std::string &path);
 
+bool isDirectory(const std::string &path);
+
 // writes a text file creating the directories; the content is written as is
 bool writeFile(const std::string &path, const std::string &content);
 
@@ -60,11 +70,39 @@ bool removeRecursively(const std::string &path);
 // the names of the entries of the directory, sorted
 std::vector<std::string> listDir(const std::string &dir);
 
+// all files of the directory recursively ('.git' is skipped): relative path ('/' separated)
+// -> md5 of the file
+std::map<std::string, std::string> listFiles(const std::string &root);
+
 // The directory for the temporary files of a test: <build dir>/bo-tests/<name>, recreated
 // empty. The binary directory is taken from BO_TEST_BINARY_DIR (set by cmake)
 std::string prepareTestDir(const std::string &name);
 
 void setEnvVar(const std::string &name, const std::string &value);
+
+void unsetEnvVar(const std::string &name);
+
+// the full path of the program in PATH ("" when it is not there)
+std::string which(const std::string &program);
+
+void sleepSeconds(double seconds);
+
+// ---------------------------------------------------------------------
+// the client as a subprocess
+
+// The result of one run of the client
+struct RunResult {
+  int exitCode = -1;  // -1: the timeout, -2: the client could not be started
+  std::string output; // stdout + stderr
+};
+
+// Runs the client (BO_TEST_CLIENT or the built bo) with the arguments in workDir.
+// BO_HOME and the other variables have to be set before with setEnvVar().
+// stdinText: what is typed in ("" — the standard input of the test itself is inherited)
+RunResult runBo(
+    const std::vector<std::string> &args, const std::string &workDir, const std::string &stdinText = "",
+    int timeoutSec = 60
+);
 
 // ---------------------------------------------------------------------
 // the server in a subprocess
@@ -106,13 +144,51 @@ private:
 int finish(TestServer &server);
 
 // ---------------------------------------------------------------------
+// a TCP proxy between the client and the server
+
+// The clients connect to listenPort, everything is forwarded to the port of the server.
+// The proxy can corrupt the first byte of the data the client sends right after the server
+// asked for the given file: an upload with a wrong md5
+class TcpTap {
+public:
+  TcpTap(int listenPort, int targetPort);
+  ~TcpTap(); // stops the proxy
+
+  TcpTap(const TcpTap &) = delete;
+  TcpTap &operator=(const TcpTap &) = delete;
+
+  // the name of the file whose upload must be corrupted ("" disables it)
+  void setCorruptFile(const std::string &name);
+
+  void stop();
+
+private:
+  struct Connection {
+    std::shared_ptr<Socket> client;
+    std::shared_ptr<Socket> server;
+  };
+
+  void acceptLoop();
+  void forward(std::shared_ptr<Socket> from, std::shared_ptr<Socket> to, bool fromClient);
+
+  BoSocketHandle m_listen;
+  int m_targetPort;
+  std::mutex m_mutex;
+  std::string m_corruptFile;
+  bool m_armed;
+  std::vector<Connection> m_connections;
+  std::vector<std::thread> m_threads;
+  std::thread m_acceptor;
+};
+
+// ---------------------------------------------------------------------
 // a raw client of the protocol
 
 // A minimal client over a socket, like the raw client of the python conformance test:
 // one recv() is one answer of the server
 class RawClient {
 public:
-  RawClient(); // connects and reads the welcome message
+  explicit RawClient(int port = SERVER_PORT); // connects and reads the welcome message
 
   std::string welcome;
 
@@ -154,6 +230,18 @@ private:
 
 // the server has to close the connection without sending anything more
 bool checkClosed(RawClient &client, const std::string &message);
+
+// ---------------------------------------------------------------------
+// the configuration of the client
+
+// Writes config.yml into boHome: one workdir with the server 'base' (the server port, the
+// cache file next to the config). settings: the lines added to the server, for example
+// {"tls", "off"}, {"tls_fingerprint", "pin"}, {"auth_token", "..."}.
+// Returns the path of the file
+std::string writeTestConfig(
+    const std::string &workdir, const std::string &targetDir, const std::string &boHome, int port = SERVER_PORT,
+    const std::vector<std::pair<std::string, std::string>> &settings = {}
+);
 
 } // namespace test
 } // namespace bo

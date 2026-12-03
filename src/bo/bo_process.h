@@ -25,6 +25,13 @@ public:
   // Returns false and fills the error if the process could not be started
   bool start(const std::vector<std::string> &args, const std::string &workDir, std::string &error);
 
+  // The same, but the process gets stdinText as its standard input (the end of the input
+  // comes right after it). The text has to be small: it is written into the pipe at once
+  bool startWithStdin(
+      const std::vector<std::string> &args, const std::string &workDir, const std::string &stdinText,
+      std::string &error
+  );
+
   // Reads one line (with '\n' at the end if it was there). Returns false on EOF or error.
   bool readLine(std::string &line);
 
@@ -37,6 +44,9 @@ public:
   int wait();
 
 private:
+  bool startImpl(
+      const std::vector<std::string> &args, const std::string &workDir, const std::string *stdinText, std::string &error
+  );
   void closePipe();
   bool readChunk(std::string &chunk);
 

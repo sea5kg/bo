@@ -1,0 +1,39 @@
+# Tests
+
+The tests of bo are written in C++ (`src/tests/`); after the build the binaries are in
+`tmp/release/tests/`. They start `bo server` in a subprocess and run the client, or a raw
+socket, against it:
+
+```text
+test_bo_protocol   the conformance test of the protocol (docs/PROTOCOL.md): 127 checks
+test_bo_sync       the end-to-end test of 'bo sync': the file trees have to match
+test_bo_remote     remote commands, error handling and the CLI: 41 checks
+test_bo_tls        TLS, the authentication token and mutual authentication: 48 checks
+```
+
+## Running
+
+```sh
+$ ./build_simple.sh                 # the build, then ctest runs all the tests against ./bo
+$ tmp/release/tests/test_bo_tls     # one test directly
+```
+
+## Another binary
+
+`BO_TEST_CLIENT` and `BO_TEST_SERVER` point the tests to another command, for example a
+sanitized build — or the windows binary under Wine (the conformance test needs the server only):
+```sh
+$ BO_TEST_CLIENT=/tmp/bo-asan BO_TEST_SERVER=/tmp/bo-asan tmp/release/tests/test_bo_tls
+$ BO_TEST_SERVER="wine ./bo.exe" tmp/release/tests/test_bo_protocol
+```
+
+## The windows build under Wine
+
+`tests/wine_check.sh` runs the windows archive under Wine (when it is installed): the tests
+with the windows server, and the windows client with the windows server on paths with
+non-ASCII letters — the part of the code that ctest can not reach. The exit code is 0 when
+everything expected passes:
+
+```sh
+$ tests/wine_check.sh
+```
