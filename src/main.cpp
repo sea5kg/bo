@@ -3,7 +3,14 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+#include <shellapi.h>
+#endif
 
 #include "bo/bo_client.h"
 #include "bo/bo_config.h"
@@ -18,12 +25,32 @@ namespace {
 
 const std::vector<std::string> RESERVED_SUBCOMMANDS = {"config", "sync", "server", "remote"};
 
+// the arguments of the program without its name, as utf-8 strings. On windows argv comes in the
+// code page of the system, so the arguments are taken from the wide command line there
+std::vector<std::string> programArguments(int argc, char **argv) {
+  std::vector<std::string> args;
+#ifdef _WIN32
+  (void)argc;
+  (void)argv;
+  int count = 0;
+  LPWSTR *wide = CommandLineToArgvW(GetCommandLineW(), &count);
+  if (wide != nullptr) {
+    for (int i = 1; i < count; i++) {
+      args.push_back(bo::wideToUtf8(wide[i]));
+    }
+    LocalFree(wide);
+  }
+#else
+  for (int i = 1; i < argc; i++) {
+    args.push_back(argv[i]);
+  }
+#endif
+  return args;
+}
+
 class ArgsParser {
 public:
-  ArgsParser(int argc, char **argv) {
-    for (int i = 1; i < argc; i++) {
-      m_args.push_back(argv[i]);
-    }
+  explicit ArgsParser(std::vector<std::string> args) : m_args(std::move(args)) {
   }
 
   bool empty() const {
@@ -270,7 +297,7 @@ int runCommandStack(
 ) {
   bo::ServerConfig server;
   std::string serverName;
-  ArgsParser noArgs(0, nullptr);
+  ArgsParser noArgs({});
   selectServer(config, workdir, noArgs, 0, "base", server, serverName);
   std::cout << "Found command " << name << "\n";
   for (const std::string &cmd : lines) {
@@ -312,13 +339,17 @@ int main(int argc, char **argv) {
   std::signal(SIGPIPE, SIG_IGN); // a connection closed by the peer must not kill the process
 #endif
 
-  ArgsParser args(argc, argv);
+#ifdef _WIN32
+  // the output of bo is utf-8: the console has to decode it as utf-8 as well
+  SetConsoleOutputCP(CP_UTF8);
+#endif
+  ArgsParser args(programArguments(argc, argv));
   bo::BoConfig config;
   config.init();
 
   std::string cur;
   try {
-    cur = fs::path(fs::current_path()).lexically_normal().string();
+    cur = fs::current_path().lexically_normal().u8string();
   } catch (const std::exception &err) {
     bo::fatal(1, std::string("Could not get the current directory: ") + err.what());
   }

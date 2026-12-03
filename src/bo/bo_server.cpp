@@ -429,7 +429,7 @@ private:
     bool ok = false;
     try {
       {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        std::ofstream f(fs::u8path(tmp), std::ios::binary | std::ios::trunc);
         if (!f) {
           discardData(size);
           removeFile(tmp);
@@ -636,7 +636,7 @@ ServerSecurity BoServer::initSecurity() {
   ServerSecurity security;
   std::error_code cwdError;
   fs::path cwd = fs::current_path(cwdError);
-  log("Working directory: " + (cwdError ? std::string("(unknown)") : cwd.string()));
+  log("Working directory: " + (cwdError ? std::string("(unknown)") : cwd.u8string()));
   std::string executable = executablePath();
   if (!executable.empty()) {
     log("Executable: " + executable);

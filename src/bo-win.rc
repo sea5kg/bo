@@ -1,0 +1,2 @@
+// the manifest of bo.exe (the resource 1 of the type RT_MANIFEST); see build_simple.sh
+1 24 "bo-win.manifest"

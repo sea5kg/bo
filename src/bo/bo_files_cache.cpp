@@ -118,7 +118,7 @@ int BoFilesCache::rescan(const std::string &workdir, bool forceUpdate) {
   std::set<std::string> currentSet(current.begin(), current.end());
   int changes = 0;
   for (const std::string &rel : current) {
-    std::string full = (std::filesystem::path(workdir) / rel).string();
+    std::string full = (std::filesystem::u8path(workdir) / std::filesystem::u8path(rel)).u8string();
     auto it = m_files.find(rel);
     long long sec = 0;
     long long ns = 0;

@@ -75,7 +75,7 @@ bool BoClientSocketHandler::runSync(BoFilesCache &cache, std::vector<SkippedFile
       printStatistics(start, synced, total);
     } else if (startsWith(action, ACTION_SEND_ME_FILE)) {
       std::string file = action.substr(ACTION_SEND_ME_FILE.size());
-      if (proto.sendFile((fs::path(m_workdir) / file).string()) == FileReply::Accepted) {
+      if (proto.sendFile((fs::u8path(m_workdir) / fs::u8path(file)).u8string()) == FileReply::Accepted) {
         cache.markSynced(file);
       } else {
         // the file stays marked for update: it will be sent again by the next sync

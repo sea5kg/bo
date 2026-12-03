@@ -77,9 +77,41 @@ std::string toLower(std::string s) {
   return s;
 }
 
+#ifdef _WIN32
+std::wstring utf8ToWide(const std::string &text) {
+  int bytes = static_cast<int>(text.size());
+  int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), bytes, nullptr, 0);
+  std::wstring wide(static_cast<size_t>(size), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, text.data(), bytes, &wide[0], size);
+  return wide;
+}
+
+std::string wideToUtf8(const std::wstring &wide) {
+  int units = static_cast<int>(wide.size());
+  int size = WideCharToMultiByte(CP_UTF8, 0, wide.data(), units, nullptr, 0, nullptr, nullptr);
+  std::string text(static_cast<size_t>(size), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, wide.data(), units, &text[0], size, nullptr, nullptr);
+  return text;
+}
+#endif
+
 std::string envVar(const std::string &name) {
+#ifdef _WIN32
+  // the narrow getenv gives the value in the code page of the system, bo keeps every path as utf-8
+  const wchar_t *value = _wgetenv(utf8ToWide(name).c_str());
+  return value != nullptr ? wideToUtf8(value) : "";
+#else
   const char *value = std::getenv(name.c_str());
   return value != nullptr ? std::string(value) : "";
+#endif
+}
+
+FILE *openFile(const std::string &path, const char *mode) {
+#ifdef _WIN32
+  return _wfopen(fs::u8path(path).c_str(), utf8ToWide(mode).c_str());
+#else
+  return std::fopen(path.c_str(), mode);
+#endif
 }
 
 // ---------------------------------------------------------------------
@@ -121,7 +153,7 @@ std::string md5_by_string(const std::string &str) {
 }
 
 bool md5_of_file(const std::string &filepath, std::string &md5) {
-  std::ifstream f(filepath, std::ios::binary);
+  std::ifstream f(fs::u8path(filepath), std::ios::binary);
   if (!f) {
     return false;
   }
@@ -176,7 +208,7 @@ bool safeJoin(const std::string &baseDir, const std::string &relPath, std::strin
   for (const std::string &part : parts) {
     hasParent = hasParent || part == "..";
   }
-  if (fs::path(relPath).is_absolute() || driveLetter || hasParent) {
+  if (fs::u8path(relPath).is_absolute() || driveLetter || hasParent) {
     error = "Path must be relative and must not contain '..': '" + relPath + "'";
     return false;
   }
@@ -657,17 +689,17 @@ std::string formatCtime(long long unixSeconds) {
 
 bool isFile(const std::string &path) {
   std::error_code ec;
-  return fs::is_regular_file(path, ec);
+  return fs::is_regular_file(fs::u8path(path), ec);
 }
 
 bool isDir(const std::string &path) {
   std::error_code ec;
-  return fs::is_directory(path, ec);
+  return fs::is_directory(fs::u8path(path), ec);
 }
 
 bool fileSize(const std::string &path, long long &size) {
   std::error_code ec;
-  uintmax_t value = fs::file_size(path, ec);
+  uintmax_t value = fs::file_size(fs::u8path(path), ec);
   if (ec) {
     return false;
   }
@@ -680,19 +712,19 @@ bool makeDirs(const std::string &path) {
     return true;
   }
   std::error_code ec;
-  fs::create_directories(path, ec);
+  fs::create_directories(fs::u8path(path), ec);
   return !ec;
 }
 
 bool removeFile(const std::string &path) {
   std::error_code ec;
-  return fs::remove(path, ec);
+  return fs::remove(fs::u8path(path), ec);
 }
 
 bool fileMtime(const std::string &path, long long &seconds, long long &nanoseconds) {
 #ifdef _WIN32
   WIN32_FILE_ATTRIBUTE_DATA info;
-  if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &info)) {
+  if (!GetFileAttributesExW(fs::u8path(path).c_str(), GetFileExInfoStandard, &info)) {
     return false;
   }
   unsigned long long ft =
@@ -744,7 +776,7 @@ bool setFileMode(const std::string &path, unsigned int mode) {
 bool replaceFile(const std::string &from, const std::string &to, std::string &error) {
   error.clear();
   std::error_code ec;
-  fs::rename(from, to, ec);
+  fs::rename(fs::u8path(from), fs::u8path(to), ec);
   if (ec) {
     error = ec.message();
     return false;
@@ -753,7 +785,7 @@ bool replaceFile(const std::string &from, const std::string &to, std::string &er
 }
 
 bool readFile(const std::string &path, std::string &content) {
-  std::ifstream f(path, std::ios::binary);
+  std::ifstream f(fs::u8path(path), std::ios::binary);
   if (!f) {
     return false;
   }
@@ -762,7 +794,7 @@ bool readFile(const std::string &path, std::string &content) {
 }
 
 bool writeFile(const std::string &path, const std::string &content) {
-  std::ofstream f(path, std::ios::binary | std::ios::trunc);
+  std::ofstream f(fs::u8path(path), std::ios::binary | std::ios::trunc);
   if (!f) {
     return false;
   }
@@ -776,20 +808,21 @@ createTempFile(const std::string &dir, const std::string &prefix, const std::str
 #ifdef _WIN32
   std::string base = dir;
   if (base.empty()) {
-    char tmp[MAX_PATH + 1];
-    if (GetTempPathA(MAX_PATH + 1, tmp) == 0) {
+    wchar_t tmp[MAX_PATH + 1];
+    if (GetTempPathW(MAX_PATH + 1, tmp) == 0) {
       error = "Could not find the temporary directory";
       return "";
     }
-    base = tmp;
+    base = wideToUtf8(tmp);
   }
   for (int attempt = 0; attempt < 1000; attempt++) {
-    std::string path = base + "\\" + prefix + std::to_string(GetCurrentProcessId()) + "-" +
-                       std::to_string(GetTickCount64() + static_cast<unsigned long long>(attempt)) + suffix;
-    HANDLE h = CreateFileA(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    unsigned long long tick = GetTickCount64() + static_cast<unsigned long long>(attempt);
+    std::string name = prefix + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(tick) + suffix;
+    fs::path path = fs::u8path(base) / name;
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h != INVALID_HANDLE_VALUE) {
       CloseHandle(h);
-      return path;
+      return path.u8string();
     }
   }
   error = "Could not create a temporary file in " + base;
@@ -814,13 +847,13 @@ createTempFile(const std::string &dir, const std::string &prefix, const std::str
 
 void removeEmptyDirs(const std::string &startDir, const std::string &stopDir) {
   std::error_code ec;
-  fs::path stop = fs::weakly_canonical(stopDir, ec);
+  fs::path stop = fs::weakly_canonical(fs::u8path(stopDir), ec);
   if (ec) {
     return;
   }
   std::string current = startDir;
   while (!current.empty()) {
-    fs::path cur = fs::weakly_canonical(current, ec);
+    fs::path cur = fs::weakly_canonical(fs::u8path(current), ec);
     if (ec || cur == stop) {
       return;
     }
@@ -828,21 +861,21 @@ void removeEmptyDirs(const std::string &startDir, const std::string &stopDir) {
       return;
     }
     std::error_code ec2;
-    bool empty = fs::is_empty(current, ec2);
+    bool empty = fs::is_empty(fs::u8path(current), ec2);
     if (ec2 || !empty) {
       return;
     }
-    if (!fs::remove(current, ec2) || ec2) {
+    if (!fs::remove(fs::u8path(current), ec2) || ec2) {
       return;
     }
-    current = fs::path(current).parent_path().string();
+    current = fs::u8path(current).parent_path().u8string();
   }
 }
 
 std::vector<std::string> listFilesRecursive(const std::string &dir) {
   std::vector<std::string> files;
   std::error_code ec;
-  fs::path root(dir);
+  fs::path root = fs::u8path(dir);
   fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
   fs::recursive_directory_iterator end;
   while (!ec && it != end) {
@@ -856,7 +889,7 @@ std::vector<std::string> listFilesRecursive(const std::string &dir) {
       std::error_code ec3;
       fs::path rel = fs::relative(it->path(), root, ec3);
       if (!ec3) {
-        files.push_back(rel.generic_string());
+        files.push_back(rel.generic_u8string());
       }
     }
     it.increment(ec);

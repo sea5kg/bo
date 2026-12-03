@@ -61,9 +61,30 @@ else
         WIN_FLAGS=(-DWSJCPP_APP_VERSION="\"$WIN_VERSION\"")
     fi
     # the same sources as in CMakeLists.txt; -static: only the system DLLs are needed at run time
+    # the manifest of bo.exe (activeCodePage UTF-8) is embedded when windres is there;
+    # without it bo.exe works as well: bo itself uses the wide functions of the system
+    WIN_PREFIX="${WIN_CXX%-g++-posix}"
+    WIN_PREFIX="${WIN_PREFIX%-g++}"
+    WIN_RES=()
+    if command -v "$WIN_PREFIX-windres" > /dev/null 2>&1; then
+        # from the directory of the resource script: older versions of windres look up the
+        # manifest named in it relative to the current directory only
+        if (cd src && "$WIN_PREFIX-windres" -i bo-win.rc -O coff -o ../tmp/win-manifest.res); then
+            echo ""
+            echo "*** SUCCESS: windows manifest (activeCodePage UTF-8)"
+            echo ""
+            WIN_RES=(tmp/win-manifest.res)
+        else
+            skipped "the manifest of bo.exe: windres could not compile src/bo-win.rc" \
+                "bo.exe is built without it, everything works as well"
+        fi
+    fi
     "$WIN_CXX" -std=c++17 -O2 -DNDEBUG -static -pthread "${WIN_FLAGS[@]}" -I src -I src/include \
-        src/main.cpp src/bo/*.cpp src/third_party/md5/md5.cpp -o bo.exe -lws2_32
+        src/main.cpp src/bo/*.cpp src/third_party/md5/md5.cpp "${WIN_RES[@]}" -o bo.exe -lws2_32
     check_ret $? "windows cross build ($WIN_CXX) -> bo.exe"
+    if [ ${#WIN_RES[@]} -gt 0 ] && ! grep -a -q "activeCodePage" bo.exe; then
+        echo "WARNING: bo.exe was built without the manifest"
+    fi
 
     # ---- the TLS libraries for windows: ready-made OpenSSL 3 (it is not built here) ----
     # bo loads them at run time from the directory of bo.exe. A fixed version from a

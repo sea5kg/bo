@@ -98,7 +98,7 @@ void BoClientSocketProtocol::startTls(const ServerConfig &server) {
   if (!m_socket.peerPublicKeyHash(hash)) {
     fatal(12, "The public key of the server certificate could not be read");
   }
-  std::string knownHosts = (std::filesystem::path(m_homeDir) / "known_hosts").string();
+  std::string knownHosts = (std::filesystem::u8path(m_homeDir) / "known_hosts").u8string();
   if (!isFile(knownHosts)) {
     std::cout << "TLS: the server public key sha256 " << hash << " (not pinned: add it to " << knownHosts
               << " to trust only this key)\n";
@@ -240,7 +240,7 @@ FileReply BoClientSocketProtocol::sendFile(const std::string &filepath) {
   if (!isFile(filepath)) {
     fatal(600, "File not found: " + filepath);
   }
-  std::ifstream f(filepath, std::ios::binary);
+  std::ifstream f(std::filesystem::u8path(filepath), std::ios::binary);
   if (!f) {
     fatal(600, "Could not open file " + filepath);
   }
