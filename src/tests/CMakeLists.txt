@@ -1,8 +1,12 @@
-# The tests written in C++: they start 'bo server' (the built binary, or the command from
-# BO_TEST_SERVER, for example "wine ./bo.exe") and talk to it over a raw socket. The parts of
-# bo that implement the protocol, the sockets and TLS are linked into the test; the
-# application under test is a separate process.
-# The python test scripts in tests/ are registered in the top level CMakeLists.txt.
+# The tests of bo, written in C++: they start 'bo server' (the built binary, or the command
+# from BO_TEST_SERVER, for example "wine ./bo.exe") as a subprocess and run the client or
+# a raw socket against it. The parts of bo that implement the protocol, the sockets and TLS
+# are linked into the tests; the applications under test are separate processes.
+#
+#   test_bo_protocol   the conformance test of the protocol (docs/PROTOCOL.md), a raw socket
+#   test_bo_sync       the end-to-end test of 'bo sync': the file trees have to match
+#   test_bo_remote     remote commands, error handling and the CLI
+#   test_bo_tls        TLS, the authentication token and mutual authentication
 
 set(BO_TEST_BO_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_utils.cpp"
@@ -13,29 +17,37 @@ set(BO_TEST_BO_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/md5/md5.cpp"
 )
 
-# test_bo_protocol: the conformance test of the protocol (docs/PROTOCOL.md)
+# the helpers of the tests: the checks, the files, the server and the client as subprocesses,
+# a TCP proxy, a raw client of the protocol and the cache snapshots
+set(BO_TEST_HELPERS bo_test_utils.cpp bo_test_protocol.cpp)
+
 add_executable(test_bo_protocol
-    bo_test_utils.cpp
-    bo_test_protocol.cpp
     test_bo_protocol.cpp
     test_bo_protocol_commands.cpp
     test_bo_protocol_tls.cpp
+    ${BO_TEST_HELPERS}
     ${BO_TEST_BO_SOURCES}
 )
-target_include_directories(test_bo_protocol PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
-target_compile_definitions(test_bo_protocol PRIVATE
-    BO_TEST_BINARY="$<TARGET_FILE:bo>"
-    BO_TEST_BINARY_DIR="${CMAKE_BINARY_DIR}"
-)
-if(WIN32)
-    target_link_libraries(test_bo_protocol ws2_32)
-else()
-    target_link_libraries(test_bo_protocol pthread ${CMAKE_DL_LIBS})
-endif()
-# not EXECUTABLE_OUTPUT_PATH of the top level (the root of the repository): the build directory
-set_target_properties(test_bo_protocol PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+add_executable(test_bo_sync test_bo_sync.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
+add_executable(test_bo_remote test_bo_remote.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
+add_executable(test_bo_tls test_bo_tls.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
 
-add_test(NAME test_bo_protocol COMMAND test_bo_protocol)
-set_tests_properties(test_bo_protocol PROPERTIES
-    ENVIRONMENT "BO_TEST_CLIENT=$<TARGET_FILE:bo>;BO_TEST_SERVER=$<TARGET_FILE:bo>"
-)
+foreach(BO_TEST_TARGET test_bo_protocol test_bo_sync test_bo_remote test_bo_tls)
+    target_include_directories(${BO_TEST_TARGET} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
+    target_compile_definitions(${BO_TEST_TARGET} PRIVATE
+        BO_TEST_BINARY="$<TARGET_FILE:bo>"
+        BO_TEST_BINARY_DIR="${CMAKE_BINARY_DIR}"
+    )
+    if(WIN32)
+        target_link_libraries(${BO_TEST_TARGET} ws2_32)
+    else()
+        target_link_libraries(${BO_TEST_TARGET} pthread ${CMAKE_DL_LIBS})
+    endif()
+    # not EXECUTABLE_OUTPUT_PATH of the top level (the root of the repository): the build directory
+    set_target_properties(${BO_TEST_TARGET} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+
+    add_test(NAME ${BO_TEST_TARGET} COMMAND ${BO_TEST_TARGET})
+    set_tests_properties(${BO_TEST_TARGET} PROPERTIES
+        ENVIRONMENT "BO_TEST_CLIENT=$<TARGET_FILE:bo>;BO_TEST_SERVER=$<TARGET_FILE:bo>"
+    )
+endforeach()

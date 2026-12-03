@@ -2,9 +2,12 @@
 
 ## [v0.1.2] - (2026 ?? ??)
 
-- The conformance test of the protocol is written in C++ now (`src/tests/`, the binary
-  `tmp/release/tests/test_bo_protocol`): the same 127 checks and no python needed for it.
-  `test_bo_sync`, `test_bo_remote` and `test_bo_tls` remain python scripts for now
+- All the tests are written in C++ now (`src/tests/`, the binaries in `tmp/release/tests/`):
+  `test_bo_protocol` (the conformance test of the protocol, 127 checks), `test_bo_sync`,
+  `test_bo_remote` (41 checks) and `test_bo_tls` (48 checks) — the same checks as the python
+  scripts had, in the same order. The python scripts, `test_py.sh` and the python steps of the
+  CI are removed: python is not needed any more
+- The documentation of the tests moved from README.md to docs/TESTS.md
 
 ## [v0.1.1] - (2026 Dec 03)
 

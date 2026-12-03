@@ -117,37 +117,15 @@ $ cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=mingw.cmake && cmake --build build 
 ```
 
 The tests are not registered by CMake for a cross build (the binary can not be run there);
-run them yourself, see Tests below.
+run them yourself, see [docs/TESTS.md](docs/TESTS.md).
 
 The build was verified with MinGW-w64 GCC 13 and run under Wine 10, see `misc/PROBLEMS.md`.
 
 ## Tests
 
-The conformance test of the protocol is written in C++ (`src/tests/`, the binary
-`tmp/release/tests/test_bo_protocol` after the build): it starts `bo server` in a subprocess and
-talks to it over a raw socket. The end-to-end tests are python scripts in `tests/` (they need
-`python3` with the module `pyyaml`): they start `bo server` too and run `bo` against it.
-
-```sh
-$ ./build_simple.sh                 # ctest runs all the tests against the built ./bo
-$ ./test_py.sh                      # lints the python tests and runs them against ./bo
-```
-
-`BO_TEST_CLIENT` and `BO_TEST_SERVER` point the tests to another command, for example a
-sanitized build — or the windows binary under Wine (the conformance test needs the server only):
-```sh
-$ BO_TEST_CLIENT=/tmp/bo-asan BO_TEST_SERVER=/tmp/bo-asan python3 tests/test_bo_tls.py
-$ BO_TEST_SERVER="wine ./bo.exe" tmp/release/tests/test_bo_protocol
-```
-
-`tests/wine_check.sh` runs the windows archive under Wine (when it is installed): the suites
-with the windows server, and the windows client with the windows server on paths with
-non-ASCII letters — the part of the code that ctest can not reach. The exit code is 0 when
-everything expected passes:
-
-```sh
-$ tests/wine_check.sh
-```
+The tests are written in C++ (`src/tests/`); `./build_simple.sh` runs them all through ctest.
+How to run one test, point the tests to another binary and check the windows build under
+Wine — see [docs/TESTS.md](docs/TESTS.md).
 
 ## Security
 

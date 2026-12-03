@@ -15,7 +15,6 @@
 // wine): there file modes do not exist.
 
 #include <chrono>
-#include <csignal>
 #include <cstdio>
 #include <iostream>
 
@@ -361,10 +360,8 @@ void testFileErrors(ProtocolState &state) {
 // ---------------------------------------------------------------------
 
 int main() {
+  bo::test::initTests();
   std::cout << "=== bo server protocol conformance test ===" << std::endl;
-#ifndef _WIN32
-  std::signal(SIGPIPE, SIG_IGN); // a connection closed by the server must not kill the test
-#endif
   bo::test::ProtocolState state;
   state.testDir = bo::test::prepareTestDir("test_bo_protocol");
   state.targetDir = bo::test::pathJoin(state.testDir, "target");

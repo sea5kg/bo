@@ -7,21 +7,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
-    - name: Set up Python for the tests
-      uses: actions/setup-python@v4
-      with:
-        python-version: "3.12"
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install pylint pyyaml
-    - name: Configure and build
+    - name: Configure and build (the application and the tests written in C++)
       run: |
         cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
         cmake --build build -j$(nproc)
-    - name: Lint the test scripts
-      run: |
-        pylint $(git ls-files '*.py')
-    - name: Run the tests (the python test scripts against the built binary, via ctest)
+    - name: Run the tests (via ctest, against the built binary)
       run: |
         ctest --test-dir build --output-on-failure

@@ -58,30 +58,6 @@ install(
         ${CMAKE_INSTALL_PREFIX}/bin
 )
 
-# enable testing functionality: the tests written in C++ (src/tests) and the python ones
+# enable testing functionality: the tests written in C++ (src/tests)
 enable_testing()
 add_subdirectory(src/tests)
-
-# tests: the python test scripts in tests/ (they need python3 with the module 'yaml');
-# the end-to-end ones are run against the built binary (BO_TEST_CLIENT / BO_TEST_SERVER).
-# For a cross build (e.g. mingw) the binary can not be run here: run the tests yourself,
-# e.g. BO_TEST_SERVER="wine ./bo.exe" tmp/release/tests/test_bo_protocol
-find_package(Python3 COMPONENTS Interpreter QUIET)
-if(Python3_FOUND AND NOT CMAKE_CROSSCOMPILING)
-    execute_process(
-        COMMAND ${Python3_EXECUTABLE} -c "import yaml"
-        RESULT_VARIABLE BO_PYYAML_FOUND
-        OUTPUT_QUIET ERROR_QUIET
-    )
-    if(BO_PYYAML_FOUND EQUAL 0)
-        foreach(BO_TEST test_bo_sync test_bo_remote test_bo_tls)
-            add_test(NAME ${BO_TEST} COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tests/${BO_TEST}.py)
-        endforeach()
-        set_tests_properties(test_bo_sync test_bo_remote test_bo_tls PROPERTIES
-            ENVIRONMENT "BO_TEST_CLIENT=$<TARGET_FILE:bo>;BO_TEST_SERVER=$<TARGET_FILE:bo>")
-    else()
-        message(STATUS "python module 'yaml' is not installed: the tests are not registered in ctest")
-    endif()
-elseif(NOT Python3_FOUND)
-    message(STATUS "python3 is not found: the tests are not registered in ctest")
-endif()
