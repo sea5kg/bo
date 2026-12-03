@@ -12,6 +12,7 @@
 using socklen_t = int;
 using ssize_t = SSIZE_T; // в MSVC нет ssize_t
 #define CLOSE_SOCKET(s) closesocket(s)
+#define SHUTDOWN_WRITE SD_SEND
 #define SOCKET_ERRNO WSAGetLastError()
 #define ECONNREFUSED_WIN WSAECONNREFUSED
 #define EAGAIN_WIN WSAEWOULDBLOCK
@@ -32,6 +33,7 @@ constexpr BoSocketHandle BO_INVALID_SOCKET = INVALID_SOCKET;
 #include <sys/stat.h>
 #include <unistd.h>
 #define CLOSE_SOCKET(s) ::close(s)
+#define SHUTDOWN_WRITE SHUT_WR
 #define SOCKET_ERRNO errno
 #define ECONNREFUSED_WIN ECONNREFUSED
 #define EAGAIN_WIN EAGAIN
@@ -54,6 +56,9 @@ bool startsWith(const std::string &s, const std::string &prefix);
 std::vector<std::string> split(const std::string &s, char sep);
 std::string toLower(std::string s);
 std::string envVar(const std::string &name);
+
+// The full path of the running program (bo / bo.exe), or an empty string when it is unknown
+std::string executablePath();
 
 std::string md5_by_string(const std::string &str);
 std::string md5_by_file(const std::string &filepath); // empty string if the file can not be read
@@ -86,7 +91,9 @@ bool removeFile(const std::string &path);
 bool fileMtime(const std::string &path, long long &seconds, long long &nanoseconds);
 bool fileMode(const std::string &path, unsigned int &mode);
 bool setFileMode(const std::string &path, unsigned int mode);
-bool replaceFile(const std::string &from, const std::string &to);
+// Replaces the file 'to' with the file 'from' (the target is replaced on posix and on windows).
+// error: the reason of the failure, empty when the file is moved
+bool replaceFile(const std::string &from, const std::string &to, std::string &error);
 bool readFile(const std::string &path, std::string &content);
 bool writeFile(const std::string &path, const std::string &content);
 // a new empty file in the dir (or in the system temp dir if the dir is empty)

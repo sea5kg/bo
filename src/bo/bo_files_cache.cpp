@@ -2,8 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <set>
@@ -27,10 +27,29 @@ long long scalarNumber(const YamlValue *value, long long defaultValue) {
   return result;
 }
 
+// "seconds.nanoseconds": all 9 digits of the fraction, so that the value survives the round
+// trip through the cache file without a loss (a double is not precise enough for it: every
+// file would look modified on the next scan and would be sent again)
 std::string formatLastModify(long long seconds, long long nanoseconds) {
   char buf[64];
-  std::snprintf(buf, sizeof(buf), "%lld.%07lld", seconds, nanoseconds / 100);
+  std::snprintf(buf, sizeof(buf), "%lld.%09lld", seconds, nanoseconds);
   return std::string(buf);
+}
+
+// the reverse of formatLastModify; the fraction of an old cache file (7 digits) is padded
+void parseLastModify(const std::string &text, long long &seconds, long long &nanoseconds) {
+  seconds = 0;
+  nanoseconds = 0;
+  std::string s = trim(text);
+  size_t dot = s.find('.');
+  if (dot == std::string::npos) {
+    seconds = std::atoll(s.c_str());
+    return;
+  }
+  std::string fraction = s.substr(dot + 1, 9);
+  fraction.append(9 - fraction.size(), '0');
+  seconds = std::atoll(s.substr(0, dot).c_str());
+  nanoseconds = std::atoll(fraction.c_str());
 }
 
 } // namespace
@@ -62,14 +81,9 @@ void BoFilesCache::load() {
     file.md5 = scalarText(info->find("md5"), "");
     file.size = scalarNumber(info->find("size"), 0);
     const YamlValue *mtime = info->find("last_modify");
-    double modifyTime = 0.0;
     if (mtime != nullptr && mtime->isScalar()) {
-      modifyTime = std::atof(mtime->scalar.c_str());
+      parseLastModify(mtime->scalar, file.lastModifySec, file.lastModifyNs);
     }
-    double seconds = 0;
-    double fraction = std::modf(modifyTime, &seconds);
-    file.lastModifySec = static_cast<long long>(seconds);
-    file.lastModifyNs = static_cast<long long>(fraction * 1000000000.0);
     file.version = static_cast<int>(scalarNumber(info->find("version"), 0));
     m_files[item.first] = file;
   }

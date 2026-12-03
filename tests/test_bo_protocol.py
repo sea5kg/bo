@@ -32,6 +32,7 @@ import ssl
 import stat
 import subprocess
 import sys
+import time
 
 import yaml
 
@@ -347,6 +348,51 @@ def test_actions(target_dir):
           "deleted file: removed together with the directories that became empty")
 
 
+def test_skipped_file(target_dir):
+    """ a file the server can not move into place is skipped; the session goes on """
+    obstacle = os.path.join(target_dir, "skipped.txt")
+    # a directory where the file must go: the move fails every time
+    os.makedirs(obstacle, exist_ok=True)
+    entries = {
+        "after.txt": update_entry(b"after"),
+        "skipped.txt": update_entry(b"skipped"),
+        "zz-last.txt": update_entry(b"last"),
+    }
+    with RawClient() as client:
+        client.sock.settimeout(30)
+        send_snapshot(client, target_dir, snapshot_bytes(entries))
+        check(client.recv() == b"ACCEPTED", "skipped file: snapshot ACCEPTED")
+        client.send(ACTION_REQUEST)
+        check(client.recv() == b"ACTION_SEND_ME_FILE after.txt",
+              "skipped file: the first file is requested")
+        client.send(b"after")
+        check(client.recv() == b"ACCEPTED", "skipped file: the first file is accepted")
+        client.send(ACTION_REQUEST)
+        check(client.recv() == b"ACTION_SEND_ME_FILE skipped.txt",
+              "skipped file: the file is requested")
+        client.send(b"skipped")
+        started = time.time()
+        reply = client.recv()
+        print(f"  (the retries of the server took {time.time() - started:.1f} sec)")
+        check(reply.startswith(b"SKIPPED "),
+              f"skipped file: SKIPPED with the reason (got {reply!r})")
+        check(time.time() - started >= 7.0,
+              "skipped file: the server retries the move (5 attempts) before skipping the file")
+        client.send(ACTION_REQUEST)
+        check(client.recv() == b"ACTION_SEND_ME_FILE zz-last.txt",
+              "skipped file: the session goes on")
+        client.send(b"last")
+        check(client.recv() == b"ACCEPTED", "skipped file: the next file is accepted")
+        client.send(ACTION_REQUEST)
+        check(client.recv() == b"ACTIONS_COMPLETED", "skipped file: ACTIONS_COMPLETED at the end")
+    check(os.path.isdir(obstacle), "skipped file: the obstacle is not touched")
+    check(read_bytes(os.path.join(target_dir, "zz-last.txt")) == b"last",
+          "skipped file: the next file is written")
+    leftovers = [name for name in os.listdir(target_dir) if name.startswith(".bo-")]
+    check(not leftovers, "skipped file: no temporary file is left")
+    os.rmdir(obstacle)
+
+
 def test_file_errors(target_dir):
     """ an upload with a wrong md5 or cut short must not damage anything """
     keep_file = os.path.join(target_dir, "keep.txt")
@@ -657,6 +703,7 @@ def main():
         test_unknown_command()
         test_snapshot_errors(target_dir)
         test_actions(target_dir)
+        test_skipped_file(target_dir)
         test_file_errors(target_dir)
         test_command_errors(target_dir)
         test_too_long_command(target_dir)

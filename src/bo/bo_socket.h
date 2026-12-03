@@ -28,6 +28,13 @@ public:
 
   void close();
 
+  // Closes the connection without losing the last messages sent to the peer: sends
+  // everything ("close_notify" in TLS), stops sending, reads and discards what the peer
+  // is still sending until it closes by itself or the timeout expires, then closes.
+  // Closing at once would reset the connection when the peer has sent something unread,
+  // and the reset can discard the peer's not yet read data
+  void closeGraceful(int drainTimeoutSec);
+
   // Upgrades the connection to TLS (after the STARTTLS agreement of the protocol).
   // serverSide: the peer starts the handshake. The context may be shared by connections.
   // Returns false and fills the error (a timeout included) if the upgrade failed

@@ -7,6 +7,9 @@
 
 namespace bo {
 
+// the answer of the server to a sent file
+enum class FileReply { Accepted, Skipped };
+
 // The client side of the protocol of bo (see docs/PROTOCOL.md).
 // Connection problems are fatal: fatal() is called.
 // The constructor connects, reads the welcome message and, when the server offers it,
@@ -41,7 +44,13 @@ public:
     return m_lastExitStatus;
   }
 
-  void sendFile(const std::string &filepath);
+  // Sends the file. Skipped: the server could not move the file into place (it is locked or
+  // not writable) and goes on with the other files; the reason is in lastSkipReason()
+  FileReply sendFile(const std::string &filepath);
+
+  const std::string &lastSkipReason() const {
+    return m_skipReason;
+  }
 
 private:
   std::string readReply(size_t maxSize);
@@ -51,6 +60,7 @@ private:
   Socket m_socket;
   std::string m_welcome;
   std::string m_homeDir;
+  std::string m_skipReason;
   bool m_clientCertificateAnnounced;
   int m_lastExitStatus;
 };

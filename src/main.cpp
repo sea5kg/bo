@@ -355,7 +355,12 @@ int main(int argc, char **argv) {
     }
     bo::BoClientSocketHandler client(server, config.homeDir());
     client.setWorkdir(workdir);
-    if (!client.runSync(cache)) {
+    int skipped = 0;
+    if (!client.runSync(cache, skipped)) {
+      if (skipped > 0) {
+        bo::fatal(7, "Sync failed: " + std::to_string(skipped) +
+                         " file(s) are skipped on the server (locked or not writable), run 'bo sync' again");
+      }
       bo::fatal(7, "Sync failed, not all actions completed");
     }
     return 0;

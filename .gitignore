@@ -172,7 +172,6 @@ cython_debug/
 /tmp
 /bo
 /Win64x
-/*.cbproj.local
 /bo.exe
 /bo.map
 /bo.pdb

@@ -77,6 +77,24 @@ void Socket::close() {
   m_buffer.clear();
 }
 
+void Socket::closeGraceful(int drainTimeoutSec) {
+  if (!isValid()) {
+    close();
+    return;
+  }
+  if (m_tls != nullptr) {
+    m_tls->shutdown(); // "close_notify" of TLS
+  }
+  shutdown(m_handle, SHUTDOWN_WRITE);
+  m_buffer.clear();
+  setReceiveTimeoutMs(drainTimeoutSec > 0 ? drainTimeoutSec * 1000 : 1000);
+  char buf[4096];
+  while (::recv(m_handle, buf, sizeof(buf), 0) > 0) {
+    // everything is discarded: the peer is just allowed to finish sending
+  }
+  close();
+}
+
 bool Socket::startTls(TlsContext &context, bool serverSide, std::string &error) {
   if (!isValid()) {
     error = "The connection is closed";

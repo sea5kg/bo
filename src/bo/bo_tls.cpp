@@ -100,6 +100,7 @@ X509 *(*g_SSL_get_peer_certificate)(SSL *);
 
 // libcrypto
 const char *(*g_OpenSSL_version)(int);
+unsigned long (*g_OpenSSL_version_num)();
 const EVP_MD *(*g_EVP_sha256)();
 int (*g_X509_digest)(const X509 *, const EVP_MD *, unsigned char *, unsigned int *);
 void (*g_X509_free)(X509 *);
@@ -111,7 +112,7 @@ EVP_PKEY_CTX *(*g_EVP_PKEY_CTX_new_id)(int, void *);
 void (*g_EVP_PKEY_CTX_free)(EVP_PKEY_CTX *);
 int (*g_EVP_PKEY_keygen_init)(EVP_PKEY_CTX *);
 // EVP_PKEY_CTX_ctrl(ctx, key type, operation, control, int argument, pointer argument);
-// EVP_PKEY_CTX_set_rsa_keygen_bits is a macro over it in openssl 1.1
+// EVP_PKEY_CTX_set_rsa_keygen_bits is a macro over this function
 int (*g_EVP_PKEY_CTX_ctrl)(EVP_PKEY_CTX *, int, int, int, int, void *);
 int (*g_EVP_PKEY_keygen)(EVP_PKEY_CTX *, EVP_PKEY **);
 void (*g_EVP_PKEY_free)(EVP_PKEY *);
@@ -165,25 +166,9 @@ void *findSymbol(void *lib, const char *name) {
 }
 
 std::string directoryOfExecutable() {
-#ifdef _WIN32
-  char buf[MAX_PATH + 1] = {0};
-  DWORD n = GetModuleFileNameA(nullptr, buf, MAX_PATH);
-  if (n == 0 || n > MAX_PATH) {
-    return "";
-  }
-  std::string path(buf, n);
+  std::string path = executablePath();
   size_t pos = path.find_last_of("\\/");
   return pos == std::string::npos ? "" : path.substr(0, pos);
-#else
-  char buf[4096] = {0};
-  ssize_t n = readlink("/proc/self/exe", buf, sizeof(buf) - 1);
-  if (n <= 0) {
-    return "";
-  }
-  std::string path(buf, static_cast<size_t>(n));
-  size_t pos = path.find_last_of('/');
-  return pos == std::string::npos ? "" : path.substr(0, pos);
-#endif
 }
 
 struct LibraryNames {
@@ -192,27 +177,22 @@ struct LibraryNames {
 };
 
 const LibraryNames *libraryNames() {
+// Only OpenSSL 3: version 1.1 is not supported any more (it is not maintained since 2023)
 #ifdef _WIN32
   static const LibraryNames names[] = {
     {"libssl-3-x64.dll", "libcrypto-3-x64.dll"},
     {"libssl-3.dll", "libcrypto-3.dll"},
     {"libssl-3-arm64.dll", "libcrypto-3-arm64.dll"},
-    {"libssl-1_1-x64.dll", "libcrypto-1_1-x64.dll"},
-    {"libssl-1_1.dll", "libcrypto-1_1.dll"},
     {nullptr, nullptr},
   };
 #elif defined(__APPLE__)
   static const LibraryNames names[] = {
     {"libssl.3.dylib", "libcrypto.3.dylib"},
-    {"libssl.1.1.dylib", "libcrypto.1.1.dylib"},
-    {"libssl.dylib", "libcrypto.dylib"},
     {nullptr, nullptr},
   };
 #else
   static const LibraryNames names[] = {
     {"libssl.so.3", "libcrypto.so.3"},
-    {"libssl.so.1.1", "libcrypto.so.1.1"},
-    {"libssl.so", "libcrypto.so"},
     {nullptr, nullptr},
   };
 #endif
@@ -283,12 +263,9 @@ bool loadOnce(std::string &error) {
     resolve(g_SSL_get_error, ssl, "SSL_get_error", missing);
     resolve(g_SSL_set_verify, ssl, "SSL_set_verify", missing);
     resolve(g_SSL_CTX_set_verify, ssl, "SSL_CTX_set_verify", missing);
-    g_SSL_get_peer_certificate =
-      reinterpret_cast<decltype(g_SSL_get_peer_certificate)>(findSymbol(ssl, "SSL_get1_peer_certificate"));
-    if (g_SSL_get_peer_certificate == nullptr) {
-      resolve(g_SSL_get_peer_certificate, ssl, "SSL_get_peer_certificate", missing); // openssl 1.1.1
-    }
-    g_OpenSSL_version = reinterpret_cast<decltype(g_OpenSSL_version)>(findSymbol(crypto, "OpenSSL_version"));
+    resolve(g_SSL_get_peer_certificate, ssl, "SSL_get1_peer_certificate", missing);
+    resolve(g_OpenSSL_version, crypto, "OpenSSL_version", missing);
+    resolve(g_OpenSSL_version_num, crypto, "OpenSSL_version_num", missing);
     resolve(g_EVP_sha256, crypto, "EVP_sha256", missing);
     resolve(g_X509_digest, crypto, "X509_digest", missing);
     resolve(g_X509_free, crypto, "X509_free", missing);
@@ -336,13 +313,19 @@ bool loadOnce(std::string &error) {
       error = g_loadError;
       return false;
     }
+    g_version = g_OpenSSL_version(0);
+    // the version number is 0xMNNFFPPS: M is the major version
+    if ((g_OpenSSL_version_num() >> 28) != 3) {
+      g_loadError = "OpenSSL 3 is required, but " + sslName + " is " + g_version;
+      error = g_loadError;
+      return false;
+    }
     g_sslLib = ssl;
     g_cryptoLib = crypto;
-    g_version = g_OpenSSL_version != nullptr ? g_OpenSSL_version(0) : "unknown";
     g_loaded = true;
     return true;
   }
-  g_loadError = "OpenSSL is not available (tried: " + tried + ")";
+  g_loadError = "OpenSSL 3 is not available (tried: " + tried + ")";
   error = g_loadError;
   return false;
 }
