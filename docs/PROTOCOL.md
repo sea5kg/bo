@@ -1,7 +1,7 @@
 # The bo protocol
 
 Specification of the network exchange between the client `bo` and the server `bo server`
-(version v0.1.2).
+(version v0.2.0).
 
 The protocol is not versioned; this document describes it as implemented in C++ (`src/`).
 All message sequences were captured from real "client ↔ server" sessions through a TCP proxy.

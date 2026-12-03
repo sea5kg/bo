@@ -6,7 +6,7 @@ Utility for sync files (like rsync) and run build on remote server (or Virtual M
 
 ```
 $ bo help
-Welcome to bo (v0.1.2)!
+Welcome to bo (v0.2.0)!
 Utility for sync files (like rsync) and run build on remote server (or Virtual Machine in local network)
 
 Usage:
