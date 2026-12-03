@@ -16,7 +16,6 @@ struct ServerConfig {
   std::string cache_path;
   std::string tls = "auto";    // "off": never switch to TLS (if the server offers it)
   std::string tls_fingerprint; // the expected SHA-256 of the server certificate (pinning)
-  std::string auth_token;      // the token of BO_AUTH_TOKEN of the server
 };
 
 typedef std::vector<std::pair<std::string, std::vector<std::string>>> CommandsConfig;

@@ -38,8 +38,7 @@ struct ServerSecurity {
   std::string keyPath;
   std::string fingerprint;   // SHA-256 of the certificate (hex), shown in the welcome
   std::string publicKeyHash; // SHA-256 of the public key of this server (hex)
-  std::string authToken;     // a token from BO_AUTH_TOKEN: every session must start with AUTH
-  bool requireTls = false;   // BO_REQUIRE_TLS: plain connections are not served
+  bool requireTls = false;   // require_tls of the settings (or BO_REQUIRE_TLS): plain connections are not served
 
   // The public keys of the clients that may connect (PEM): 'clients' of bo-server.yml.
   // When the file exists every client has to show the certificate of one of these keys
@@ -58,7 +57,7 @@ public:
   // Listen and serve every connection in its own thread (until a fatal error)
   void start();
 
-  // Loads OpenSSL, creates the server certificate if needed, reads BO_AUTH_TOKEN.
+  // Loads OpenSSL, creates the server certificate if needed.
   // BO_REQUIRE_TLS switches TLS on even when 'require_tls' is off in the config.
   // Calls fatal() if TLS is required but is not available
   ServerSecurity initSecurity();

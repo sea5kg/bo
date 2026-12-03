@@ -131,8 +131,9 @@ Wine — see [docs/TESTS.md](docs/TESTS.md).
 
 ## Security
 
-By default the connection is plain and open: on a trusted network it is fine, otherwise
-switch on TLS and the token on the server.
+The settings `bo server init` creates are the safe ones: TLS only, and only the machines of
+the keys file. A server started by hand without `require_tls` is plain and open: it is fine
+on a trusted network only.
 
 Every machine gets an identity on the first use (`BO_HOME/id.key`, `id.crt`, `id.pub`): the
 server shows the SHA-256 fingerprint of its certificate in the log and in the welcome
@@ -144,7 +145,6 @@ servers:
   base:
     host: 192.168.5.30
     tls_fingerprint: bd0e32746a5849130d9b3f4b74d25ecb19bdbf5e4e4c34b362031ccf27d8bf4b
-    auth_token: my-secret-token
 ```
 
 The server takes its settings from `bo-server.yml` in its directory (`bo server init`
@@ -153,19 +153,11 @@ creates the default one, see "Run bo server" below):
 | Key | Meaning |
 |---|---|
 | `port` | the port to listen on |
-| `require_tls` | plain connections are not served (the token is never sent in clear) |
+| `require_tls` | plain connections are not served (the certificate of the client is not shown in the open) |
 | `clients` | the file with the public keys of the machines that may connect, see below |
 
-The environment variables of the server still work and take precedence over the file:
-
-```sh
-$ BO_AUTH_TOKEN=my-secret-token BO_REQUIRE_TLS=1 bo server
-```
-
-| Variable | Meaning |
-|---|---|
-| `BO_AUTH_TOKEN` | every client must send this token (`auth_token` in its config); without the token a session is rejected |
-| `BO_REQUIRE_TLS` | the same as `require_tls: true` |
+One environment variable of the server still works and takes precedence over the file:
+`BO_REQUIRE_TLS` — the same as `require_tls: true`.
 
 ### Mutual authentication by public keys (like authorized_keys in ssh)
 

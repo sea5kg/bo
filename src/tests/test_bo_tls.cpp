@@ -1,14 +1,13 @@
 // End-to-end tests of the security of bo: TLS (STARTTLS, certificate fingerprint pinning)
-// and the authentication token, for any client/server (BO_TEST_CLIENT / BO_TEST_SERVER).
+// and mutual authentication, for any client/server (BO_TEST_CLIENT / BO_TEST_SERVER).
 //
-// Every case starts its own server (with its BO_AUTH_TOKEN / BO_REQUIRE_TLS) and runs
-// the client with its settings in config.yml:
+// Every case starts its own server (with BO_REQUIRE_TLS or not) and runs the client with
+// its settings in config.yml:
 //   - the server offers TLS: the client switches to it (automatically, or with the pinned
 //     fingerprint), sync and remote commands work inside TLS
 //   - a wrong fingerprint: the client refuses the server, nothing is synced
 //   - tls 'off': the client stays on the plain connection
-//   - a token on the server: the client must send it; a missing or wrong token is rejected
-//   - BO_REQUIRE_TLS: plain connections (and AUTH without TLS) are rejected
+//   - BO_REQUIRE_TLS: plain connections are rejected
 //   - mutual authentication by public keys: the server has authorized_keys (the public keys
 //     of the clients, like in ssh), the client has known_hosts (the public keys of servers)
 //
@@ -30,7 +29,6 @@ namespace fs = std::filesystem;
 namespace {
 
 const std::string MARKER = "the server certificate sha256 "; // printed by the client after STARTTLS
-const std::string TOKEN = "s3cret-token";
 
 using Settings = std::vector<std::pair<std::string, std::string>>;
 using Checks = std::function<void(const std::string &workdir, const std::string &targetDir)>;
@@ -108,11 +106,10 @@ Checks refused(int expectedCode, const std::string &text) {
   };
 }
 
-// start a server with the security environment, prepare the config of the client
-// (the fingerprint 'pin' is replaced by the real one) and run the checks
+// start a server (with BO_REQUIRE_TLS or not), prepare the config of the client (the
+// fingerprint 'pin' is replaced by the real one) and run the checks
 void runCase(
-    const std::string &name, const Checks &checks, const std::string &token = "", bool requireTLS = false,
-    const Settings &settings = Settings()
+    const std::string &name, const Checks &checks, bool requireTLS = false, const Settings &settings = Settings()
 ) {
   std::string tmp = prepareTestDir("test_bo_tls");
   std::string boHome = pathJoin(tmp, "bo_home");
@@ -125,11 +122,6 @@ void runCase(
   makeDirs(serverCwd);
   writeFile(pathJoin(workdir, "hello.txt"), "hello\n");
   setEnvVar("BO_HOME", boHome);
-  if (token.empty()) {
-    unsetEnvVar("BO_AUTH_TOKEN");
-  } else {
-    setEnvVar("BO_AUTH_TOKEN", token);
-  }
   if (requireTLS) {
     setEnvVar("BO_REQUIRE_TLS", "1");
   } else {
@@ -359,24 +351,16 @@ int main() {
   };
 
   runCase("TLS offered, client without settings", syncedTls);
-  runCase("TLS offered, client with the pinned fingerprint", syncedTls, "", false, {{"tls_fingerprint", "pin"}});
-  runCase("TLS offered, tls 'off' in the config", syncedPlain, "", false, {{"tls", "off"}});
-  runCase("wrong fingerprint in the config", refused(12, "does not match"), "", false,
+  runCase("TLS offered, client with the pinned fingerprint", syncedTls, false, {{"tls_fingerprint", "pin"}});
+  runCase("TLS offered, tls 'off' in the config", syncedPlain, false, {{"tls", "off"}});
+  runCase("wrong fingerprint in the config", refused(12, "does not match"), false,
           {{"tls_fingerprint", std::string(32, '0')}});
-  runCase("token on the server, right token in the config", syncedTls, TOKEN, false,
-          {{"auth_token", TOKEN}, {"tls_fingerprint", "pin"}});
-  runCase("token on the server, no token in the config", refused(13, "requires authentication"), TOKEN);
-  runCase("token on the server, wrong token in the config", refused(13, "Authentication failed"), TOKEN, false,
-          {{"auth_token", "wrong"}});
-  runCase("BO_REQUIRE_TLS, the client stays plain", refused(45, "FAILED"), "", true, {{"tls", "off"}});
-  runCase("BO_REQUIRE_TLS with a token: AUTH without TLS is rejected", refused(13, "Authentication failed"), TOKEN,
-          true, {{"tls", "off"}, {"auth_token", TOKEN}});
+  runCase("BO_REQUIRE_TLS, the client stays plain", refused(45, "FAILED"), true, {{"tls", "off"}});
 
-  // the server accepts only the clients of its authorized_keys, the client trusts only
+  // the server accepts only the machines of its keys file, the client trusts only
   // the servers of its known_hosts
   Mtls m;
   prepareMtls(m);
-  unsetEnvVar("BO_AUTH_TOKEN");
   unsetEnvVar("BO_REQUIRE_TLS");
   setEnvVar("BO_HOME", m.srvHome);
   TestServer server;

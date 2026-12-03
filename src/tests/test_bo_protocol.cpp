@@ -3,7 +3,7 @@
 // tested by a raw client over a socket (the client code of bo is not involved).
 //
 // Covered here:
-//   - welcome message (with the TLS and AUTH announcements), echo of the parameters
+//   - welcome message (with the TLS announcement), echo of the parameters
 //   - snapshot: empty, wrong md5, not YAML, invalid entries, path with '..'
 //   - actions: UPDATE (new and existing file, file mode), DELETE, zero-size file
 //   - files the server can not write are skipped; paths with non-ascii letters
@@ -70,14 +70,13 @@ void testWelcomeAndParams(ProtocolState &state) {
     if (announced.empty() && startsWith(lines[i], "TLS ")) {
       announced = lines[i].substr(4);
     }
-    known = known && (isFingerprintLine(lines[i]) || lines[i] == "MTLS" || lines[i] == "AUTH");
+    known = known && (isFingerprintLine(lines[i]) || lines[i] == "MTLS");
   }
   bool firstOk = !lines.empty() && lines[0] == std::string("Welcome to bo server (") + WSJCPP_APP_VERSION + ")";
   bool lastOk = !lines.empty() && lines.back() == "TARGET_DIR? ";
   check(firstOk && lastOk && known, "welcome message: " + pythonListRepr(lines));
   state.fingerprint = announced;
   check(!state.fingerprint.empty(), "the server announces TLS with a sha-256 fingerprint");
-  checkReply(client.cmd("AUTH", "anything"), "ACCEPTED", "AUTH without a configured token: ACCEPTED");
   checkReply(client.cmd("TARGET_DIR", state.targetDir), "ACCEPTED " + state.targetDir, "TARGET_DIR echo");
   checkReply(client.cmd("SUB_DIR", "sub"), "ACCEPTED sub", "SUB_DIR echo");
   checkReply(client.cmd("SUB_DIR"), "ACCEPTED ", "SUB_DIR without value: 'ACCEPTED ' + space");

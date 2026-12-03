@@ -28,10 +28,8 @@ BoClientSocketProtocol::BoClientSocketProtocol(const ServerConfig &server, const
     std::cout << "WARNING: are you sure that is bo server?\n";
   }
   bool tlsOffered = false;
-  bool authRequired = false;
   for (const std::string &line : split(m_welcome, '\n')) {
     tlsOffered = tlsOffered || startsWith(line, "TLS ");
-    authRequired = authRequired || line == "AUTH";
     m_clientCertificateAnnounced = m_clientCertificateAnnounced || line == "MTLS";
   }
   bool tlsDisabled = toLower(trim(server.tls)) == "off";
@@ -44,9 +42,6 @@ BoClientSocketProtocol::BoClientSocketProtocol(const ServerConfig &server, const
     startTls(server);
   } else if (tlsPinned) {
     fatal(12, "The server does not support TLS, but tls_fingerprint is set in the config");
-  }
-  if (authRequired) {
-    authenticate(server);
   }
 }
 
@@ -112,22 +107,6 @@ void BoClientSocketProtocol::startTls(const ServerConfig &server) {
     fatal(12, "The public key of the server (sha256 " + hash + ") is not in " + knownHosts);
   }
   std::cout << "TLS: the server public key sha256 " << hash << " (known_hosts)\n";
-}
-
-void BoClientSocketProtocol::authenticate(const ServerConfig &server) {
-  if (server.auth_token.empty()) {
-    fatal(13, "The server requires authentication: set 'auth_token' for it in the config");
-  }
-  if (server.auth_token.find_first_of(" \t\r\n") != std::string::npos) {
-    fatal(13, "auth_token must not contain spaces or line breaks");
-  }
-  if (!m_socket.sendAll("AUTH " + server.auth_token + "\n")) {
-    fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
-  }
-  std::string reply = readReply(1024);
-  if (!startsWith(reply, "ACCEPTED")) {
-    fatal(13, "Authentication failed: wrong auth_token?");
-  }
 }
 
 BoClientSocketProtocol::~BoClientSocketProtocol() {
