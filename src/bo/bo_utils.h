@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -55,7 +56,14 @@ std::string ltrim(const std::string &s);
 bool startsWith(const std::string &s, const std::string &prefix);
 std::vector<std::string> split(const std::string &s, char sep);
 std::string toLower(std::string s);
+// Paths everywhere in bo are utf-8 strings, on windows as well
 std::string envVar(const std::string &name);
+#ifdef _WIN32
+std::wstring utf8ToWide(const std::string &text);
+std::string wideToUtf8(const std::wstring &wide);
+#endif
+// stdio fopen with a utf-8 path and a stdio mode ("rb", "wb")
+FILE *openFile(const std::string &path, const char *mode);
 
 // The full path of the running program (bo / bo.exe), or an empty string when it is unknown
 std::string executablePath();

@@ -51,7 +51,6 @@ typedef Asn1IntegerSt ASN1_INTEGER;
 typedef Asn1TimeSt ASN1_TIME;
 typedef X509NameSt X509_NAME;
 
-constexpr int SSL_FILETYPE_PEM = 1;
 constexpr int SSL_VERIFY_PEER = 0x01;
 constexpr int SSL_VERIFY_FAIL_IF_NO_PEER_CERT = 0x02;
 constexpr int SSL_VERIFY_NONE = 0;
@@ -61,6 +60,7 @@ constexpr int SSL_ERROR_WANT_WRITE = 3;
 constexpr int SSL_ERROR_SYSCALL = 5;
 constexpr int SSL_ERROR_ZERO_RETURN = 6;
 constexpr int SSL_CTRL_SET_MIN_PROTO_VERSION = 123; // SSL_CTX_set_min_proto_version is a macro
+constexpr int SSL_CTRL_CHAIN_CERT = 89;              // SSL_CTX_add1_chain_cert is a macro
 constexpr int TLS1_2_VERSION = 0x0303;
 constexpr int EVP_PKEY_RSA = 6;
 constexpr int EVP_PKEY_OP_KEYGEN = 1 << 2;
@@ -81,8 +81,8 @@ const SSL_METHOD *(*g_TLS_client_method)();
 SSL_CTX *(*g_SSL_CTX_new)(const SSL_METHOD *);
 void (*g_SSL_CTX_free)(SSL_CTX *);
 long (*g_SSL_CTX_ctrl)(SSL_CTX *, int, long, void *);
-int (*g_SSL_CTX_use_certificate_chain_file)(SSL_CTX *, const char *);
-int (*g_SSL_CTX_use_PrivateKey_file)(SSL_CTX *, const char *, int);
+int (*g_SSL_CTX_use_certificate)(SSL_CTX *, X509 *);
+int (*g_SSL_CTX_use_PrivateKey)(SSL_CTX *, EVP_PKEY *);
 int (*g_SSL_CTX_check_private_key)(const SSL_CTX *);
 int (*g_SSL_CTX_set_num_tickets)(SSL_CTX *, size_t);
 SSL *(*g_SSL_new)(SSL_CTX *);
@@ -130,7 +130,7 @@ int (*g_X509_set_issuer_name)(X509 *, X509_NAME *);
 int (*g_X509_sign)(X509 *, EVP_PKEY *, const EVP_MD *);
 int (*g_PEM_write_X509)(FILE *, X509 *);
 int (*g_PEM_write_PrivateKey)(FILE *, EVP_PKEY *, const void *, unsigned char *, int, void *, void *);
-BIO *(*g_BIO_new_file)(const char *, const char *);
+EVP_PKEY *(*g_PEM_read_bio_PrivateKey)(BIO *, EVP_PKEY **, void *, void *);
 void (*g_BIO_free)(BIO *);
 X509 *(*g_PEM_read_bio_X509)(BIO *, X509 **, void *, void *);
 BIO *(*g_BIO_new_mem_buf)(const void *, int);
@@ -247,8 +247,8 @@ bool loadOnce(std::string &error) {
     resolve(g_SSL_CTX_new, ssl, "SSL_CTX_new", missing);
     resolve(g_SSL_CTX_free, ssl, "SSL_CTX_free", missing);
     resolve(g_SSL_CTX_ctrl, ssl, "SSL_CTX_ctrl", missing);
-    resolve(g_SSL_CTX_use_certificate_chain_file, ssl, "SSL_CTX_use_certificate_chain_file", missing);
-    resolve(g_SSL_CTX_use_PrivateKey_file, ssl, "SSL_CTX_use_PrivateKey_file", missing);
+    resolve(g_SSL_CTX_use_certificate, ssl, "SSL_CTX_use_certificate", missing);
+    resolve(g_SSL_CTX_use_PrivateKey, ssl, "SSL_CTX_use_PrivateKey", missing);
     resolve(g_SSL_CTX_check_private_key, ssl, "SSL_CTX_check_private_key", missing);
     g_SSL_CTX_set_num_tickets =
       reinterpret_cast<decltype(g_SSL_CTX_set_num_tickets)>(findSymbol(ssl, "SSL_CTX_set_num_tickets"));
@@ -293,7 +293,7 @@ bool loadOnce(std::string &error) {
     resolve(g_X509_sign, crypto, "X509_sign", missing);
     resolve(g_PEM_write_X509, crypto, "PEM_write_X509", missing);
     resolve(g_PEM_write_PrivateKey, crypto, "PEM_write_PrivateKey", missing);
-    resolve(g_BIO_new_file, crypto, "BIO_new_file", missing);
+    resolve(g_PEM_read_bio_PrivateKey, crypto, "PEM_read_bio_PrivateKey", missing);
     resolve(g_BIO_free, crypto, "BIO_free", missing);
     resolve(g_PEM_read_bio_X509, crypto, "PEM_read_bio_X509", missing);
     resolve(g_BIO_new_mem_buf, crypto, "BIO_new_mem_buf", missing);
@@ -446,12 +446,68 @@ std::string Tls::version() {
   return g_version;
 }
 
+// The files of an identity are read by bo and given to openssl from memory: the file functions
+// of openssl take the paths in the code page of the system, the paths of bo are utf-8
+
+// a read-only bio over the content of the file; the content must live as long as the bio is used
+bool fileBio(const std::string &path, std::string &content, BIO *&bio) {
+  bio = nullptr;
+  if (!readFile(path, content)) {
+    return false;
+  }
+  bio = g_BIO_new_mem_buf(content.data(), static_cast<int>(content.size()));
+  return bio != nullptr;
+}
+
+// the certificate from the file and the chain after it (like SSL_CTX_use_certificate_chain_file)
+bool useCertificate(SSL_CTX *ctx, const std::string &certPath) {
+  std::string pem;
+  BIO *bio = nullptr;
+  if (!fileBio(certPath, pem, bio)) {
+    return false;
+  }
+  X509 *cert = g_PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
+  bool ok = cert != nullptr && g_SSL_CTX_use_certificate(ctx, cert) == 1;
+  while (ok) {
+    X509 *chainCert = g_PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
+    if (chainCert == nullptr) {
+      break; // the end of the file
+    }
+    ok = g_SSL_CTX_ctrl(ctx, SSL_CTRL_CHAIN_CERT, 1, chainCert) == 1;
+    g_X509_free(chainCert);
+  }
+  if (ok) {
+    g_ERR_clear_error(); // the end of the file is reported as an error by PEM_read_bio_X509
+  }
+  g_BIO_free(bio);
+  if (cert != nullptr) {
+    g_X509_free(cert);
+  }
+  return ok;
+}
+
+bool usePrivateKey(SSL_CTX *ctx, const std::string &keyPath) {
+  std::string pem;
+  BIO *bio = nullptr;
+  if (!fileBio(keyPath, pem, bio)) {
+    return false;
+  }
+  EVP_PKEY *key = g_PEM_read_bio_PrivateKey(bio, nullptr, nullptr, nullptr);
+  g_BIO_free(bio);
+  bool ok = key != nullptr && g_SSL_CTX_use_PrivateKey(ctx, key) == 1;
+  if (key != nullptr) {
+    g_EVP_PKEY_free(key);
+  }
+  return ok;
+}
+
 bool Tls::certificateFingerprint(const std::string &certPath, std::string &fingerprint, std::string &error) {
   if (!loadOnce(error)) {
     return false;
   }
-  BIO *bio = g_BIO_new_file(certPath.c_str(), "r");
-  if (bio == nullptr) {
+  std::string pem;
+  BIO *bio = nullptr;
+  if (!fileBio(certPath, pem, bio)) {
     error = "Could not open the certificate " + certPath;
     return false;
   }
@@ -471,15 +527,15 @@ bool Tls::certificateFingerprint(const std::string &certPath, std::string &finge
 
 Identity Identity::inDirectory(const std::string &homeDir) {
   Identity identity;
-  identity.keyPath = (fs::path(homeDir) / "id.key").string();
-  identity.certPath = (fs::path(homeDir) / "id.crt").string();
-  identity.pubPath = (fs::path(homeDir) / "id.pub").string();
+  identity.keyPath = (fs::u8path(homeDir) / "id.key").u8string();
+  identity.certPath = (fs::u8path(homeDir) / "id.crt").u8string();
+  identity.pubPath = (fs::u8path(homeDir) / "id.pub").u8string();
   return identity;
 }
 
 bool writePublicKeyFile(const std::string &pubPath, X509 *cert) {
   EVP_PKEY *key = g_X509_PUBKEY_get0(g_X509_get_X509_PUBKEY(cert));
-  FILE *f = key != nullptr ? std::fopen(pubPath.c_str(), "wb") : nullptr;
+  FILE *f = key != nullptr ? openFile(pubPath, "wb") : nullptr;
   if (f == nullptr) {
     return false;
   }
@@ -495,8 +551,9 @@ bool Tls::ensureIdentity(const std::string &homeDir, std::string &error) {
       return true;
     }
     // the public key file was lost: it is the same key as in the certificate
-    BIO *bio = g_BIO_new_file(identity.certPath.c_str(), "r");
-    X509 *cert = bio != nullptr ? g_PEM_read_bio_X509(bio, nullptr, nullptr, nullptr) : nullptr;
+    std::string pem;
+    BIO *bio = nullptr;
+    X509 *cert = fileBio(identity.certPath, pem, bio) ? g_PEM_read_bio_X509(bio, nullptr, nullptr, nullptr) : nullptr;
     if (bio != nullptr) {
       g_BIO_free(bio);
     }
@@ -544,7 +601,7 @@ bool Tls::ensureIdentity(const std::string &homeDir, std::string &error) {
          g_X509_set_issuer_name(cert, name) == 1 && g_X509_sign(cert, pkey, g_EVP_sha256()) > 0;
   }
   if (ok) {
-    FILE *f = std::fopen(identity.keyPath.c_str(), "wb");
+    FILE *f = openFile(identity.keyPath, "wb");
     ok = f != nullptr;
     if (ok) {
       ok = g_PEM_write_PrivateKey(f, pkey, nullptr, nullptr, 0, nullptr, nullptr) == 1;
@@ -553,7 +610,7 @@ bool Tls::ensureIdentity(const std::string &homeDir, std::string &error) {
     }
   }
   if (ok) {
-    FILE *f = std::fopen(identity.certPath.c_str(), "wb");
+    FILE *f = openFile(identity.certPath, "wb");
     ok = f != nullptr;
     if (ok) {
       ok = g_PEM_write_X509(f, cert) == 1;
@@ -673,12 +730,9 @@ TlsContext TlsContext::createServer(
   if (requireClientCertificate) {
     g_SSL_CTX_set_verify(context.m_ctx, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, acceptAnyCertificate);
   }
-  if (!g_SSL_CTX_use_certificate_chain_file(context.m_ctx, certPath.c_str())) {
+  if (!useCertificate(context.m_ctx, certPath)) {
     error = "Could not load the certificate " + certPath + ": " + lastErrorText();
-  } else if (
-    !g_SSL_CTX_use_PrivateKey_file(context.m_ctx, keyPath.c_str(), SSL_FILETYPE_PEM) ||
-    !g_SSL_CTX_check_private_key(context.m_ctx)
-  ) {
+  } else if (!usePrivateKey(context.m_ctx, keyPath) || !g_SSL_CTX_check_private_key(context.m_ctx)) {
     error = "Could not load the key " + keyPath + ": " + lastErrorText();
   } else {
     if (g_SSL_CTX_set_num_tickets != nullptr) {
@@ -706,8 +760,8 @@ TlsContext TlsContext::createClient(const std::string &certPath, const std::stri
     return context; // without an identity: no certificate is shown to the server
   }
   if (
-    !g_SSL_CTX_use_certificate_chain_file(context.m_ctx, certPath.c_str()) ||
-    !g_SSL_CTX_use_PrivateKey_file(context.m_ctx, keyPath.c_str(), SSL_FILETYPE_PEM) ||
+    !useCertificate(context.m_ctx, certPath) ||
+    !usePrivateKey(context.m_ctx, keyPath) ||
     !g_SSL_CTX_check_private_key(context.m_ctx)
   ) {
     error = "Could not load the identity " + certPath + ": " + lastErrorText();

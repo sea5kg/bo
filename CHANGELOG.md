@@ -16,6 +16,13 @@
 - Fixed: every file looked modified on the next scan and was sent again by each sync — the
   mtime in the cache file was cut to 100 ns and read through a double; it is stored with
   nanosecond precision now
+- Fixed: paths with non-ASCII letters on Windows (the server answered "Could not create a
+  temporary file in ...Lüdenscheid, SA"): bo uses the wide functions of the system for files,
+  directories, processes and environment variables; the files of the TLS identity are read
+  from memory; the command line is taken in UTF-16; the console is switched to UTF-8
+- `bo.exe` has a manifest with `activeCodePage` UTF-8 (Windows 10 1903+), embedded by
+  `build_simple.sh` with `windres`
+- `tests/wine_check.sh`: the windows archive under Wine, with non-ASCII paths
 
 ## [v0.1.0] - (2026 Dec 02)
 

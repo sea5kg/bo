@@ -39,21 +39,21 @@ void BoConfig::init() {
     if (!expanded.empty() && expanded[0] == '~') {
       expanded = homeDirectory() + expanded.substr(1);
     }
-    std::string normalized = fs::path(expanded).lexically_normal().string();
+    std::string normalized = fs::u8path(expanded).lexically_normal().u8string();
     if (isFile(normalized)) {
       // BO_HOME points to a file (e.g. the config itself): use its directory
-      std::string parent = fs::path(normalized).parent_path().string();
+      std::string parent = fs::u8path(normalized).parent_path().u8string();
       m_homeDir = parent.empty() ? normalized : parent;
     } else {
       m_homeDir = normalized; // a directory: existing, or created below
     }
   } else {
-    m_homeDir = (fs::path(homeDirectory()) / ".bo-by-sea5kg").string();
+    m_homeDir = (fs::u8path(homeDirectory()) / ".bo-by-sea5kg").u8string();
   }
   if (!isDir(m_homeDir) && !makeDirs(m_homeDir)) {
     fatal(1, "Could not create directory: '" + m_homeDir + "'");
   }
-  m_filePath = (fs::path(m_homeDir) / "config.yml").string();
+  m_filePath = (fs::u8path(m_homeDir) / "config.yml").u8string();
 
   std::string content;
   bool isNew = false;
@@ -123,7 +123,7 @@ bool BoConfig::hasWorkdir(const std::string &workdir) const {
 bool BoConfig::findWorkdir(const std::string &dir, std::string &workdir) const {
   fs::path current(dir);
   for (;;) {
-    std::string candidate = current.string();
+    std::string candidate = current.u8string();
     if (hasWorkdir(candidate)) {
       workdir = candidate;
       return true;

@@ -9,6 +9,8 @@
 #include <unistd.h>
 #endif
 
+#include "bo_utils.h"
+
 namespace bo {
 
 namespace {
@@ -241,19 +243,22 @@ bool Process::start(const std::vector<std::string> &args, const std::string &wor
     return false;
   }
   SetHandleInformation(readEnd, HANDLE_FLAG_INHERIT, 0);
-  STARTUPINFOA si;
+  STARTUPINFOW si;
   std::memset(&si, 0, sizeof(si));
   si.cb = sizeof(si);
   si.dwFlags = STARTF_USESTDHANDLES;
   si.hStdOutput = writeEnd;
   si.hStdError = writeEnd;
   si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-  std::string cmdline = windowsCommandLine(args);
-  std::vector<char> cmd(cmdline.begin(), cmdline.end());
-  cmd.push_back('\0');
+  // the wide api: the command line and the working directory are utf-8 strings with non-ascii letters possible
+  std::wstring cmdline = utf8ToWide(windowsCommandLine(args));
+  std::vector<wchar_t> cmd(cmdline.begin(), cmdline.end());
+  cmd.push_back(L'\0');
+  std::wstring workingDirectory = utf8ToWide(workDir);
   std::memset(&m_proc, 0, sizeof(m_proc));
-  BOOL ok = CreateProcessA(
-    nullptr, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, workDir.empty() ? nullptr : workDir.c_str(), &si, &m_proc
+  BOOL ok = CreateProcessW(
+    nullptr, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr,
+    workDir.empty() ? nullptr : workingDirectory.c_str(), &si, &m_proc
   );
   CloseHandle(writeEnd);
   if (!ok) {

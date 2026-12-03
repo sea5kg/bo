@@ -259,6 +259,26 @@ def test_sync_skipped_file(workdir, target_dir, env):
               "a directory where nothing can be created: the file is skipped with the reason")
 
 
+def test_sync_unicode_paths(workdir, target_dir, env):
+    """ directories and files with non-ascii letters in their names are synced like any others """
+    relative = os.path.join("HiDA", "Lüdenscheid, SA", "настройки.txt")
+    write_file(os.path.join(workdir, relative), "привет\n")
+    write_file(os.path.join(workdir, "Grüße.txt"), "hello\n")
+    target_file = os.path.join(target_dir, relative)
+    code, out = run_bo(["sync"], workdir, env)
+    synced = (read_bytes(target_file) == "привет\n".encode("utf-8")
+              and read_bytes(os.path.join(target_dir, "Grüße.txt")) == b"hello\n")
+    check(code == 0 and synced, f"files with non-ascii names are synced (exit {code})")
+    code, out = run_bo(["sync"], workdir, env)
+    check(code == 0 and "Changes:  0 ," in out, "the mtimes of such files survive the cache file")
+    time.sleep(1.1)
+    write_file(os.path.join(workdir, relative), "привет v2\n")
+    code, out = run_bo(["sync"], workdir, env)
+    changed = read_bytes(target_file) == "привет v2\n".encode("utf-8")
+    check(code == 0 and "Changes:  1 ," in out and changed,
+          "a change of such a file is noticed and synced")
+
+
 def test_server_rejects_bad_cache(target_dir):
     """ the server answers FAILED and closes the connection on a bad snapshot """
     bad_entry = yaml.dump({"hello.txt": {"required_sync": "UPDATE", "size": 5}}).encode("utf-8")
@@ -351,6 +371,7 @@ def main():
                 test_sync_corrupted_upload(workdir, target_dir, env, tap)
                 test_sync_dirs_and_counter(workdir, target_dir, env)
                 test_sync_skipped_file(workdir, target_dir, env)
+                test_sync_unicode_paths(workdir, target_dir, env)
                 test_server_rejects_bad_cache(target_dir)
                 test_command_stack(workdir, env)
                 test_cli_subdir(workdir, env)

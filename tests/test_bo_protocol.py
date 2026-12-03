@@ -406,6 +406,32 @@ def test_skipped_file(target_dir):
     os.remove(blocker)
 
 
+def test_unicode_paths(target_dir):
+    """ paths with non-ascii letters: raw utf-8 (the client of bo) and \\u escapes (python) """
+    cases = (("raw utf-8", "Lüdenscheid, SA/настройки.txt"), ("escaped", "Grüße/файл.txt"))
+    for form, name in cases:
+        content = name.encode("utf-8")
+        label = f"unicode path ({form})"
+        snapshot = yaml.dump({name: update_entry(content)}, indent=2,
+                             allow_unicode=form == "raw utf-8")
+        with RawClient() as client:
+            send_snapshot(client, target_dir, snapshot.encode("utf-8"))
+            check(client.recv() == b"ACCEPTED", f"{label}: snapshot ACCEPTED")
+            client.send(ACTION_REQUEST)
+            check(client.recv() == b"ACTION_SEND_ME_FILE " + name.encode("utf-8"),
+                  f"{label}: the file is requested by its name")
+            client.send(content)
+            check(client.recv() == b"ACCEPTED", f"{label}: ACCEPTED")
+            client.send(ACTION_REQUEST)
+            check(client.recv() == b"ACTIONS_COMPLETED", f"{label}: ACTIONS_COMPLETED")
+        written = os.path.join(target_dir, *name.split("/"))
+        check(os.path.isfile(written) and read_bytes(written) == content,
+              f"{label}: the file is written inside the directory with non-ascii letters")
+    created = sorted(n for n in os.listdir(target_dir) if "denscheid" in n or n.startswith("Gr"))
+    check(created == ["Grüße", "Lüdenscheid, SA"],
+          f"unicode path: only the directories with the right names are created (got {created})")
+
+
 def test_file_errors(target_dir):
     """ an upload with a wrong md5 or cut short must not damage anything """
     keep_file = os.path.join(target_dir, "keep.txt")
@@ -717,6 +743,7 @@ def main():
         test_snapshot_errors(target_dir)
         test_actions(target_dir)
         test_skipped_file(target_dir)
+        test_unicode_paths(target_dir)
         test_file_errors(target_dir)
         test_command_errors(target_dir)
         test_too_long_command(target_dir)

@@ -64,12 +64,29 @@ the name mingw-w64.
 Build:
 
 ```sh
+$ (cd src && x86_64-w64-mingw32-windres -i bo-win.rc -O coff -o ../bo-manifest.res)
 $ x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -pthread -I src -I src/include \
-    src/main.cpp src/bo/*.cpp src/third_party/md5/md5.cpp -o bo.exe -lws2_32
+    src/main.cpp src/bo/*.cpp src/third_party/md5/md5.cpp bo-manifest.res -o bo.exe -lws2_32
 ```
+
+`windres` is run from `src/`: the resource script names the manifest without a directory,
+and older versions of `windres` look it up in the current directory only.
 
 `-static` makes `bo.exe` depend on the system DLLs only (otherwise it needs the
 MinGW runtime DLLs next to it).
+
+The manifest (`src/bo-win.manifest`, the resource of `bo.exe`) switches the code page of the
+process to UTF-8 on Windows 10 1903 and newer: the narrow functions of the system take UTF-8
+then, like everything in `bo`. Without `windres` the manifest can be left out, `bo` works as
+well.
+
+**Paths with non-ASCII letters.** `bo` keeps every path as UTF-8 on every platform. On Windows
+it works with files, directories, processes and environment variables through the wide
+functions of the system, so a project with a directory like `Lüdenscheid, SA` or files with
+Cyrillic names is synced as is, and `%USERPROFILE%` with non-ASCII letters is fine for
+`BO_HOME`. The output of `bo` is UTF-8 too: `bo` switches the console to UTF-8. One thing is
+left as Windows makes it: the output of remote commands (a build run by `cmd.exe`) comes in
+the code page of the console of that machine, see `misc/PROBLEMS.md`.
 
 `./build_simple.sh` does this build when the cross compiler is installed, then downloads
 the TLS libraries (a fixed version of ready-made OpenSSL 3 for windows, checked by sha256)
@@ -119,6 +136,15 @@ sanitized build — or the windows binary under Wine (the conformance test needs
 ```sh
 $ BO_TEST_CLIENT=/tmp/bo-asan BO_TEST_SERVER=/tmp/bo-asan python3 tests/test_bo_tls.py
 $ BO_TEST_SERVER="wine ./bo.exe" python3 tests/test_bo_protocol.py
+```
+
+`tests/wine_check.sh` runs the windows archive under Wine (when it is installed): the suites
+with the windows server, and the windows client with the windows server on paths with
+non-ASCII letters — the part of the code that ctest can not reach. The exit code is 0 when
+everything expected passes:
+
+```sh
+$ tests/wine_check.sh
 ```
 
 ## Security
