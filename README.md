@@ -232,6 +232,44 @@ TLS only, and nobody may connect until the keys are added. An open server is mad
 (`require_tls: false` and no keys file): then it has no authentication and runs any command
 it receives, so keep it to a trusted network (see Security).
 
+In a console the server is stopped with Ctrl+C or `kill`: the open connections get up to
+5 seconds to finish, then the server exits with the code 0.
+
+### Run bo server as a windows service
+
+On Windows the server can run as a service: it starts with the machine, has no window,
+writes its log to a file and is started again by the service manager when it crashes.
+Everything is done as administrator, in the directory of the server:
+
+```sh
+$ cd C:\bo-server
+$ bo server init                     # bo-server.yml and an empty auth_keys
+$ bo win-service install --config-dir C:\bo-server
+The service 'bo-server' is registered (startup auto)
+  Settings: C:\bo-server\bo-server.yml
+  Identity: C:\Users\me\.bo-by-sea5kg
+  Log:      C:\bo-server\bo-server.log
+Start it: bo win-service start --name bo-server   (or: net start bo-server)
+$ bo win-service start
+$ bo win-service status
+$ bo win-service log -n 50
+$ bo win-service stop
+$ bo win-service uninstall
+```
+
+- `--config-dir <dir>` is mandatory: the directory with `bo-server.yml`; the settings are
+  checked before anything is registered.
+- `--name` (default `bo-server`), `--startup auto|manual` (default `auto`), `--bo-home <dir>`:
+  BO_HOME of the service, where its identity (`id.key`, `id.crt`) lives — by default BO_HOME of
+  the user that installs the service, so the service has the same key as `bo server` started by
+  hand on this machine.
+- The service runs as LocalSystem: the paths in `bo-server.yml` have to be absolute (the
+  working directory of a service is `C:\Windows\System32`) and the identity directory has to be
+  readable by SYSTEM.
+- Everything the server prints goes to `bo-server.log` in the config directory, every line
+  with its time.
+- On other systems `bo win-service` answers that it is for windows only (exit code 80).
+
 ### Configure project sync on current machine
 
 On host machine init new target for directory:

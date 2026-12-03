@@ -72,6 +72,10 @@ public:
 
   bool isRunning();
 
+  // Asks the process to end (SIGTERM): a server stops its work properly. kill() is the
+  // hard stop for when it does not
+  void terminate();
+
   void kill();
 
   // Waits for the process and returns its exit code

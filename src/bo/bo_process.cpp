@@ -204,6 +204,12 @@ bool Process::isRunning() {
   return false;
 }
 
+void Process::terminate() {
+  if (m_started && !m_exited) {
+    ::kill(m_pid, SIGTERM);
+  }
+}
+
 void Process::kill() {
   if (m_started && !m_exited) {
     ::kill(m_pid, SIGKILL);
@@ -423,6 +429,10 @@ bool Process::isRunning() {
   m_exited = true;
   m_status = static_cast<int>(code);
   return false;
+}
+
+void Process::terminate() {
+  kill(); // a windows process is asked to stop in no gentle way from outside
 }
 
 void Process::kill() {

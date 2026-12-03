@@ -50,6 +50,7 @@
 #include "bo/bo_client.h"
 #include "bo/bo_config.h"
 #include "bo/bo_server.h"
+#include "bo/bo_win_service.h"
 #include "bo/bo_tls.h"
 #include "bo/bo_utils.h"
 #include "bo_global.h"
@@ -145,7 +146,162 @@ void printHelp() {
                "    'bo remote run <cmd> <arg1> <arg2> ... <argN>' - call command on remote host\n"
                "    'bo server' - start server: the settings are read from bo-server.yml in the current directory\n"
                "    'bo server --config-dir <dir>' - the directory with bo-server.yml\n"
-               "    'bo server init [--config-dir <dir>]' - create the default bo-server.yml and auth_keys\n\n";
+               "    'bo server init [--config-dir <dir>]' - create the default bo-server.yml and auth_keys\n"
+               "    'bo win-service install --config-dir <dir> [--name <name>] [--startup auto|manual]' - the server as "
+               "a windows service (as administrator)\n"
+               "    'bo win-service uninstall|start|stop|restart|status' - the windows service\n"
+               "    'bo win-service log [-n <lines>]' - the last lines of the log of the windows service\n\n";
+}
+
+// the last lines of a text file
+std::string lastLines(const std::string &path, int count) {
+  std::string content;
+  if (!bo::readFile(path, content)) {
+    return "";
+  }
+  std::vector<std::string> lines = bo::split(content, '\n');
+  if (!lines.empty() && lines.back().empty()) {
+    lines.pop_back(); // the end of the last line
+  }
+  size_t from = lines.size() > static_cast<size_t>(count) ? lines.size() - static_cast<size_t>(count) : 0;
+  std::string out;
+  for (size_t i = from; i < lines.size(); i++) {
+    out += lines[i] + "\n";
+  }
+  return out;
+}
+
+// 'bo win-service': the server as a windows service
+int runWinServiceCommand(const std::string &homeDir, const ArgsParser &args) {
+  std::string action = args.getArg(1);
+  bo::WinServiceOptions options;
+  options.name = args.optionValue("--name");
+  if (options.name.empty()) {
+    options.name = "bo-server";
+  }
+  options.configDir = args.optionValue("--config-dir");
+  options.homeDir = args.optionValue("--bo-home");
+  if (options.homeDir.empty()) {
+    options.homeDir = homeDir; // the identity of the machine that installs the service
+  }
+  options.startup = args.optionValue("--startup");
+  if (options.startup.empty()) {
+    options.startup = "auto";
+  }
+  std::string error;
+  if (action == "install") {
+    if (options.configDir.empty()) {
+      bo::fatal(
+        80,
+        "'bo win-service install' needs --config-dir <dir>: the directory with bo-server.yml (made by 'bo server init')"
+      );
+    }
+    if (options.startup != "auto" && options.startup != "manual") {
+      bo::fatal(80, "--startup must be auto or manual");
+    }
+    // the settings are checked on any system: a broken bo-server.yml must not get into the registry
+    bo::ServerSettings settings;
+    if (!bo::loadServerSettings(options.configDir, settings, error)) {
+      bo::fatal(80, "The settings of the server can not be read: " + error);
+    }
+    if (!bo::winServiceSupported()) {
+      bo::fatal(80, "'bo win-service' is for windows only");
+    }
+    if (!bo::winServiceInstall(options, error)) {
+      bo::fatal(80, error);
+    }
+    std::cout << "The service '" << options.name << "' is registered (startup " << options.startup << ")\n"
+              << "  Settings: " << settings.configPath << "\n"
+              << "  Identity: " << options.homeDir << "\n"
+              << "  Log:      " << settings.configDir << "\\bo-server.log\n"
+              << "Start it: bo win-service start --name " << options.name << "   (or: net start " << options.name
+              << ")\n";
+    return 0;
+  }
+  if (action == "log") {
+    std::string configDir = options.configDir;
+    if (configDir.empty()) {
+      // on windows the directory is taken from the registered service
+      if (!bo::winServiceSupported()) {
+        bo::fatal(80, "'bo win-service log' needs --config-dir <dir> here");
+      }
+      bo::WinServiceStatus status;
+      if (!bo::winServiceQuery(options.name, status, error)) {
+        bo::fatal(80, error);
+      }
+      configDir = bo::configDirOfCommandLine(status.commandLine);
+      if (configDir.empty()) {
+        bo::fatal(
+          80, "The command line of the service has no --config-dir: use 'bo win-service log --config-dir <dir>'"
+        );
+      }
+    }
+    int count = 50;
+    std::string countText = args.optionValue("-n");
+    if (!countText.empty()) {
+      count = std::max(1, std::atoi(countText.c_str()));
+    }
+    std::string logPath = (fs::u8path(configDir) / "bo-server.log").u8string();
+    std::string tail = lastLines(logPath, count);
+    if (tail.empty()) {
+      std::cout << "The log is empty or there is no " << logPath << " yet\n";
+    } else {
+      std::cout << tail;
+    }
+    return 0;
+  }
+  if (action == "run") {
+    if (options.configDir.empty()) {
+      bo::fatal(80, "'bo win-service run' needs --config-dir <dir>");
+    }
+    return bo::winServiceRun(options);
+  }
+  if (action == "uninstall" || action == "start" || action == "stop" || action == "restart" || action == "status") {
+    if (!bo::winServiceSupported()) {
+      bo::fatal(80, "'bo win-service' is for windows only");
+    }
+    if (action == "uninstall") {
+      if (!bo::winServiceUninstall(options.name, error)) {
+        bo::fatal(80, error);
+      }
+      std::cout << "The service '" << options.name << "' is removed\n";
+    } else if (action == "start" || action == "restart") {
+      if (action == "restart" && !bo::winServiceStop(options.name, error)) {
+        bo::fatal(80, error);
+      }
+      if (!bo::winServiceStart(options.name, error)) {
+        bo::fatal(80, error);
+      }
+      std::cout << "The service '" << options.name << "' is started\n";
+    } else if (action == "stop") {
+      if (!bo::winServiceStop(options.name, error)) {
+        bo::fatal(80, error);
+      }
+      std::cout << "The service '" << options.name << "' is stopped\n";
+    } else {
+      bo::WinServiceStatus status;
+      if (!bo::winServiceQuery(options.name, status, error)) {
+        bo::fatal(80, error);
+      }
+      std::cout << "Service: " << options.name << "\n"
+                << "State:   " << status.state << (status.pid != 0 ? " (pid " + std::to_string(status.pid) + ")" : "")
+                << "\n"
+                << "Startup: " << status.startup << "\n"
+                << "Command: " << status.commandLine << "\n";
+      std::string configDir = bo::configDirOfCommandLine(status.commandLine);
+      if (!configDir.empty()) {
+        std::cout << "Config:  " << configDir << "\n"
+                  << "Log:     " << (fs::u8path(configDir) / "bo-server.log").u8string() << "\n";
+      }
+    }
+    return 0;
+  }
+  std::cout << "Usage:\n"
+               "    'bo win-service install --config-dir <dir> [--name <name>] [--startup auto|manual] "
+               "[--bo-home <dir>]'\n"
+               "    'bo win-service uninstall|start|stop|restart|status'\n"
+               "    'bo win-service log [-n <lines>]'\n";
+  return action.empty() ? 1 : 3;
 }
 
 // 'bo server': init (the default settings) and the start of the server
@@ -175,6 +331,9 @@ int runServerCommand(const std::string &homeDir, const ArgsParser &args) {
     bo::fatal(23, error);
   }
   bo::BoServer server("0.0.0.0", settings, homeDir);
+  // Ctrl+C and 'kill' stop the server: the connections get time to finish
+  std::signal(SIGTERM, bo::BoServer::requestStop);
+  std::signal(SIGINT, bo::BoServer::requestStop);
   server.start();
   return 0;
 }
@@ -473,6 +632,10 @@ int main(int argc, char **argv) {
 
   if (command == "server") {
     return runServerCommand(config.homeDir(), args);
+  }
+
+  if (command == "win-service") {
+    return runWinServiceCommand(config.homeDir(), args);
   }
 
   if (command == "remote") {

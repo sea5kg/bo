@@ -35,8 +35,11 @@
 
 #pragma once
 
+#include <atomic>
 #include <filesystem>
 #include <memory>
+#include <mutex>
+#include <set>
 #include <string>
 
 #include "bo_tls.h"
@@ -89,8 +92,18 @@ public:
   // homeDir: BO_HOME, the directory of the identity of this machine (id.key / id.crt / id.pub)
   BoServer(const std::string &host, const ServerSettings &settings, const std::string &homeDir);
 
-  // Listen and serve every connection in its own thread (until a fatal error)
+  // Listen and serve every connection in its own thread, until stop() is called: then the
+  // listening ends, the connections get some seconds to finish and the function returns.
+  // Calls fatal() when the port can not be listened on
   void start();
+
+  // Stops the server: start() returns after the connections are done. May be called from
+  // another thread (the service manager) — and from a signal handler through requestStop()
+  void stop();
+
+  // The same for a signal handler (the signature of one: it may be given to std::signal):
+  // only sets a flag that start() looks at
+  static void requestStop(int signal = 0);
 
   // Loads OpenSSL, creates the server certificate if needed.
   // BO_REQUIRE_TLS switches TLS on even when 'require_tls' is off in the config.
@@ -98,9 +111,23 @@ public:
   ServerSecurity initSecurity();
 
 private:
+  // the sockets being served: shared with the connection threads, so that a thread that is
+  // still running when the server is gone does not touch the server
+  struct Connections {
+    std::mutex mutex;
+    std::set<BoSocketHandle> handles;
+  };
+
+  static void
+  serve(const std::shared_ptr<Connections> &connections, BoSocketHandle socket, const std::string &peer,
+        const ServerSecurity &security);
+  void finishConnections();
+
   std::string m_host;
   ServerSettings m_settings;
   std::string m_homeDir;
+  std::atomic<bool> m_stopping{false};
+  std::shared_ptr<Connections> m_connections = std::make_shared<Connections>();
 };
 
 } // namespace bo

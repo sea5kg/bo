@@ -64,6 +64,7 @@ list (APPEND WSJCPP_SOURCES "src/bo/bo_files_cache.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/bo_client_socket_protocol.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/bo_client.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/bo_server.cpp")
+list (APPEND WSJCPP_SOURCES "src/bo/bo_win_service.cpp")
 list (APPEND WSJCPP_SOURCES "src/main.cpp")
 
 add_subdirectory(src/third_party/sqlite3)

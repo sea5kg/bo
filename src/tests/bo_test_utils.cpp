@@ -374,6 +374,41 @@ void TestServer::stop() {
   m_started = false;
 }
 
+int TestServer::stopGracefully(int timeoutSec) {
+  if (!m_started) {
+    return -1;
+  }
+#ifdef _WIN32
+  (void)timeoutSec;
+  stop();
+  return 137;
+#else
+  m_process.terminate();
+  // the watchdog kills the server when it does not stop in time
+  std::mutex mutex;
+  std::condition_variable signal;
+  bool done = false;
+  std::thread watchdog([&]() {
+    std::unique_lock<std::mutex> lock(mutex);
+    if (!signal.wait_for(lock, std::chrono::seconds(timeoutSec), [&]() { return done; })) {
+      m_process.kill();
+    }
+  });
+  int exitCode = m_process.wait();
+  {
+    std::lock_guard<std::mutex> lock(mutex); // not at the same time as the kill of the watchdog
+    done = true;
+  }
+  signal.notify_all();
+  watchdog.join();
+  if (m_reader.joinable()) {
+    m_reader.join();
+  }
+  m_started = false;
+  return exitCode;
+#endif
+}
+
 bool TestServer::isRunning() {
   return m_started && m_process.isRunning();
 }
