@@ -38,6 +38,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <csignal>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -46,6 +47,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 #include "bo_global.h"
 #include "bo_process.h"
@@ -202,6 +204,13 @@ bool initServerSettings(const std::string &configDir, ServerSettings &settings, 
 // BoServer
 
 namespace {
+
+// set by a signal handler (SIGTERM, SIGINT): the accept loop looks at it
+volatile std::sig_atomic_t g_stopRequested = 0;
+
+// how long the connections get to finish by themselves, and then after they are closed
+constexpr int FINISH_SECONDS = 5;
+constexpr int CLOSE_SECONDS = 3;
 
 // what the log says about the machines that may connect
 std::string clientsSummary(const std::string &keysPath) {
@@ -863,7 +872,29 @@ void BoServer::start() {
   }
   log("Start service listening " + m_host + ":" + std::to_string(m_settings.port));
 
+  // The listening socket is closed when the loop is left (and with an exception too)
+  Socket listener = Socket::fromHandle(srv);
+  std::shared_ptr<Connections> connections = m_connections;
   for (;;) {
+    if (m_stopping.load() || g_stopRequested != 0) {
+      break;
+    }
+    // A short wait: the loop looks at the stop request at least 5 times a second, and the
+    // listening socket is never closed from another thread
+    fd_set readSet;
+    FD_ZERO(&readSet);
+    FD_SET(srv, &readSet);
+    timeval wait;
+    wait.tv_sec = 0;
+    wait.tv_usec = 200 * 1000;
+#ifdef _WIN32
+    int ready = ::select(0, &readSet, nullptr, nullptr, &wait);
+#else
+    int ready = ::select(static_cast<int>(srv) + 1, &readSet, nullptr, nullptr, &wait);
+#endif
+    if (ready <= 0) {
+      continue; // nothing to accept (a signal may interrupt the wait)
+    }
     sockaddr_in cli;
     std::memset(&cli, 0, sizeof(cli));
     socklen_t len = sizeof(cli);
@@ -876,11 +907,83 @@ void BoServer::start() {
     inet_ntop(AF_INET, &cli.sin_addr, ip, sizeof(ip));
     std::string peer = std::string(ip) + ":" + std::to_string(ntohs(cli.sin_port));
     log("Connected from " + peer);
-    std::thread([socket = Socket::fromHandle(cliSock), peer, security]() mutable {
-      BoServerSocketHandler handler(std::move(socket), peer, security);
-      handler.run();
-    }).detach();
+    {
+      std::lock_guard<std::mutex> lock(connections->mutex);
+      connections->handles.insert(cliSock);
+    }
+    std::thread(&BoServer::serve, connections, cliSock, peer, security).detach();
   }
+  log("Stopped listening " + m_host + ":" + std::to_string(m_settings.port));
+  listener.close(); // new connections are refused from now on
+  finishConnections();
+  log("Server stopped");
+}
+
+// one connection in its own thread: the handler closes the socket at the end
+void BoServer::serve(
+    const std::shared_ptr<Connections> &connections, BoSocketHandle socket, const std::string &peer,
+    const ServerSecurity &security
+) {
+  {
+    BoServerSocketHandler handler(Socket::fromHandle(socket), peer, security);
+    handler.run();
+  }
+  std::lock_guard<std::mutex> lock(connections->mutex);
+  connections->handles.erase(socket);
+}
+
+// The connections get FINISH_SECONDS to finish by themselves; those that are still open
+// (a client keeps its connection without talking) are closed, with CLOSE_SECONDS more to
+// notice it
+void BoServer::finishConnections() {
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(FINISH_SECONDS);
+  for (;;) {
+    {
+      std::lock_guard<std::mutex> lock(m_connections->mutex);
+      if (m_connections->handles.empty()) {
+        return;
+      }
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  std::vector<BoSocketHandle> left;
+  {
+    std::lock_guard<std::mutex> lock(m_connections->mutex);
+    left.assign(m_connections->handles.begin(), m_connections->handles.end());
+  }
+  log("Closing " + std::to_string(left.size()) + " connection(s) that are still open");
+  for (BoSocketHandle socket : left) {
+#ifdef _WIN32
+    ::shutdown(socket, SD_BOTH);
+#else
+    ::shutdown(socket, SHUT_RDWR);
+#endif
+  }
+  deadline = std::chrono::steady_clock::now() + std::chrono::seconds(CLOSE_SECONDS);
+  for (;;) {
+    {
+      std::lock_guard<std::mutex> lock(m_connections->mutex);
+      if (m_connections->handles.empty()) {
+        return;
+      }
+    }
+    if (std::chrono::steady_clock::now() >= deadline) {
+      return; // the threads are detached: they end with the process
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+}
+
+void BoServer::stop() {
+  m_stopping.store(true);
+}
+
+void BoServer::requestStop(int signal) {
+  (void)signal;
+  g_stopRequested = 1;
 }
 
 } // namespace bo

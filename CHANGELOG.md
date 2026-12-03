@@ -1,11 +1,11 @@
 # Changelog
 
-## [v0.1.2] - (2026 ?? ??)
+## [v0.1.2] - (2026 Dec 03)
 
 - All the tests are written in C++ now (`src/tests/`, the binaries in `tmp/release/tests/`):
-  `test_bo_protocol` (the conformance test of the protocol, 127 checks), `test_bo_sync`,
-  `test_bo_remote` (41 checks) and `test_bo_tls` (48 checks) — the same checks as the python
-  scripts had, in the same order. The python scripts, `test_py.sh` and the python steps of the
+  `test_bo_protocol` (the conformance test of the protocol, 126 checks), `test_bo_sync`,
+  `test_bo_remote` (41 checks) and `test_bo_tls` (53 checks) — the checks of the python scripts
+  they replace, in the same order. The python scripts, `test_py.sh` and the python steps of the
   CI are removed: python is not needed any more
 - The documentation of the tests moved from README.md to docs/TESTS.md
 - The settings of the server are in `bo-server.yml` of the server directory now: `port`,
@@ -13,7 +13,8 @@
   connect, instead of `BO_HOME/authorized_keys`). `bo server init` creates the default file
   with an empty keys file, `bo server --config-dir <dir>` points to another directory;
   without the file the server does not start. `BO_REQUIRE_TLS` takes precedence over
-  `require_tls`; `test_bo_server` covers it (29 checks)
+  `require_tls`; `test_bo_server` covers it together with the stop on SIGTERM and
+  `bo win-service` without the service manager (47 checks)
 - The token authentication is removed (`BO_AUTH_TOKEN` of the server, `auth_token` of the
   client, the `AUTH` line of the welcome and the `AUTH` command): the machines are let in by
   their public keys (`clients` of bo-server.yml, mTLS), nothing else
@@ -21,6 +22,14 @@
   its key to known_hosts? [y/N]". `y` adds the line `<host>:<port> <sha-256>` to
   `BO_HOME/known_hosts`; `n` or no answer (a script) refuses the session (code 12). A known
   server with another key is refused without a question
+- `bo win-service install|uninstall|start|stop|restart|status|log`: the server as a windows
+  service. `install --config-dir <dir>` (the directory with bo-server.yml, the settings are
+  checked first) registers the service `bo-server` (autostart, started again a minute after a
+  crash) with `--bo-home` as the identity of the server; the log of the service goes to
+  `bo-server.log` in the config directory with the time of every line. Errors of the command
+  exit with code 80; on other systems it says that it is for windows only
+- `bo server` in a console is stopped with Ctrl+C or SIGTERM: the open connections get up to
+  5 seconds to finish, the exit code is 0 (the service is stopped the same way)
 - Fixed: `bo config pubkey` crashed when the identity existed already (the TLS library was
   not loaded in that path); every function of `Tls` loads it now
 - When the server does not accept the key of the machine, the client prints the public key

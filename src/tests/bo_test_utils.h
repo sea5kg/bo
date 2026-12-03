@@ -133,6 +133,10 @@ public:
   // kills the server
   void stop();
 
+  // Asks the server to stop (SIGTERM) and waits for it: the exit code of the server, -1
+  // when it had to be killed after timeoutSec (a windows process is killed at once)
+  int stopGracefully(int timeoutSec);
+
   bool isRunning();
 
   // the last lines of the output of the server

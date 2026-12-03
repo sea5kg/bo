@@ -5,9 +5,12 @@
 //   - port, require_tls and clients of the file; a relative path of the keys file
 //   - the keys file decides who may connect (mTLS); BO_REQUIRE_TLS over require_tls
 //   - an invalid file: the server does not start and says what is wrong
+//   - the server stops on SIGTERM properly (what the windows service asks for too)
+//   - 'bo win-service': the log, and on other systems the answers that need no service manager
 //
 // The exit code is 0 when every check passed.
 
+#include <chrono>
 #include <iostream>
 
 #include "bo/bo_server.h"
@@ -281,6 +284,109 @@ void testEnvOverSettings() {
   checkReply(client.cmd("TARGET_DIR", "/tmp"), "FAILED", "BO_REQUIRE_TLS switches TLS on even when require_tls is off");
 }
 
+// ---------------------------------------------------------------------
+// the server stops on SIGTERM (what the windows service asks for too)
+
+std::string serverOutput(TestServer &server) {
+  std::string output;
+  for (const std::string &line : server.outputTail(50)) {
+    output += line;
+  }
+  return output;
+}
+
+// SIGTERM is delivered to a posix process only: a windows binary under wine is killed at once
+// (a windows service is stopped through the service manager instead, by the same BoServer::stop)
+bool serverIsWindowsBinary() {
+  return contains(toLower(trim(envVar("BO_TEST_SERVER"))), "wine");
+}
+
+void testGracefulStop() {
+#ifndef _WIN32
+  if (serverIsWindowsBinary()) {
+    std::cout << "SKIP: SIGTERM is not delivered to a windows server (under wine it is killed at once)" << std::endl;
+    return;
+  }
+  std::string dir = scenarioDir("graceful_stop");
+  makeDirs(dir);
+  writeFile(pathJoin(dir, "bo-server.yml"), "port: " + std::to_string(SERVER_PORT) + "\n");
+  {
+    TestServer server;
+    if (!checkStarted(server, dir, "the server starts (to be stopped with SIGTERM)")) {
+      return;
+    }
+    int exitCode = server.stopGracefully(10);
+    check(exitCode == 0, "'bo server' stopped with SIGTERM: exit code 0 (got " + std::to_string(exitCode) + ")");
+    check(contains(serverOutput(server), "Server stopped"), "the server says that it stopped");
+  }
+  {
+    TestServer server;
+    if (!checkStarted(server, dir, "the server starts again")) {
+      return;
+    }
+    RawClient client; // connected and silent: the server has to close this connection itself
+    std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+    int exitCode = server.stopGracefully(15);
+    double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+    check(exitCode == 0 && elapsed >= 4.5 && elapsed < 12,
+          "with an idle connection the server waits some seconds, closes it and exits with 0 (took " +
+              std::to_string(elapsed) + " sec)");
+    check(contains(serverOutput(server), "Closing 1 connection"), "the log names the connection that had to be closed");
+  }
+#endif
+}
+
+// ---------------------------------------------------------------------
+// 'bo win-service': what can be checked without the service manager
+
+void testWinServiceLog() {
+  std::string dir = scenarioDir("win_service_log");
+  makeDirs(dir);
+  RunResult result = runBo({"win-service", "log"}, dir);
+  check(result.exitCode == 80 && contains(result.output, "--config-dir"),
+        "'bo win-service log' without --config-dir: exit code 80 with the hint");
+  writeFile(pathJoin(dir, "bo-server.log"), "first\nsecond\nthird\n");
+  result = runBo({"win-service", "log", "-n", "2", "--config-dir", dir}, dir);
+  check(result.exitCode == 0 && contains(result.output, "second\nthird\n") && !contains(result.output, "first"),
+        "'bo win-service log -n 2': the last two lines of the log");
+  result = runBo({"win-service", "log", "--config-dir", dir}, dir);
+  check(result.exitCode == 0 && contains(result.output, "first\nsecond\nthird\n"),
+        "'bo win-service log': the whole log when it is short");
+  result = runBo({"win-service"}, dir);
+  check(result.exitCode == 1 && contains(result.output, "Usage"), "'bo win-service' without an action: the usage");
+  result = runBo({"win-service", "fly"}, dir);
+  check(result.exitCode == 3, "an unknown action of 'bo win-service': exit code 3");
+}
+
+#ifndef _WIN32
+void testWinServiceOnOtherSystem() {
+  std::string dir = scenarioDir("win_service");
+  makeDirs(dir);
+  RunResult result = runBo({"win-service", "install"}, dir);
+  check(result.exitCode == 80 && contains(result.output, "--config-dir"),
+        "'bo win-service install' without --config-dir: exit code 80 with the hint");
+  result = runBo({"win-service", "install", "--config-dir", dir, "--startup", "never"}, dir);
+  check(result.exitCode == 80 && contains(result.output, "--startup must be auto or manual"),
+        "'bo win-service install': --startup has to be auto or manual");
+  result = runBo({"win-service", "install", "--config-dir", dir}, dir);
+  check(result.exitCode == 80 && contains(result.output, "bo-server.yml is not found"),
+        "'bo win-service install': the settings are checked before anything is registered");
+  runBo({"server", "init", "--config-dir", dir}, dir);
+  result = runBo({"win-service", "install", "--config-dir", dir}, dir);
+  check(result.exitCode == 80 && contains(result.output, "for windows only"),
+        "'bo win-service install' with good settings: on another system it says that it is for windows");
+  result = runBo({"win-service", "status"}, dir);
+  check(result.exitCode == 80 && contains(result.output, "for windows only"),
+        "'bo win-service status': for windows only");
+  result = runBo({"win-service", "uninstall"}, dir);
+  check(result.exitCode == 80 && contains(result.output, "for windows only"),
+        "'bo win-service uninstall': for windows only");
+  result = runBo({"win-service", "run", "--config-dir", dir}, dir);
+  check(result.exitCode == 80 && contains(result.output, "for windows only"),
+        "'bo win-service run': for windows only");
+}
+#endif
+
 } // namespace
 
 } // namespace test
@@ -303,6 +409,11 @@ int main() {
   testClientsKey();
   testInvalidSettings();
   testEnvOverSettings();
+  testGracefulStop();
+  testWinServiceLog();
+#ifndef _WIN32
+  testWinServiceOnOtherSystem();
+#endif
 
   TestServer noServer; // the output of the last server is not needed for the summary
   return finish(noServer);
