@@ -355,11 +355,17 @@ int main(int argc, char **argv) {
     }
     bo::BoClientSocketHandler client(server, config.homeDir());
     client.setWorkdir(workdir);
-    int skipped = 0;
+    std::vector<bo::SkippedFile> skipped;
     if (!client.runSync(cache, skipped)) {
-      if (skipped > 0) {
-        bo::fatal(7, "Sync failed: " + std::to_string(skipped) +
-                         " file(s) are skipped on the server (locked or not writable), run 'bo sync' again");
+      if (!skipped.empty()) {
+        // the list of the files is printed at the end: during the sync the statistics go on
+        std::string message = "Sync failed: " + std::to_string(skipped.size()) +
+                              " file(s) could not be written on the server:";
+        for (const bo::SkippedFile &file : skipped) {
+          message += "\n    " + file.first + ": " + file.second;
+        }
+        message += "\n    the files stay in the cache, run 'bo sync' again when the problem is gone";
+        bo::fatal(7, message);
       }
       bo::fatal(7, "Sync failed, not all actions completed");
     }

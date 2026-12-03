@@ -6,7 +6,7 @@ Utility for sync files (like rsync) and run build on remote server (or Virtual M
 
 ```
 $ bo help
-Welcome to bo (v0.1.0)!
+Welcome to bo (v0.1.1)!
 Utility for sync files (like rsync) and run build on remote server (or Virtual Machine in local network)
 
 Usage:
@@ -76,7 +76,7 @@ the TLS libraries (a fixed version of ready-made OpenSSL 3 for windows, checked 
 and packs everything into `bo-win-<version>.zip` in the root of the repository:
 
 ```text
-bo-win-v0.1.0.zip
+bo-win-vX.Y.Z.zip
   bo.exe                   needs only the system DLLs of windows
   libssl-3-x64.dll         OpenSSL, needed for TLS only: keep them next to bo.exe
   libcrypto-3-x64.dll
@@ -186,7 +186,7 @@ On host machine init new target for directory:
 ```
 $ cd your-project.git
 $ bo config init
-Welcome to bo (v0.1.0)!
+Welcome to bo (vX.Y.Z)!
 Utility for sync files (like rsync) and run build on remote server (or Virtual Machine in local network)
 
 Server: 192.168.5.30

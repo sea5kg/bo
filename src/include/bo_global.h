@@ -3,7 +3,7 @@
 namespace bo {
 
 #ifndef WSJCPP_APP_VERSION
-#define WSJCPP_APP_VERSION "v0.1.0"
+#define WSJCPP_APP_VERSION "v0.1.1"
 #endif
 
 constexpr size_t SEND_BUFFER = 512;

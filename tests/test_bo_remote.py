@@ -211,32 +211,52 @@ def test_sync_dirs_and_counter(workdir, target_dir, env):
 
 
 def test_sync_skipped_file(workdir, target_dir, env):
-    """ a file the server can not move into place is reported as skipped (exit code 7)
-        and is sent again by the next sync """
+    """ files the server can not write are skipped and listed with the reasons at the end
+        (exit code 7); the next sync sends them again """
     write_file(os.path.join(workdir, "skipped.txt"), "to be synced\n")
     obstacle = os.path.join(target_dir, "skipped.txt")
     os.makedirs(obstacle)  # a directory where the file must go: the move fails every time
+    write_file(os.path.join(workdir, "blocker", "inner.txt"), "inner\n")
+    blocker = os.path.join(target_dir, "blocker")
+    write_file(blocker, "a file where the directory must be\n")
     write_file(os.path.join(workdir, "zz-last.txt"), "last\n")
     started = time.time()
     code, out = run_bo(["sync"], workdir, env)
     print(f"  (the retries of the server took {time.time() - started:.1f} sec)")
-    reported = "SKIPPED on the server: skipped.txt (" in out and "1 file(s) are skipped" in out
-    tail = out[-300:]
-    check(code == 7 and reported,
-          f"sync reports the skipped file with its reason and exits with 7 (got {code}: {tail!r})")
+    tail = out[-500:]
+    summary = out[out.find("ERROR (7)"):] if "ERROR (7)" in out else ""
+    header = "ERROR (7) Sync failed: 2 file(s) could not be written on the server:"
+    check(code == 7 and summary.startswith(header),
+          f"sync exits with 7 and lists the skipped files at the end (got {code}: {tail!r})")
+    listed = ("skipped.txt: could not replace the file:" in summary
+              and "blocker/inner.txt: could not create the directory" in summary)
+    check(listed, "every skipped file is listed with its reason")
     check(time.time() - started >= 7.0, "the server retries the move before skipping the file")
-    check(os.path.isdir(obstacle), "the obstacle is not touched")
+    check(os.path.isdir(obstacle) and os.path.isfile(blocker), "the obstacles are not touched")
     check(read_bytes(os.path.join(target_dir, "zz-last.txt")) == b"last\n",
-          "the files after the skipped one are synced")
+          "the files after the skipped ones are synced")
     leftovers = [name for name in os.listdir(target_dir) if name.startswith(".bo-")]
     check(not leftovers, "no temporary files are left in the target dir")
     code, out = run_bo(["sync"], workdir, env)
-    check(code == 7 and "SKIPPED on the server: skipped.txt" in out,
-          "the skipped file is sent again by the next sync")
+    check(code == 7 and "2 file(s) could not be written" in out,
+          "the skipped files are sent again by the next sync")
     os.rmdir(obstacle)
+    os.remove(blocker)
     code, out = run_bo(["sync"], workdir, env)
-    check(code == 0 and read_bytes(obstacle) == b"to be synced\n",
-          "the file is synced once the obstacle is gone")
+    synced = (read_bytes(obstacle) == b"to be synced\n"
+              and read_bytes(os.path.join(target_dir, "blocker", "inner.txt")) == b"inner\n")
+    check(code == 0 and synced, "the files are synced once the obstacles are gone")
+    if not sys.platform.startswith("win") and os.geteuid() != 0:
+        readonly = os.path.join(target_dir, "readonly")
+        os.makedirs(readonly)
+        write_file(os.path.join(workdir, "readonly", "file.txt"), "read only\n")
+        os.chmod(readonly, 0o555)
+        try:
+            code, out = run_bo(["sync"], workdir, env)
+        finally:
+            os.chmod(readonly, 0o755)
+        check(code == 7 and "readonly/file.txt: Could not create a temporary file in" in out,
+              "a directory where nothing can be created: the file is skipped with the reason")
 
 
 def test_server_rejects_bad_cache(target_dir):

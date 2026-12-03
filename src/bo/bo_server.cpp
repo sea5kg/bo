@@ -383,27 +383,57 @@ private:
     return error;
   }
 
+  // reads size bytes and throws them away: the answer to a file comes only after all its bytes
+  void discardData(long long size) {
+    long long received = 0;
+    while (received < size) {
+      std::string chunk;
+      size_t n = static_cast<size_t>(std::min<long long>(static_cast<long long>(m_sendBuffer), size - received));
+      int r = m_socket.readSome(chunk, n);
+      if (r < 0) {
+        throw HandlerError(m_socket.timedOut() ? "Timeout while receiving a file" : "Socket error");
+      }
+      if (r == 0) {
+        break; // the client closed the connection
+      }
+      received += static_cast<long long>(chunk.size());
+    }
+  }
+
+  // the file can not be written on this server: the client is told and goes on with the other files
+  FileResult skipFile(const std::string &path, const std::string &reason) {
+    log("SKIPPED " + path + ": " + reason);
+    reply("SKIPPED " + reason);
+    return FileResult::Skipped;
+  }
+
   // Receives size bytes, checks md5. The data is written to a temporary file that
   // is moved to finalPath only when the md5 is correct. Replies ACCEPTED or WRONG_MD5,
-  // or SKIPPED with the reason when the file could not be moved into place
+  // or SKIPPED with the reason when the file could not be written on this server
   FileResult receiveFile(const std::string &finalPath, const std::string &expectedMd5, long long size) {
     std::string dir = parentPath(finalPath);
+    std::string error;
+    std::string tmp;
     if (!dir.empty() && !makeDirs(dir)) {
-      throw HandlerError("Could not create the directory " + dir);
+      error = "could not create the directory " + dir;
+    } else {
+      tmp = createTempFile(dir, ".bo-", ".tmp", error);
+    }
+    if (tmp.empty()) {
+      // the data of the file is on the way already: it must be read before the client sees the answer
+      discardData(size);
+      return skipFile(finalPath, error);
     }
     unsigned int mode = 0644;
     fileMode(finalPath, mode); // keeps the mode of the existing file
-    std::string error;
-    std::string tmp = createTempFile(dir, ".bo-", ".tmp", error);
-    if (tmp.empty()) {
-      throw HandlerError(error);
-    }
     bool ok = false;
     try {
       {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         if (!f) {
-          throw HandlerError("Could not open the temporary file " + tmp);
+          discardData(size);
+          removeFile(tmp);
+          return skipFile(finalPath, "could not open the temporary file " + tmp);
         }
         long long received = 0;
         while (received < size) {
@@ -426,11 +456,8 @@ private:
         setFileMode(tmp, mode);
         std::string moveError = moveIntoPlace(tmp, finalPath);
         if (!moveError.empty()) {
-          // the client is told that the file is skipped and goes on with the other files
-          log("SKIPPED: could not move the file to " + finalPath + ": " + moveError);
           removeFile(tmp);
-          reply("SKIPPED could not replace the file: " + moveError);
-          return FileResult::Skipped;
+          return skipFile(finalPath, "could not replace the file: " + moveError);
         }
       } else {
         log("WRONG_MD5: expected " + expectedMd5 + ", got " + md5);

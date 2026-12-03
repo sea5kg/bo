@@ -1,7 +1,7 @@
 # The bo protocol
 
 Specification of the network exchange between the client `bo` and the server `bo server`
-(version v0.1.0).
+(version v0.1.1).
 
 The protocol is not versioned; this document describes it as implemented in C++ (`src/`).
 All message sequences were captured from real "client ↔ server" sessions through a TCP proxy.
@@ -62,7 +62,7 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 
 | Direction | Message | Meaning |
 |---|---|---|
-| S→C | `Welcome to bo server (v0.1.0)\n`[`TLS <fingerprint>\n`][`MTLS\n`][`AUTH\n`]`TARGET_DIR?` | the welcome message right after connecting; the `TLS` line — the server supports TLS (the SHA-256 fingerprint of its certificate), `MTLS` — the server requires a client certificate (it has `authorized_keys`), `AUTH` — the server requires a token; a trailing space at the end |
+| S→C | `Welcome to bo server (vX.Y.Z)\n`[`TLS <fingerprint>\n`][`MTLS\n`][`AUTH\n`]`TARGET_DIR?` | the welcome message right after connecting; the `TLS` line — the server supports TLS (the SHA-256 fingerprint of its certificate), `MTLS` — the server requires a client certificate (it has `authorized_keys`), `AUTH` — the server requires a token; a trailing space at the end |
 | C→S | `STARTTLS\n` | switch to TLS; the answer is `OK`, then the TLS handshake (started by the client) |
 | C→S | `AUTH <token>\n` | the token of the server (`BO_AUTH_TOKEN`); the answer is `ACCEPTED`, or `FAILED` and the connection is closed |
 | C→S | `TARGET_DIR <path>\n` | the root on the server where the files are copied |
@@ -79,7 +79,7 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 | S→C | `ACTION_DELETED <path>` | the file is deleted on the server |
 | S→C | `ACTIONS_COMPLETED` | no more actions |
 | S→C | `WRONG_MD5` | the md5 of the received bytes does not match the expected one |
-| S→C | `SKIPPED <reason>` | the file is received, but could not be moved into place (it is locked or not writable) even after 5 attempts; the file is skipped, the session goes on |
+| S→C | `SKIPPED <reason>` | the file could not be written on the server: its directory or the temporary file could not be created, or the file could not be moved into place even after 5 attempts; the file is skipped, the session goes on |
 | S→C | `FAILED` | an error on the server, the connection is closed |
 | S→C | `OUTPUT <text>` | a header or a line of the command output |
 | S→C | `OUTPUT_FINISHED <code>` | the command has finished with the exit code |
@@ -111,7 +111,7 @@ on the server the files that were deleted in the project. Implementation:
 ### 4.1 Order of the exchange
 
 ```
-S->C  Welcome to bo server (v0.1.0)\nTARGET_DIR?
+S->C  Welcome to bo server (vX.Y.Z)\nTARGET_DIR?
 C->S  TARGET_DIR <path>\n
 S->C  ACCEPTED <path>
 C->S  CACHE_MD5 <md5>\n
@@ -229,7 +229,7 @@ example was recorded without TLS (`tls: off` on the client); with a TLS-capable 
 welcome message contains one more line, `TLS <fingerprint>`.
 
 ```
-S->C  Welcome to bo server (v0.1.0)\nTARGET_DIR? 
+S->C  Welcome to bo server (vX.Y.Z)\nTARGET_DIR?
 C->S  TARGET_DIR /tmp/opencode/doc/target\n
 S->C  ACCEPTED /tmp/opencode/doc/target
 C->S  CACHE_MD5 80a863ad3bcc0cabefcf8a89d96b5b18\n
@@ -284,6 +284,10 @@ S->C  ACCEPTED  or  WRONG_MD5  or  SKIPPED <reason>
   temporary file and answers `SKIPPED <reason>` with the text of the system error; the target
   file stays as it was. For a project file the session goes on (section 4.3); for the cache
   snapshot such an answer is followed by closing the connection.
+- When the directory of the file can not be created, or the temporary file can not be created
+  or opened, the server answers `SKIPPED <reason>` as well: it reads the `<size>` bytes that
+  the client is sending anyway and discards them, so that the answer comes at the same point
+  of the session as `ACCEPTED`.
 - The md5 is calculated over the written bytes and compared with the expected one —
   `CACHE_MD5` for the snapshot, the `md5` field of the entry for a file.
 - A file of zero size: the client does not send a single byte, the server answers at once.
@@ -299,7 +303,7 @@ Implementation: `BoClientSocketHandler::runCommand` (`src/bo/bo_client.cpp`) on 
 `BoServerSocketHandler::onRunCommand` (`src/bo/bo_server.cpp`) on the server.
 
 ```
-S->C  Welcome to bo server (v0.1.0)\nTARGET_DIR? 
+S->C  Welcome to bo server (vX.Y.Z)\nTARGET_DIR?
 C->S  TARGET_DIR <path>\n
 S->C  ACCEPTED <path>
 C->S  SUB_DIR <subdirectory>\n
@@ -359,11 +363,11 @@ An example of a session — `bo remote run "echo hello"` from the root of the pr
 (without TLS; see 4.4):
 
 ```
-S->C  Welcome to bo server (v0.1.0)\nTARGET_DIR? 
+S->C  Welcome to bo server (vX.Y.Z)\nTARGET_DIR?
 C->S  TARGET_DIR /tmp/opencode/doc/target\n
 S->C  ACCEPTED /tmp/opencode/doc/target
 C->S  SUB_DIR\n
-S->C  ACCEPTED 
+S->C  ACCEPTED
 C->S  RUN_COMMAND ["echo hello"]\n
 S->C  ACCEPTED ['echo hello']
 C->S  OUTPUT_REQUEST\n
@@ -393,7 +397,7 @@ Reaction of the server to errors:
 | Snapshot: YAML not parsed, not a mapping, an entry without a mandatory field or with a different `required_sync` | sends `FAILED` after `ACCEPTED` and closes the connection |
 | The path of a snapshot entry leads outside `TARGET_DIR`: `..`, an absolute path | answers `FAILED` to `ACTION_REQUEST` and closes the connection |
 | File: md5 does not match | `WRONG_MD5`, closes the connection; the file on the server is not changed |
-| File: could not be moved into place after 5 attempts (section 5) | `SKIPPED <reason>`, the connection stays open; the file on the server is not changed |
+| File: the directory or the temporary file could not be created, or the file could not be moved into place after 5 attempts (section 5) | `SKIPPED <reason>`, the connection stays open; the file on the server is not changed |
 | After `RUN_COMMAND` something other than `OUTPUT_REQUEST` was received | `FAILED`, closes the connection |
 | `STARTTLS` when TLS is not available or is already on | `FAILED`, closes the connection |
 | `AUTH` with a wrong token | `FAILED`, closes the connection |
@@ -411,9 +415,9 @@ Reaction of the client `bo`:
   the work is over.
 - An answer that is not a known action — `ERROR UNKNOWN ACTION -> <answer>`, the session
   is over, `bo sync` exits with code 7.
-- `SKIPPED <reason>` to a file — `SKIPPED on the server: <path> (<reason>)`, the entry stays
-  `UPDATE` in the cache, the session goes on; `bo sync` exits with code 7 when at least one
-  file was skipped.
+- `SKIPPED <reason>` to a file — the entry stays `UPDATE` in the cache, the session goes on.
+  When the session is over, `bo sync` prints `Sync failed: N file(s) could not be written on
+  the server:` followed by a line `<path>: <reason>` for every such file and exits with code 7.
 - On an abnormal end the snapshot entries stay in the cache (`UPDATE` or `DELETE`) and will
   be sent again in the next session.
 - `bo remote run` exits with the exit code of the remote command, or with code 1 when the
@@ -486,7 +490,7 @@ Additionally, in `config.yml`, in the section of the server:
 **The order of a protected session:**
 
 ```
-S->C  Welcome to bo server (v0.1.0)
+S->C  Welcome to bo server (vX.Y.Z)
       TLS <certificate fingerprint>
       MTLS
       AUTH
