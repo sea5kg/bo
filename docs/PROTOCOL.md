@@ -1,13 +1,14 @@
 # The bo protocol
 
 Specification of the network exchange between the client `bo` and the server `bo server`
-(version v0.1.1).
+(version v0.1.2).
 
 The protocol is not versioned; this document describes it as implemented in C++ (`src/`).
 All message sequences were captured from real "client ↔ server" sessions through a TCP proxy.
 
-Conformance is checked by `tests/test_bo_protocol.py` (a raw socket, no client code involved):
-`BO_TEST_SERVER=./bo python3 tests/test_bo_protocol.py`.
+Conformance is checked by the test `test_bo_protocol` (`src/tests/`, a raw socket, no client
+code involved): `tmp/release/tests/test_bo_protocol` after the build, or
+`BO_TEST_SERVER="wine ./bo.exe" tmp/release/tests/test_bo_protocol` for the windows binary.
 
 ## 1. Overview
 

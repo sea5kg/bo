@@ -53,6 +53,9 @@ public:
   // Send/receive inactivity timeout in seconds (<= 0: no timeout)
   void setTimeouts(int timeoutSec);
 
+  // Stops sending (the peer sees the end of the data), the receiving goes on
+  bool shutdownWrite();
+
   // > 0: number of the received bytes, 0: the peer closed the connection, -1: error or timeout
   int recv(std::string &data, size_t maxSize);
 

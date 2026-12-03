@@ -77,6 +77,13 @@ void Socket::close() {
   m_buffer.clear();
 }
 
+bool Socket::shutdownWrite() {
+  if (!isValid()) {
+    return false;
+  }
+  return ::shutdown(m_handle, SHUTDOWN_WRITE) == 0;
+}
+
 void Socket::closeGraceful(int drainTimeoutSec) {
   if (!isValid()) {
     close();

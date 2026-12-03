@@ -1,6 +1,12 @@
 # Changelog
 
-## [v0.1.1] - (2026 ?? ??)
+## [v0.1.2] - (2026 ?? ??)
+
+- The conformance test of the protocol is written in C++ now (`src/tests/`, the binary
+  `tmp/release/tests/test_bo_protocol`): the same 127 checks and no python needed for it.
+  `test_bo_sync`, `test_bo_remote` and `test_bo_tls` remain python scripts for now
+
+## [v0.1.1] - (2026 Dec 03)
 
 - Removed bo.cbproj (have mingw build now)
 - build_simple.sh: the windows cross build (bo.exe), the OpenSSL 3 libraries are downloaded

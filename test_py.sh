@@ -21,7 +21,7 @@ if [ ! -x "$BO_BIN" ]; then
     exit 1
 fi
 
-for py_file in tests/bo_test_utils.py tests/test_bo_sync.py tests/test_bo_remote.py tests/test_bo_protocol.py tests/test_bo_tls.py; do
+for py_file in tests/bo_test_utils.py tests/test_bo_sync.py tests/test_bo_remote.py tests/test_bo_tls.py; do
     python3 -m pylint $py_file
     check_ret $? "pylint $py_file"
 
@@ -31,7 +31,7 @@ done
 
 export BO_TEST_CLIENT="$BO_BIN"
 export BO_TEST_SERVER="$BO_BIN"
-for test_file in tests/test_bo_sync.py tests/test_bo_remote.py tests/test_bo_protocol.py tests/test_bo_tls.py; do
+for test_file in tests/test_bo_sync.py tests/test_bo_remote.py tests/test_bo_tls.py; do
     python3 $test_file
     check_ret $? "$test_file"
 done
