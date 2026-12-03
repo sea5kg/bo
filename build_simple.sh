@@ -1,4 +1,6 @@
 #!/bin/bash
+# configure (tmp/release), build, the windows cross build (optional: bo.exe, the TLS
+# libraries for it and the zip archive bo-win-<version>.zip) and ctest
 
 check_ret() {
     if [ $1 -ne 0 ]; then
@@ -13,6 +15,18 @@ check_ret() {
         echo "********************************************************************************"
         echo ""
     fi
+}
+
+# An optional step that can not be done: say why and let the build go on
+skipped() {
+    echo ""
+    echo "--- SKIPPED: $1"
+    shift
+    while [ $# -gt 0 ]; do
+        echo "    $1"
+        shift
+    done
+    echo ""
 }
 
 if [ ! -d tmp ]; then
@@ -36,11 +50,9 @@ for WIN_CANDIDATE in x86_64-w64-mingw32-g++-posix x86_64-w64-mingw32-g++; do
 done
 
 if [ -z "$WIN_CXX" ]; then
-    echo ""
-    echo "--- SKIPPED: windows build (bo.exe): the cross compiler x86_64-w64-mingw32-g++ is not installed"
-    echo "    Ubuntu/Debian: sudo apt-get install g++-mingw-w64-x86-64"
-    echo "    details: README.md, 'Windows (MinGW-w64)'"
-    echo ""
+    skipped "windows build (bo.exe): the cross compiler x86_64-w64-mingw32-g++ is not installed" \
+        "Ubuntu/Debian: sudo apt-get install g++-mingw-w64-x86-64" \
+        "details: README.md, 'Windows (MinGW-w64)'"
 else
     # the version is taken from the same place as cmake takes it
     WIN_VERSION=$(grep -o 'WSJCPP_APP_VERSION="[^"]*"' src.wsjcpp/CMakeLists.txt | head -n 1 | cut -d'"' -f2)
@@ -52,6 +64,103 @@ else
     "$WIN_CXX" -std=c++17 -O2 -DNDEBUG -static -pthread "${WIN_FLAGS[@]}" -I src -I src/include \
         src/main.cpp src/bo/*.cpp src/third_party/md5/md5.cpp -o bo.exe -lws2_32
     check_ret $? "windows cross build ($WIN_CXX) -> bo.exe"
+
+    # ---- the TLS libraries for windows: ready-made OpenSSL 3 (it is not built here) ----
+    # bo loads them at run time from the directory of bo.exe. A fixed version from a
+    # community repository of windows builds, checked by sha256; the step is skipped when
+    # there is no network: then TLS is not available in bo.exe, the rest works.
+    WIN_LIBS="tmp/win-libs"
+    WIN_OPENSSL_VERSION="3.3.2"
+    WIN_OPENSSL_NAME="openssl-$WIN_OPENSSL_VERSION-win64.zip"
+    WIN_OPENSSL_URL="https://raw.githubusercontent.com/IndySockets/OpenSSL-Binaries/master/openssl-3_x/$WIN_OPENSSL_NAME"
+    WIN_OPENSSL_SHA256="86fb8e301e53e0521c6e207740c1bb1b09fc15aed4b72dadd249c66d23ab58ae"
+    WIN_SSL_DLL="$WIN_LIBS/libssl-3-x64.dll"
+    WIN_CRYPTO_DLL="$WIN_LIBS/libcrypto-3-x64.dll"
+    WIN_TLS="not included"
+    if [ -f "$WIN_SSL_DLL" ] && [ -f "$WIN_CRYPTO_DLL" ]; then
+        echo "windows TLS libraries: already downloaded ($WIN_SSL_DLL, $WIN_CRYPTO_DLL)"
+        WIN_TLS="included"
+    else
+        rm -rf "$WIN_LIBS"
+        mkdir -p "$WIN_LIBS"
+        WIN_ZIP="$WIN_LIBS/$WIN_OPENSSL_NAME"
+        WIN_DOWNLOADED="no"
+        if command -v curl > /dev/null 2>&1; then
+            curl -sSfL -A "bo-build" -o "$WIN_ZIP" "$WIN_OPENSSL_URL" && WIN_DOWNLOADED="yes"
+        elif command -v wget > /dev/null 2>&1; then
+            wget -q -O "$WIN_ZIP" "$WIN_OPENSSL_URL" && WIN_DOWNLOADED="yes"
+        fi
+        if [ "$WIN_DOWNLOADED" != "yes" ]; then
+            skipped "the TLS libraries for windows: could not download $WIN_OPENSSL_NAME" \
+                "TLS will not be available in bo.exe, the rest works" \
+                "download it yourself from $WIN_OPENSSL_URL and unpack it into $WIN_LIBS/"
+        elif ! echo "$WIN_OPENSSL_SHA256  $WIN_ZIP" | sha256sum -c --status --quiet; then
+            rm -rf "$WIN_LIBS"
+            skipped "the TLS libraries for windows: the sha256 of $WIN_OPENSSL_NAME is not as expected" \
+                "expected $WIN_OPENSSL_SHA256" \
+                "the file was removed; check the source or update WIN_OPENSSL_SHA256 in this script"
+        else
+            if command -v python3 > /dev/null 2>&1; then
+                python3 -m zipfile -e "$WIN_ZIP" "$WIN_LIBS"
+            elif command -v unzip > /dev/null 2>&1; then
+                unzip -o -q "$WIN_ZIP" -d "$WIN_LIBS"
+            fi
+            if [ -f "$WIN_SSL_DLL" ] && [ -f "$WIN_CRYPTO_DLL" ]; then
+                rm -f "$WIN_ZIP"
+                echo "*** SUCCESS: the TLS libraries for windows -> $WIN_SSL_DLL, $WIN_CRYPTO_DLL"
+                WIN_TLS="included"
+            else
+                rm -rf "$WIN_LIBS"
+                skipped "the TLS libraries for windows: could not unpack $WIN_OPENSSL_NAME" \
+                    "python3 or unzip is needed"
+            fi
+        fi
+    fi
+
+    # ---- the zip archive for windows: bo-win-<version>.zip ----
+    WIN_PACKAGE="tmp/win-package"
+    rm -rf "$WIN_PACKAGE"
+    mkdir -p "$WIN_PACKAGE"
+    cp bo.exe "$WIN_PACKAGE/"
+    cp LICENSE "$WIN_PACKAGE/LICENSE.txt"
+    if [ "$WIN_TLS" = "included" ]; then
+        cp "$WIN_SSL_DLL" "$WIN_CRYPTO_DLL" "$WIN_PACKAGE/"
+        cp "$WIN_LIBS/LICENSE.txt" "$WIN_PACKAGE/LICENSE-openssl.txt" 2> /dev/null
+    fi
+    cat > "$WIN_PACKAGE/README.txt" <<EOF
+bo ${WIN_VERSION} for windows (x64)
+
+Files:
+  bo.exe                   the program (needs only the system DLLs of windows)
+  libssl-3-x64.dll, libcrypto-3-x64.dll
+                           OpenSSL $WIN_OPENSSL_VERSION (Apache-2.0, see LICENSE-openssl.txt);
+                           needed for TLS only. Keep them in the same directory as bo.exe.
+  LICENSE.txt              the license of bo
+  LICENSE-openssl.txt      the license of OpenSSL
+
+The TLS libraries are $WIN_TLS in this archive$( [ "$WIN_TLS" = "included" ] && echo "." || echo ": without them TLS is not available, everything else works." )
+
+Usage:
+  bo help
+  bo config pubkey         the identity of this machine (for authorized_keys / known_hosts)
+  bo server                the server (set BO_AUTH_TOKEN to require a token)
+  bo config init           register the current directory for syncing, then: bo sync
+
+The configuration and the identity live in %USERPROFILE%\\.bo-by-sea5kg
+(the environment variable BO_HOME points bo to another directory).
+EOF
+    WIN_ARCHIVE="bo-win-${WIN_VERSION:-unknown}.zip"
+    rm -f "$WIN_ARCHIVE"
+    if command -v python3 > /dev/null 2>&1; then
+        (cd "$WIN_PACKAGE" && python3 -m zipfile -c "../../$WIN_ARCHIVE" .)
+        check_ret $? "windows archive -> $WIN_ARCHIVE (TLS libraries $WIN_TLS)"
+    elif command -v zip > /dev/null 2>&1; then
+        (cd "$WIN_PACKAGE" && zip -q -r "../../$WIN_ARCHIVE" .)
+        check_ret $? "windows archive -> $WIN_ARCHIVE (TLS libraries $WIN_TLS)"
+    else
+        skipped "the windows archive: python3 or zip is needed" \
+            "bo.exe is built, see $WIN_PACKAGE/"
+    fi
 fi
 
 cd ./tmp/release && ctest --output-on-failure

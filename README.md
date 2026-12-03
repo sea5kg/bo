@@ -39,8 +39,9 @@ Requirements: a C++17 compiler and CMake 3.18 or newer. OpenSSL is not needed fo
 it is loaded at run time and only for TLS (see Security).
 
 ```sh
-$ ./build_simple.sh                 # configures (tmp/release), builds ./bo, runs the tests,
-                                    # and builds bo.exe when the cross compiler is installed
+$ ./build_simple.sh                 # configures (tmp/release), builds ./bo and runs the tests;
+                                    # with the cross compiler installed it also builds bo.exe
+                                    # and packs bo-win-<version>.zip (see Windows below)
 $ sudo ln -s "$(pwd)/bo" /usr/local/bin/bo
 ```
 
@@ -70,6 +71,21 @@ $ x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -pthread -I src -I src/include \
 
 `-static` makes `bo.exe` depend on the system DLLs only (otherwise it needs the
 MinGW runtime DLLs next to it).
+
+`./build_simple.sh` does this build when the cross compiler is installed, then downloads
+the TLS libraries (a fixed version of ready-made OpenSSL 3 for windows, checked by sha256)
+and packs everything into `bo-win-<version>.zip` in the root of the repository:
+
+```text
+bo-win-v0.1.0.zip
+  bo.exe                   needs only the system DLLs of windows
+  libssl-3-x64.dll         OpenSSL, needed for TLS only: keep them next to bo.exe
+  libcrypto-3-x64.dll
+  README.txt, LICENSE.txt, LICENSE-openssl.txt
+```
+
+Without a network the libraries are not downloaded (a message is printed) and the archive
+is created without them: TLS is not available in that `bo.exe`, everything else works.
 
 With CMake, use a toolchain file:
 
