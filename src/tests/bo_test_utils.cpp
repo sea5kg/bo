@@ -284,16 +284,43 @@ RunResult runBo(const std::vector<std::string> &args, const std::string &workDir
 // ---------------------------------------------------------------------
 // the server in a subprocess
 
-TestServer::TestServer() : m_started(false) {
+TestServer::TestServer() : m_port(SERVER_PORT), m_started(false) {
 }
 
 TestServer::~TestServer() {
   stop();
 }
 
+void TestServer::setPort(int port) {
+  m_port = port;
+}
+
+void TestServer::setExtraArgs(const std::vector<std::string> &args) {
+  m_extraArgs = args;
+}
+
+// the settings of the server for a test that does not care: the port, and the keys file
+// 'authorized_keys' of BO_HOME like the server used to read it from there
+void TestServer::writeDefaultSettings(const std::string &workDir) {
+  std::string configPath = pathJoin(workDir, "bo-server.yml");
+  if (isFile(configPath)) {
+    return;
+  }
+  std::string settings = "port: " + std::to_string(m_port) + "\n";
+  std::string boHome = trim(envVar("BO_HOME"));
+  if (!boHome.empty()) {
+    settings += "clients: " + yamlQuote(pathJoin(boHome, "authorized_keys")) + "\n";
+  }
+  writeFile(configPath, settings);
+}
+
 bool TestServer::start(const std::string &workDir, std::string &error) {
+  writeDefaultSettings(workDir);
   std::vector<std::string> args = commandFromEnv("BO_TEST_SERVER");
   args.push_back("server");
+  for (const std::string &arg : m_extraArgs) {
+    args.push_back(arg);
+  }
   if (!m_process.start(args, workDir, error)) {
     return false;
   }
@@ -303,7 +330,7 @@ bool TestServer::start(const std::string &workDir, std::string &error) {
   // wait until the port accepts connections
   for (int attempt = 0; attempt < 50; attempt++) {
     std::string connectError;
-    Socket probe = Socket::connect(SERVER_HOST, SERVER_PORT, 1, connectError);
+    Socket probe = Socket::connect(SERVER_HOST, m_port, 1, connectError);
     if (probe.isValid()) {
       probe.close();
       if (!m_process.isRunning()) {
@@ -312,6 +339,14 @@ bool TestServer::start(const std::string &workDir, std::string &error) {
         return false;
       }
       return true;
+    }
+    if (!m_process.isRunning()) {
+      sleepSeconds(0.2); // the last lines of the output are still being read
+      error = "the server exited at once:";
+      for (const std::string &line : outputTail(3)) {
+        error += " " + trim(line);
+      }
+      return false;
     }
     sleepSeconds(0.1);
   }

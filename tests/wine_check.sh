@@ -66,7 +66,7 @@ echo "=== 1. the tests with the windows server ($ARCHIVE) ==="
 export BO_TEST_CLIENT="$PWD/bo"
 export BO_TEST_SERVER="wine $BO_EXE"
 KNOWN='remote run |remote command works|output line is not truncated'  # cmd.exe and CRLF under wine
-for test in test_bo_sync test_bo_remote test_bo_tls test_bo_protocol; do
+for test in test_bo_sync test_bo_remote test_bo_tls test_bo_server test_bo_protocol; do
     if [ ! -x "$TESTS_DIR/$test" ]; then
         echo "FAIL: $TESTS_DIR/$test not found (build it: ./build_simple.sh)"
         STATUS=$((STATUS + 1))
@@ -93,6 +93,8 @@ WORK_DIR="$W/проект actapro.git"
 TARGET_DIR="$W/цель"
 SUB_DIR="HiDA/Lüdenscheid, SA"
 mkdir -p "$HOME_DIR" "$WORK_DIR/$SUB_DIR" "$TARGET_DIR" "$W/server_cwd"
+# the settings of the server (bo-server.yml) are read from the working directory
+printf 'port: %s\n' "$PORT" > "$W/server_cwd/bo-server.yml"
 printf 'hello\n' > "$WORK_DIR/Grüße.txt"
 printf 'привет\n' > "$WORK_DIR/$SUB_DIR/настройки.txt"
 

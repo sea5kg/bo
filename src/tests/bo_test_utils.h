@@ -117,6 +117,14 @@ public:
   TestServer(const TestServer &) = delete;
   TestServer &operator=(const TestServer &) = delete;
 
+  // The port the server has to listen on (the default: SERVER_PORT). When workDir has no
+  // bo-server.yml yet, the default one is written there: this port and the keys file
+  // 'authorized_keys' of BO_HOME (when BO_HOME is set)
+  void setPort(int port);
+
+  // extra arguments of 'bo server' (for example --config-dir <dir>)
+  void setExtraArgs(const std::vector<std::string> &args);
+
   // Starts 'server' in workDir (BO_HOME has to be set before) and waits until the port
   // accepts connections. Returns false and fills the error when the server did not start
   bool start(const std::string &workDir, std::string &error);
@@ -131,11 +139,14 @@ public:
 
 private:
   void drain();
+  void writeDefaultSettings(const std::string &workDir);
 
   Process m_process;
   std::thread m_reader;
   std::mutex m_mutex;
   std::vector<std::string> m_lines;
+  std::vector<std::string> m_extraArgs;
+  int m_port;
   bool m_started;
 };
 

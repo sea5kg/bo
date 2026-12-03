@@ -9,6 +9,7 @@ test_bo_protocol   the conformance test of the protocol (docs/PROTOCOL.md): 127 
 test_bo_sync       the end-to-end test of 'bo sync': the file trees have to match
 test_bo_remote     remote commands, error handling and the CLI: 41 checks
 test_bo_tls        TLS, the authentication token and mutual authentication: 48 checks
+test_bo_server     the settings of the server (bo-server.yml, 'bo server init', --config-dir): 29 checks
 ```
 
 ## Running
