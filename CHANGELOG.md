@@ -1,5 +1,9 @@
 # Changelog
 
+## [v0.2.0] - (2026 ?? ??)
+
+
+
 ## [v0.1.2] - (2026 Dec 03)
 
 - All the tests are written in C++ now (`src/tests/`, the binaries in `tmp/release/tests/`):
