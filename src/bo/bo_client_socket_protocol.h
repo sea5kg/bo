@@ -55,6 +55,8 @@ public:
 private:
   std::string readReply(size_t maxSize);
   void startTls(const ServerConfig &server);
+  // after startTls(): is the key of the server trusted, or does the user trust it now?
+  void checkServerKey(const ServerConfig &server, const std::string &hash);
 
   Socket m_socket;
   std::string m_welcome;

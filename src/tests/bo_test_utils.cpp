@@ -244,9 +244,9 @@ RunResult runBo(const std::vector<std::string> &args, const std::string &workDir
   }
   Process process;
   std::string error;
-  bool started = stdinText.empty() ? process.start(command, workDir, error)
-                                   : process.startWithStdin(command, workDir, stdinText, error);
-  if (!started) {
+  // the standard input is never inherited: a question of the client ("trust this server?")
+  // must not wait for the terminal of the test
+  if (!process.startWithStdin(command, workDir, stdinText, error)) {
     result.exitCode = -2;
     result.output = error;
     return result;

@@ -171,8 +171,18 @@ prints the public key of this machine (`BO_HOME/id.pub`) and its sha-256.
   (`clients` in `bo-server.yml`, by default `auth_keys` next to it; one PEM block per key,
   `#` comments are allowed). While the file exists, every client has to prove one of these
   keys; an empty file means "nobody"; the file is re-read on every connection.
-- **Client**: put the public keys of the trusted servers into `BO_HOME/known_hosts`.
-  A server whose key is not there is refused.
+- **Client**: the trusted servers are in `BO_HOME/known_hosts`, like in ssh. When a server
+  offers TLS and is not known yet, the client asks:
+
+  ```text
+  The server 192.168.88.252:4319 is not in known_hosts: its public key is sha256 5777ea…
+  Trust this server and add its key to known_hosts? [y/N]
+  ```
+
+  `y` adds the line `192.168.88.252:4319 <sha-256>` to the file (it is made when there is
+  none) and the session goes on. `n`, an empty answer, or no answer at all (a script, cron)
+  — the client refuses (code 12). A known server that shows another key is refused without
+  a question. A PEM block of a public key in the file trusts that key on any server.
 
 `tls: off` in the client config keeps the plain connection. The C++ version loads OpenSSL
 at run time and only in version 3: on Linux it needs `libssl.so.3` installed; on Windows put

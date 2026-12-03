@@ -98,7 +98,8 @@ struct RunResult {
 
 // Runs the client (BO_TEST_CLIENT or the built bo) with the arguments in workDir.
 // BO_HOME and the other variables have to be set before with setEnvVar().
-// stdinText: what is typed in ("" — the standard input of the test itself is inherited)
+// stdinText: what is typed in ("" — the client gets no standard input at all, like under a
+// script: a question of the client is not answered then)
 RunResult runBo(
     const std::vector<std::string> &args, const std::string &workDir, const std::string &stdinText = "",
     int timeoutSec = 60

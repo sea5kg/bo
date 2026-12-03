@@ -17,6 +17,10 @@
 - The token authentication is removed (`BO_AUTH_TOKEN` of the server, `auth_token` of the
   client, the `AUTH` line of the welcome and the `AUTH` command): the machines are let in by
   their public keys (`clients` of bo-server.yml, mTLS), nothing else
+- The client asks about a server it does not know, like in ssh: "Trust this server and add
+  its key to known_hosts? [y/N]". `y` adds the line `<host>:<port> <sha-256>` to
+  `BO_HOME/known_hosts`; `n` or no answer (a script) refuses the session (code 12). A known
+  server with another key is refused without a question
 
 ## [v0.1.1] - (2026 Dec 03)
 

@@ -1,7 +1,9 @@
 #include "bo_client_socket_protocol.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -11,6 +13,112 @@
 #include "bo_utils.h"
 
 namespace bo {
+
+namespace {
+
+// ---------------------------------------------------------------------
+// known_hosts
+
+// The address of a server in known_hosts: "host:port" ("[host]:port" for a host with colons)
+std::string serverAddress(const std::string &host, int port) {
+  bool brackets = host.find(':') != std::string::npos;
+  return (brackets ? "[" + host + "]" : host) + ":" + std::to_string(port);
+}
+
+bool isSha256(const std::string &text) {
+  if (text.size() != 64) {
+    return false;
+  }
+  for (char c : text) {
+    if (!std::isxdigit(static_cast<unsigned char>(c))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// The lines of known_hosts that pin a server: "<address> <sha-256 of its public key>".
+// The rest of the file (PEM blocks of the keys trusted on any server, comments) is read by
+// Tls::publicKeyHashesFromFile. A line of another kind is a mistake: the file is reported
+bool pinnedHostsFromFile(
+    const std::string &path, std::vector<std::pair<std::string, std::string>> &hosts, std::string &error
+) {
+  hosts.clear();
+  std::string content;
+  if (!readFile(path, content)) {
+    error = "Could not read " + path;
+    return false;
+  }
+  bool insideBlock = false;
+  int number = 0;
+  for (const std::string &line : split(content, '\n')) {
+    number++;
+    std::string text = trim(line);
+    if (text.empty() || text[0] == '#') {
+      continue;
+    }
+    if (startsWith(text, "-----BEGIN ")) {
+      insideBlock = true;
+      continue;
+    }
+    if (startsWith(text, "-----END ")) {
+      insideBlock = false;
+      continue;
+    }
+    if (insideBlock) {
+      continue;
+    }
+    size_t space = text.find(' ');
+    std::string address = space == std::string::npos ? text : text.substr(0, space);
+    std::string hash = space == std::string::npos ? "" : toLower(trim(text.substr(space + 1)));
+    if (space == std::string::npos || hash.find(' ') != std::string::npos || !isSha256(hash)) {
+      error = path + ":" + std::to_string(number) + ": expected '<host>:<port> <sha-256 of the public key>'";
+      return false;
+    }
+    hosts.emplace_back(address, hash);
+  }
+  return true;
+}
+
+// adds "<address> <hash>" to known_hosts with a comment (the file is made when there is none)
+bool addPinnedHost(const std::string &path, const std::string &address, const std::string &hash, std::string &error) {
+  std::string content;
+  if (isFile(path) && !readFile(path, content)) {
+    error = "Could not read " + path;
+    return false;
+  }
+  if (!content.empty() && content.back() != '\n') {
+    content += '\n';
+  }
+  char day[16] = {0};
+  std::time_t now = std::time(nullptr);
+  std::tm *local = std::localtime(&now);
+  if (local != nullptr) {
+    std::strftime(day, sizeof(day), "%Y-%m-%d", local);
+  }
+  content += "\n# bo server " + address + " trusted " + day + "\n" + address + " " + hash + "\n";
+  if (!writeFile(path, content)) {
+    error = "Could not write " + path;
+    return false;
+  }
+  return true;
+}
+
+// A question to the user: only "y"/"yes" is yes. When there is no answer (the standard
+// input is not a terminal: a script, cron), the answer is no
+bool askYesNo(const std::string &question, bool &answered) {
+  std::cout << question << std::flush;
+  std::string answer;
+  answered = static_cast<bool>(std::getline(std::cin, answer));
+  if (!answered) {
+    std::cout << "\n";
+    return false;
+  }
+  answer = toLower(trim(answer));
+  return answer == "y" || answer == "yes";
+}
+
+} // namespace
 
 // ---------------------------------------------------------------------
 // construction
@@ -93,20 +201,64 @@ void BoClientSocketProtocol::startTls(const ServerConfig &server) {
   if (!m_socket.peerPublicKeyHash(hash)) {
     fatal(12, "The public key of the server certificate could not be read");
   }
+  if (!server.tls_fingerprint.empty()) {
+    std::cout << "TLS: the server public key sha256 " << hash << " (tls_fingerprint)\n";
+    return; // the key is confirmed by the config: there is nothing to ask
+  }
+  checkServerKey(server, hash);
+}
+
+// The key of the server against known_hosts, like in ssh:
+//   - the server is known (there is its line "<address> <hash>"): the key has to be the same,
+//     another key means that the server is not the one it was (or somebody is in between)
+//   - the key is in a PEM block: it is trusted on any server
+//   - the server is not known: the user is asked whether to trust it, "y" adds the line
+void BoClientSocketProtocol::checkServerKey(const ServerConfig &server, const std::string &hash) {
   std::string knownHosts = (std::filesystem::u8path(m_homeDir) / "known_hosts").u8string();
-  if (!isFile(knownHosts)) {
-    std::cout << "TLS: the server public key sha256 " << hash << " (not pinned: add it to " << knownHosts
-              << " to trust only this key)\n";
+  std::string address = serverAddress(server.host, server.port);
+  std::vector<std::pair<std::string, std::string>> pinned;
+  std::vector<std::string> trusted;
+  if (isFile(knownHosts)) {
+    std::string error;
+    if (!pinnedHostsFromFile(knownHosts, pinned, error) || !Tls::publicKeyHashesFromFile(knownHosts, trusted, error)) {
+      fatal(12, error);
+    }
+  }
+  for (const auto &host : pinned) {
+    if (host.first != address) {
+      continue;
+    }
+    if (host.second == hash) {
+      std::cout << "TLS: the server public key sha256 " << hash << " (known_hosts)\n";
+      return;
+    }
+    fatal(
+      12,
+      "The public key of the server " + address + " has changed!\n"
+      "  known_hosts: sha256 " + host.second + "\n"
+      "  the server shows: sha256 " + hash + "\n"
+      "  Somebody may be in between. When the server got a new key on purpose, remove the old line of " +
+          address + " from " + knownHosts + " and connect again."
+    );
+  }
+  if (std::find(trusted.begin(), trusted.end(), hash) != trusted.end()) {
+    std::cout << "TLS: the server public key sha256 " << hash << " (known_hosts)\n";
     return;
   }
-  std::vector<std::string> known;
-  if (!Tls::publicKeyHashesFromFile(knownHosts, known, error)) {
+  std::string line = address + " " + hash;
+  std::cout << "The server " << address << " is not in known_hosts: its public key is sha256 " << hash << "\n";
+  bool answered = false;
+  if (!askYesNo("Trust this server and add its key to known_hosts? [y/N] ", answered)) {
+    std::string how = answered ? "its key was not added to " + knownHosts
+                               : "run 'bo sync' in a terminal once to trust it, or add the line\n  " + line +
+                                     "\nto " + knownHosts;
+    fatal(12, "The server " + address + " is not trusted: " + how);
+  }
+  std::string error;
+  if (!addPinnedHost(knownHosts, address, hash, error)) {
     fatal(12, error);
   }
-  if (std::find(known.begin(), known.end(), hash) == known.end()) {
-    fatal(12, "The public key of the server (sha256 " + hash + ") is not in " + knownHosts);
-  }
-  std::cout << "TLS: the server public key sha256 " << hash << " (known_hosts)\n";
+  std::cout << "TLS: the server public key sha256 " << hash << " (added to " << knownHosts << ")\n";
 }
 
 BoClientSocketProtocol::~BoClientSocketProtocol() {

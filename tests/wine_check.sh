@@ -117,7 +117,8 @@ EOF
 export BO_HOME="Z:${HOME_DIR//\//\\}"
 
 run_client() {  # run_client <working directory> <log file> <arguments...>
-    (cd "$1" && timeout 120 wine "$BO_EXE" "${@:3}") > "$2" 2>&1
+    # "y" answers the question about the key of the server (known_hosts) on the first contact
+    (cd "$1" && printf 'y\n' | timeout 120 wine "$BO_EXE" "${@:3}") > "$2" 2>&1
     return $?
 }
 

@@ -6,7 +6,7 @@
 #   test_bo_protocol   the conformance test of the protocol (docs/PROTOCOL.md), a raw socket
 #   test_bo_sync       the end-to-end test of 'bo sync': the file trees have to match
 #   test_bo_remote     remote commands, error handling and the CLI
-#   test_bo_tls        TLS, the fingerprint pinning and mutual authentication
+#   test_bo_tls        TLS, the fingerprint pinning, the trust question, mutual authentication
 #   test_bo_server     the settings of the server: bo-server.yml, 'bo server init', --config-dir
 
 set(BO_TEST_BO_SOURCES

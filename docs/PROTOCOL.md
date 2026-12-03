@@ -481,10 +481,17 @@ in the file; an empty file means "nobody is authorized". The file is read on eve
 connection — keys can be added without restarting the server. Without the file the client
 certificate is not requested.
 
-**Client.** The servers it trusts are in `BO_HOME/known_hosts` (the same format). If the
-file exists, a server whose key is not in the file is rejected (code 12). Without the file
-the client connects to any server and prints its key — it can be put into the file.
-Additionally, in `config.yml`, in the section of the server:
+**Client.** The servers it trusts are in `BO_HOME/known_hosts`:
+- `<host>:<port> <sha-256 of the public key>` — a server the user has trusted. When a server
+  that offers TLS is not known, the client asks `Trust this server and add its key to
+  known_hosts? [y/N]`: `y` adds the line (the file is made when there is none), anything
+  else — no answer included, like under a script — refuses the session (code 12).
+- a PEM block of a public key (the same format as the keys file of the server) — this key is
+  trusted on any server.
+
+A known server that shows another key is rejected without a question (code 12). A server
+pinned by `tls_fingerprint` in the config is not asked. Additionally, in `config.yml`, in the
+section of the server:
 
 | Field | Meaning |
 |---|---|
