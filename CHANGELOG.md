@@ -8,6 +8,12 @@
   scripts had, in the same order. The python scripts, `test_py.sh` and the python steps of the
   CI are removed: python is not needed any more
 - The documentation of the tests moved from README.md to docs/TESTS.md
+- The settings of the server are in `bo-server.yml` of the server directory now: `port`,
+  `require_tls` and `clients` (the file with the public keys of the machines that may
+  connect, instead of `BO_HOME/authorized_keys`). `bo server init` creates the default file
+  with an empty keys file, `bo server --config-dir <dir>` points to another directory;
+  without the file the server does not start. `BO_REQUIRE_TLS` takes precedence over
+  `require_tls`; `test_bo_server` covers it (29 checks)
 
 ## [v0.1.1] - (2026 Dec 03)
 

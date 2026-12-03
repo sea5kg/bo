@@ -20,7 +20,9 @@ Usage:
     'bo sync' - partial sync to remote server
     'bo sync -f' - force sync all files to remote server
     'bo remote run <cmd> <arg1> <arg2> ... <argN>' - call command on remote host
-    'bo server' - start server
+    'bo server' - start server (the settings are read from bo-server.yml in the current directory)
+    'bo server --config-dir <dir>' - the directory with bo-server.yml
+    'bo server init [--config-dir <dir>]' - create the default bo-server.yml and auth_keys
 ```
 
 
@@ -145,7 +147,16 @@ servers:
     auth_token: my-secret-token
 ```
 
-On the server set the environment variables:
+The server takes its settings from `bo-server.yml` in its directory (`bo server init`
+creates the default one, see "Run bo server" below):
+
+| Key | Meaning |
+|---|---|
+| `port` | the port to listen on |
+| `require_tls` | plain connections are not served (the token is never sent in clear) |
+| `clients` | the file with the public keys of the machines that may connect, see below |
+
+The environment variables of the server still work and take precedence over the file:
 
 ```sh
 $ BO_AUTH_TOKEN=my-secret-token BO_REQUIRE_TLS=1 bo server
@@ -154,7 +165,7 @@ $ BO_AUTH_TOKEN=my-secret-token BO_REQUIRE_TLS=1 bo server
 | Variable | Meaning |
 |---|---|
 | `BO_AUTH_TOKEN` | every client must send this token (`auth_token` in its config); without the token a session is rejected |
-| `BO_REQUIRE_TLS` | plain connections are not served (the token is never sent in clear) |
+| `BO_REQUIRE_TLS` | the same as `require_tls: true` |
 
 ### Mutual authentication by public keys (like authorized_keys in ssh)
 
@@ -164,9 +175,10 @@ $ bo config pubkey
 
 prints the public key of this machine (`BO_HOME/id.pub`) and its sha-256.
 
-- **Server**: put the public keys of the allowed clients into `BO_HOME/authorized_keys`
-  (one PEM block per key, `#` comments are allowed). While the file exists, every client
-  has to prove one of these keys; the file is re-read on every connection.
+- **Server**: put the public keys of the allowed clients into the keys file of the server
+  (`clients` in `bo-server.yml`, by default `auth_keys` next to it; one PEM block per key,
+  `#` comments are allowed). While the file exists, every client has to prove one of these
+  keys; an empty file means "nobody"; the file is re-read on every connection.
 - **Client**: put the public keys of the trusted servers into `BO_HOME/known_hosts`.
   A server whose key is not there is refused.
 
@@ -180,11 +192,43 @@ is not available, everything else keeps working.
 
 ### Run bo server
 
-1. Install bo on target virtual machine
-2. Start `bo server`
+1. Install bo on the target virtual machine.
+2. Create the settings of the server in a directory of the server:
 
-Without settings the server has no authentication and runs any command it receives, so start it
-only in a trusted network or switch on TLS and the token (see Security).
+```sh
+$ cd C:\bo-server
+$ bo server init
+Created C:\bo-server\bo-server.yml
+Created an empty C:\bo-server\auth_keys: add the public keys of the machines that may
+connect ('bo config pubkey' on a machine prints its key)
+```
+
+```yaml
+# bo-server.yml: the settings of 'bo server' and of the windows service
+
+# the port to listen on
+port: 4319
+
+# plain connections are not served: every client has to switch to TLS
+require_tls: true
+
+# the file with the public keys of the machines that may connect. A relative path is
+# relative to the directory of this file. An empty file: nobody may connect.
+clients: ./auth_keys
+```
+
+3. Add the public keys of the client machines to `auth_keys` (`bo config pubkey` on them
+   prints a key).
+4. Start the server in this directory:
+
+```sh
+$ bo server                           # or from anywhere: bo server --config-dir C:\bo-server
+```
+
+Without `bo-server.yml` the server does not start. The default settings are the safe ones:
+TLS only, and nobody may connect until the keys are added. An open server is made on purpose
+(`require_tls: false` and no keys file): then it has no authentication and runs any command
+it receives, so keep it to a trusted network (see Security).
 
 ### Configure project sync on current machine
 

@@ -403,7 +403,7 @@ Reaction of the server to errors:
 | `STARTTLS` when TLS is not available or is already on | `FAILED`, closes the connection |
 | `AUTH` with a wrong token | `FAILED`, closes the connection |
 | A command other than `STARTTLS`/`AUTH` before `AUTH` (the server has `BO_AUTH_TOKEN`) | `FAILED`, closes the connection |
-| A command other than `STARTTLS` before the switch to TLS (`BO_REQUIRE_TLS` is set) | `FAILED`, closes the connection |
+| A command other than `STARTTLS` before the switch to TLS (`require_tls` / `BO_REQUIRE_TLS`) | `FAILED`, closes the connection |
 | A command longer than 1 MB, invalid JSON, any exception in the handler | `FAILED`, closes the connection |
 | The client is idle for more than 600 s | `FAILED`, closes the connection |
 
@@ -431,10 +431,11 @@ Reaction of the client `bo`:
 
 ## 8. Limitations
 
-- **Security by default.** Without settings the connection is open, and anyone who connects
-  to the port can run an arbitrary command on the server. TLS and the token are switched on
-  on the server explicitly (`BO_AUTH_TOKEN`, `BO_REQUIRE_TLS`) — section 9. Writing and
-  deleting of files is limited to `TARGET_DIR`: the paths are checked, `..` and absolute
+- **Security by default.** The settings `bo server init` creates are the safe ones: TLS only,
+  and nobody may connect until the public keys of the clients are added. An open server is
+  made on purpose — `require_tls: false` without a keys file: then anyone who connects to the
+  port can run an arbitrary command on the server (the token is optional — section 9). Writing
+  and deleting of files is limited to `TARGET_DIR`: the paths are checked, `..` and absolute
   paths are rejected.
 - **No message framing.** Every message is read with one `recv` — see section 2.
   Two consequences follow:
@@ -457,19 +458,30 @@ public key. The fingerprint of the public key is SHA-256 of its DER form
 (SubjectPublicKeyInfo), 64 hex characters, the same as
 `openssl pkey -pubin -outform DER | sha256sum`.
 
-**Server.** The settings are taken from environment variables:
+**Server.** The settings are in `bo-server.yml` in the directory of the server (the current
+directory, or the one given by `bo server --config-dir <dir>`); without the file the server
+does not start, `bo server init` creates the default one:
+
+| Key | Meaning |
+|---|---|
+| `port` | the port to listen on (the default 4319) |
+| `require_tls` | connections without TLS are not served |
+| `clients` | the file with the public keys of the machines that may connect — see below; a relative path is relative to the directory of the settings |
+
+The environment variables of the server still work and take precedence over the file:
 
 | Variable | Meaning |
 |---|---|
 | `BO_AUTH_TOKEN` | a token: every session must start with `AUTH`, otherwise `FAILED` and the connection is closed |
-| `BO_REQUIRE_TLS` | anything other than `0`/`false`/`no`: connections without TLS are not served |
+| `BO_REQUIRE_TLS` | anything other than `0`/`false`/`no`: the same as `require_tls: true` |
 
 The certificate of the server comes from its identity (`id.crt`). The fingerprint of the
 certificate — SHA-256 of the certificate in DER — is shown by the server in the welcome
 message and in the log at start.
 
-**The clients of the server — `BO_HOME/authorized_keys`** (like `authorized_keys` in ssh):
-the public keys of the clients that are allowed to connect. The format is PEM blocks
+**The clients of the server — the keys file** (`clients` of `bo-server.yml`, by default
+`auth_keys` next to it; like `authorized_keys` in ssh): the public keys of the clients that
+are allowed to connect. The format is PEM blocks
 `PUBLIC KEY` (or `CERTIFICATE` — the key is taken from the certificate), one per client;
 the lines outside the blocks are ignored, `#` comments are allowed. While the file exists,
 the server requires a certificate from the client and accepts only those whose public key is
@@ -500,7 +512,7 @@ C->S  STARTTLS
 S->C  OK
       <TLS 1.2+ handshake: started by the client; the server requests the certificate of
        the client, the client shows id.crt, the server compares its public key with
-       authorized_keys; on a mismatch the server answers FAILED <reason> and closes the
+       the keys file; on a mismatch the server answers FAILED <reason> and closes the
        connection; from here on everything is inside TLS>
 C->S  AUTH <token>
 S->C  ACCEPTED
@@ -509,19 +521,19 @@ S->C  ACCEPTED <path>
 ```
 
 - The server announces only what it has: the `TLS` line — when the TLS library is available
-  and the identity is loaded, `MTLS` — when `authorized_keys` exists, `AUTH` — when a token
+  and the identity is loaded, `MTLS` — when the keys file exists, `AUTH` — when a token
   is set.
 - `STARTTLS` is possible once per session and only before other commands. After `OK` the
   client sends `ClientHello`; the data sent before the handshake stayed in the open (the
   welcome message and the `STARTTLS` itself).
 - Certificate chains are not validated: the server checks the key of the client against
-  `authorized_keys`, the client checks the key of the server against `known_hosts`, like
+  the keys file, the client checks the key of the server against `known_hosts`, like
   `known_hosts` in ssh: without a certificate authority, trust is distributed by hand.
 - The client does not know in advance whether the server needs its certificate: it always
   shows `id.crt` when the server requests it. Without an identity, a server with
-  `authorized_keys` refuses the handshake.
+  a keys file refuses the handshake.
 - `AUTH` is sent as the first message inside TLS, when the server has announced `AUTH`.
   The token must not contain spaces or line breaks.
-- `BO_REQUIRE_TLS` makes sense together with the token or `authorized_keys`: then neither
-  the token nor the certificate of the client is sent in the open. Without TLS on the server
-  and with `BO_REQUIRE_TLS` the server does not start.
+- `require_tls` (or `BO_REQUIRE_TLS`) makes sense together with the token or the keys file:
+  then neither the token nor the certificate of the client is sent in the open. Without the
+  TLS library on the server and with TLS required the server does not start.

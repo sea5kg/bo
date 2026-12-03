@@ -7,6 +7,7 @@
 #   test_bo_sync       the end-to-end test of 'bo sync': the file trees have to match
 #   test_bo_remote     remote commands, error handling and the CLI
 #   test_bo_tls        TLS, the authentication token and mutual authentication
+#   test_bo_server     the settings of the server: bo-server.yml, 'bo server init', --config-dir
 
 set(BO_TEST_BO_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_utils.cpp"
@@ -31,8 +32,12 @@ add_executable(test_bo_protocol
 add_executable(test_bo_sync test_bo_sync.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
 add_executable(test_bo_remote test_bo_remote.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
 add_executable(test_bo_tls test_bo_tls.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
+# the test of the settings uses the loader of the server itself
+add_executable(test_bo_server test_bo_server.cpp "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_server.cpp" ${BO_TEST_HELPERS}
+    ${BO_TEST_BO_SOURCES}
+)
 
-foreach(BO_TEST_TARGET test_bo_protocol test_bo_sync test_bo_remote test_bo_tls)
+foreach(BO_TEST_TARGET test_bo_protocol test_bo_sync test_bo_remote test_bo_tls test_bo_server)
     target_include_directories(${BO_TEST_TARGET} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
     target_compile_definitions(${BO_TEST_TARGET} PRIVATE
         BO_TEST_BINARY="$<TARGET_FILE:bo>"

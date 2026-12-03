@@ -80,6 +80,16 @@ public:
     return result;
   }
 
+  // the value of an option given as '--name <value>' ("" when the option is not there)
+  std::string optionValue(const std::string &name) const {
+    for (size_t i = 0; i + 1 < m_args.size(); i++) {
+      if (m_args[i] == name) {
+        return m_args[i + 1];
+      }
+    }
+    return "";
+  }
+
 private:
   std::vector<std::string> m_args;
 };
@@ -98,7 +108,40 @@ void printHelp() {
                "    'bo sync' - partial sync to remote server\n"
                "    'bo sync -f' - force sync all files to remote server\n"
                "    'bo remote run <cmd> <arg1> <arg2> ... <argN>' - call command on remote host\n"
-               "    'bo server' - start server\n\n";
+               "    'bo server' - start server: the settings are read from bo-server.yml in the current directory\n"
+               "    'bo server --config-dir <dir>' - the directory with bo-server.yml\n"
+               "    'bo server init [--config-dir <dir>]' - create the default bo-server.yml and auth_keys\n\n";
+}
+
+// 'bo server': init (the default settings) and the start of the server
+int runServerCommand(const std::string &homeDir, const ArgsParser &args) {
+  std::string configDir = args.optionValue("--config-dir");
+  bo::ServerSettings settings;
+  std::string error;
+  if (args.hasArg({"init"})) {
+    if (!bo::initServerSettings(configDir, settings, error)) {
+      bo::fatal(24, error);
+    }
+    std::cout << "Created " << settings.configPath << "\n"
+              << "Created an empty " << settings.clientsPath << ": add the public keys of the machines that may\n"
+                 "connect ('bo config pubkey' on a machine prints its key)\n";
+    return 0;
+  }
+  std::string where = configDir.empty() ? "the current directory" : configDir;
+  std::string configFile = (fs::u8path(configDir.empty() ? "." : configDir) / "bo-server.yml").u8string();
+  if (!bo::isFile(configFile)) {
+    bo::fatal(
+      22,
+      "bo-server.yml is not found in " + where + ": create it with 'bo server init' or point to the directory with "
+      "'bo server --config-dir <dir>'"
+    );
+  }
+  if (!bo::loadServerSettings(configDir, settings, error)) {
+    bo::fatal(23, error);
+  }
+  bo::BoServer server("0.0.0.0", settings, homeDir);
+  server.start();
+  return 0;
 }
 
 std::string prompt(const std::string &text) {
@@ -404,9 +447,7 @@ int main(int argc, char **argv) {
   }
 
   if (command == "server") {
-    bo::BoServer server("0.0.0.0", bo::DEFAULT_PORT, config.homeDir());
-    server.start();
-    return 0;
+    return runServerCommand(config.homeDir(), args);
   }
 
   if (command == "remote") {

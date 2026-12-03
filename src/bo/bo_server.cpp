@@ -47,6 +47,145 @@ enum class FileResult { Accepted, WrongMd5, Skipped };
 constexpr int REPLACE_ATTEMPTS = 5;
 constexpr int REPLACE_PAUSE_MS[REPLACE_ATTEMPTS - 1] = {500, 1000, 2000, 4000};
 
+// ---------------------------------------------------------------------
+// the settings of the server (bo-server.yml)
+
+const char *DEFAULT_SETTINGS_TEXT =
+    "# bo-server.yml: the settings of 'bo server' and of the windows service\n"
+    "\n"
+    "# the port to listen on\n"
+    "port: 4319\n"
+    "\n"
+    "# plain connections are not served: every client has to switch to TLS\n"
+    "require_tls: true\n"
+    "\n"
+    "# the file with the public keys of the machines that may connect ('bo config pubkey' on\n"
+    "# a machine prints its key). A relative path is relative to the directory of this file.\n"
+    "# An empty file: nobody may connect. A missing file: any client may connect.\n"
+    "clients: ./auth_keys\n";
+
+// the absolute path of the directory ('.' when it is empty)
+std::string absoluteDir(const std::string &dir) {
+  std::error_code ec;
+  fs::path path = fs::absolute(fs::u8path(dir.empty() ? "." : dir), ec);
+  return ec ? dir : path.lexically_normal().u8string();
+}
+
+// a boolean of the settings: true/false, yes/no, on/off, 1/0
+bool parseSettingsBool(const std::string &text, bool &value) {
+  std::string s = toLower(trim(text));
+  if (s == "true" || s == "yes" || s == "on" || s == "1") {
+    value = true;
+    return true;
+  }
+  if (s == "false" || s == "no" || s == "off" || s == "0") {
+    value = false;
+    return true;
+  }
+  return false;
+}
+
+} // namespace
+
+bool loadServerSettings(const std::string &configDir, ServerSettings &settings, std::string &error) {
+  ServerSettings result;
+  result.configDir = absoluteDir(configDir);
+  result.configPath = (fs::u8path(result.configDir) / "bo-server.yml").u8string();
+  std::string content;
+  if (!readFile(result.configPath, content)) {
+    error = "bo-server.yml is not found in " + result.configDir + " (or can not be read)";
+    return false;
+  }
+  YamlValue root;
+  std::string yamlError;
+  if (!yamlParse(content, root, yamlError) || !root.isMap()) {
+    error = result.configPath + " is not a YAML mapping: " + yamlError;
+    return false;
+  }
+  for (const auto &item : root.map) {
+    const std::string &key = item.first;
+    const YamlValue &value = item.second;
+    long long number = 0;
+    if (key == "port") {
+      if (!value.isScalar() || !value.toLongLong(number) || number < 1 || number > 65535) {
+        error = "'port' in " + result.configPath + " must be a number from 1 to 65535";
+        return false;
+      }
+      result.port = static_cast<int>(number);
+    } else if (key == "require_tls") {
+      if (!value.isScalar() || !parseSettingsBool(value.scalar, result.requireTls)) {
+        error = "'require_tls' in " + result.configPath + " must be true or false";
+        return false;
+      }
+    } else if (key == "clients") {
+      if (!value.isScalar() || trim(value.scalar).empty()) {
+        error = "'clients' in " + result.configPath + " must be the path of the keys file";
+        return false;
+      }
+      result.clientsPath = trim(value.scalar);
+    } else {
+      error = "Unknown key '" + key + "' in " + result.configPath + " (allowed: port, require_tls, clients)";
+      return false;
+    }
+  }
+  if (result.clientsPath.empty()) {
+    result.clientsPath = "auth_keys"; // the default of 'bo server init'
+  }
+  fs::path clients = fs::u8path(result.clientsPath);
+  if (!clients.is_absolute()) { // relative to the directory of the config
+    clients = fs::u8path(result.configDir) / clients;
+  }
+  result.clientsPath = clients.lexically_normal().u8string();
+  settings = result;
+  return true;
+}
+
+bool initServerSettings(const std::string &configDir, ServerSettings &settings, std::string &error) {
+  std::string dir = absoluteDir(configDir);
+  std::string configPath = (fs::u8path(dir) / "bo-server.yml").u8string();
+  if (isFile(configPath)) {
+    error = configPath + " already exists and is not changed";
+    return false;
+  }
+  if (!makeDirs(dir)) {
+    error = "Could not create the directory " + dir;
+    return false;
+  }
+  if (!writeFile(configPath, DEFAULT_SETTINGS_TEXT)) {
+    error = "Could not write " + configPath;
+    return false;
+  }
+  std::string keysPath = (fs::u8path(dir) / "auth_keys").u8string();
+  if (!isFile(keysPath) && !writeFile(keysPath, "")) {
+    error = "Could not create " + keysPath;
+    return false;
+  }
+  return loadServerSettings(dir, settings, error);
+}
+
+// ---------------------------------------------------------------------
+// BoServer
+
+namespace {
+
+// what the log says about the machines that may connect
+std::string clientsSummary(const std::string &keysPath) {
+  std::string error;
+  std::vector<std::string> keys;
+  if (!isFile(keysPath)) {
+    return "Clients: any client is accepted (there is no " + keysPath + ")";
+  }
+  if (!Tls::publicKeyHashesFromFile(keysPath, keys, error)) {
+    return "Clients: the keys file " + keysPath + " can not be read: " + error;
+  }
+  if (keys.empty()) {
+    return "Clients: nobody is accepted (" + keysPath + " is empty): add the public keys of the machines "
+           "('bo config pubkey' on them prints a key)";
+  }
+  return "Clients: only the " + std::to_string(keys.size()) + " public key(s) of " + keysPath +
+         " (or their certificates) are accepted";
+}
+
 std::string parentPath(const std::string &path) {
   size_t pos = path.find_last_of("/\\");
   return pos == std::string::npos ? "" : path.substr(0, pos);
@@ -144,7 +283,7 @@ public:
       std::string welcome = std::string("Welcome to bo server (") + WSJCPP_APP_VERSION + ")\n";
       if (m_security.tlsAvailable()) {
         welcome += "TLS " + m_security.fingerprint + "\n";
-        if (isFile(m_security.authorizedKeysPath())) {
+        if (isFile(m_security.clientsPath)) {
           welcome += "MTLS\n";
         }
       }
@@ -277,8 +416,8 @@ private:
     if (!reply("OK")) {
       return false;
     }
-    // with authorized_keys the client has to show the certificate of one of its public keys
-    std::string authorizedPath = m_security.authorizedKeysPath();
+    // with the keys file the client has to show the certificate of one of its public keys
+    std::string authorizedPath = m_security.clientsPath;
     bool clientCertificate = isFile(authorizedPath);
     std::string error;
     std::vector<std::string> authorized;
@@ -642,13 +781,16 @@ ServerSecurity BoServer::initSecurity() {
     log("Executable: " + executable);
   }
   log("BO_HOME: " + m_homeDir);
+  log("Settings: " + m_settings.configPath);
   std::string requireTls = toLower(trim(envVar("BO_REQUIRE_TLS")));
-  security.requireTls = !requireTls.empty() && requireTls != "0" && requireTls != "false" && requireTls != "no";
+  bool envRequireTls = !requireTls.empty() && requireTls != "0" && requireTls != "false" && requireTls != "no";
+  security.requireTls = m_settings.requireTls || envRequireTls;
   security.authToken = trim(envVar("BO_AUTH_TOKEN"));
   if (!security.authToken.empty() && security.authToken.find_first_of(" \t\r\n") != std::string::npos) {
     fatal(30, "BO_AUTH_TOKEN must not contain spaces or line breaks");
   }
   security.homeDir = m_homeDir;
+  security.clientsPath = m_settings.clientsPath;
   Identity identity = Identity::inDirectory(m_homeDir);
   security.certPath = identity.certPath;
   security.keyPath = identity.keyPath;
@@ -680,34 +822,30 @@ ServerSecurity BoServer::initSecurity() {
       "TLS: " + Tls::version() + ", the identity " + security.keyPath + " (certificate sha256 " + security.fingerprint +
       ", public key sha256 " + security.publicKeyHash + ")"
     );
-    std::vector<std::string> authorized;
-    if (Tls::publicKeyHashesFromFile(security.authorizedKeysPath(), authorized, error)) {
-      log(
-        "Clients: only the " + std::to_string(authorized.size()) + " public key(s) of " +
-        security.authorizedKeysPath() + " (or their certificates) are accepted"
-      );
-    } else {
-      log("Clients: any client is accepted (there is no " + security.authorizedKeysPath() + ")");
-    }
+    log(clientsSummary(security.clientsPath));
   } else {
     security.certPath.clear();
     security.keyPath.clear();
     security.fingerprint.clear();
     if (security.requireTls) {
-      fatal(31, "TLS is required (BO_REQUIRE_TLS) but is not available: " + error);
+      fatal(
+        31,
+        "TLS is required (require_tls in " + m_settings.configPath + " or BO_REQUIRE_TLS) but it is not available: " +
+          error
+      );
     }
   }
   if (!security.authToken.empty()) {
     log("Authentication: every client must send the token of BO_AUTH_TOKEN");
   }
   if (security.requireTls) {
-    log("Plain connections are not served (BO_REQUIRE_TLS)");
+    log("Plain connections are not served (require_tls" + std::string(envRequireTls ? " or BO_REQUIRE_TLS" : "") + ")");
   }
   return security;
 }
 
-BoServer::BoServer(const std::string &host, int port, const std::string &homeDir)
-    : m_host(host), m_port(port), m_homeDir(homeDir) {
+BoServer::BoServer(const std::string &host, const ServerSettings &settings, const std::string &homeDir)
+    : m_host(host), m_settings(settings), m_homeDir(homeDir) {
 }
 
 void BoServer::start() {
@@ -723,7 +861,7 @@ void BoServer::start() {
   std::memset(&addr, 0, sizeof(addr));
   addr.sin_family = AF_INET;
   addr.sin_addr.s_addr = INADDR_ANY;
-  addr.sin_port = htons(static_cast<uint16_t>(m_port));
+  addr.sin_port = htons(static_cast<uint16_t>(m_settings.port));
 
   if (::bind(srv, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0) {
     fatal(20, "Bind failed, error " + std::to_string(SOCKET_ERRNO));
@@ -731,7 +869,7 @@ void BoServer::start() {
   if (::listen(srv, 10) < 0) {
     fatal(21, "Listen failed");
   }
-  log("Start service listening " + m_host + ":" + std::to_string(m_port));
+  log("Start service listening " + m_host + ":" + std::to_string(m_settings.port));
 
   for (;;) {
     sockaddr_in cli;
