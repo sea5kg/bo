@@ -260,17 +260,6 @@ std::vector<std::string> buildLaunchCommand(const std::vector<std::string> &cmds
 }
 
 // One connection of a client: the protocol of bo (see docs/PROTOCOL.md)
-bool constantTimeEquals(const std::string &a, const std::string &b) {
-  unsigned char diff = 0;
-  size_t n = std::max(a.size(), b.size());
-  for (size_t i = 0; i < n; i++) {
-    unsigned char ca = i < a.size() ? static_cast<unsigned char>(a[i]) : 0;
-    unsigned char cb = i < b.size() ? static_cast<unsigned char>(b[i]) : 0;
-    diff |= ca ^ cb;
-  }
-  return diff == 0;
-}
-
 class BoServerSocketHandler {
 public:
   BoServerSocketHandler(Socket &&socket, const std::string &peer, const ServerSecurity &security)
@@ -286,9 +275,6 @@ public:
         if (isFile(m_security.clientsPath)) {
           welcome += "MTLS\n";
         }
-      }
-      if (!m_security.authToken.empty()) {
-        welcome += "AUTH\n";
       }
       welcome += "TARGET_DIR? ";
       if (!m_socket.sendAll(welcome)) {
@@ -310,7 +296,6 @@ private:
   Socket m_socket;
   std::string m_peer;
   ServerSecurity m_security;
-  bool m_authenticated = false;
   std::string m_targetDir;
   std::string m_subDir;
   std::string m_cacheMd5;
@@ -339,8 +324,6 @@ private:
       bool next;
       if (name == "STARTTLS") {
         next = onStartTls();
-      } else if (name == "AUTH") {
-        next = onAuth(value);
       } else if (name == "TARGET_DIR") {
         next = onTargetDir(value);
       } else if (name == "SUB_DIR") {
@@ -393,16 +376,10 @@ private:
     return 1;
   }
 
-  // A token or TLS may be required before any other command
+  // TLS may be required before any other command
   bool allowed(const std::string &name) {
-    const std::string &token = m_security.authToken;
     if (m_security.requireTls && !m_socket.isTls() && name != "STARTTLS") {
       log("Rejected '" + name + "' from " + m_peer + ": TLS is required");
-      m_socket.sendAll("FAILED");
-      return false;
-    }
-    if (!token.empty() && !m_authenticated && name != "STARTTLS" && name != "AUTH") {
-      log("Rejected '" + name + "' from " + m_peer + ": authentication is required");
       m_socket.sendAll("FAILED");
       return false;
     }
@@ -450,19 +427,6 @@ private:
       log("TLS established with " + m_peer);
     }
     return true;
-  }
-
-  bool onAuth(const std::string &value) {
-    if (m_security.authToken.empty()) {
-      return reply("ACCEPTED"); // the server does not require a token
-    }
-    if (!constantTimeEquals(trim(value), m_security.authToken)) {
-      log("Wrong auth token from " + m_peer);
-      return reply("FAILED") && false;
-    }
-    m_authenticated = true;
-    log("Authenticated " + m_peer);
-    return reply("ACCEPTED");
   }
 
   bool reply(const std::string &text) {
@@ -785,10 +749,6 @@ ServerSecurity BoServer::initSecurity() {
   std::string requireTls = toLower(trim(envVar("BO_REQUIRE_TLS")));
   bool envRequireTls = !requireTls.empty() && requireTls != "0" && requireTls != "false" && requireTls != "no";
   security.requireTls = m_settings.requireTls || envRequireTls;
-  security.authToken = trim(envVar("BO_AUTH_TOKEN"));
-  if (!security.authToken.empty() && security.authToken.find_first_of(" \t\r\n") != std::string::npos) {
-    fatal(30, "BO_AUTH_TOKEN must not contain spaces or line breaks");
-  }
   security.homeDir = m_homeDir;
   security.clientsPath = m_settings.clientsPath;
   Identity identity = Identity::inDirectory(m_homeDir);
@@ -834,9 +794,6 @@ ServerSecurity BoServer::initSecurity() {
           error
       );
     }
-  }
-  if (!security.authToken.empty()) {
-    log("Authentication: every client must send the token of BO_AUTH_TOKEN");
   }
   if (security.requireTls) {
     log("Plain connections are not served (require_tls" + std::string(envRequireTls ? " or BO_REQUIRE_TLS" : "") + ")");

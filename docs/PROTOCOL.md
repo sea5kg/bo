@@ -19,7 +19,7 @@ code involved): `tmp/release/tests/test_bo_protocol` after the build, or
 | Session | one TCP connection — one task: a file synchronization **or** one remote command |
 | Closing the connection | initiated by the client; the server closes it by itself only on an error |
 | Timeouts | client: 60 s during synchronization, none for a command; server: 600 s of connection inactivity |
-| Authentication and encryption | none by default; the server may offer TLS (`STARTTLS`) and require a token (`AUTH`) — section 9 |
+| Authentication and encryption | none by default; the server may offer TLS (`STARTTLS`) and ask for the certificate of the client (`MTLS`) — section 9 |
 
 The server handles every connection in its own thread. Everything the client has sent
 during a session — `TARGET_DIR`, `SUB_DIR`, the receive settings, the cache snapshot — is
@@ -63,9 +63,8 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 
 | Direction | Message | Meaning |
 |---|---|---|
-| S→C | `Welcome to bo server (vX.Y.Z)\n`[`TLS <fingerprint>\n`][`MTLS\n`][`AUTH\n`]`TARGET_DIR?` | the welcome message right after connecting; the `TLS` line — the server supports TLS (the SHA-256 fingerprint of its certificate), `MTLS` — the server requires a client certificate (it has `authorized_keys`), `AUTH` — the server requires a token; a trailing space at the end |
+| S→C | `Welcome to bo server (vX.Y.Z)\n`[`TLS <fingerprint>\n`][`MTLS\n`]`TARGET_DIR?` | the welcome message right after connecting; the `TLS` line — the server supports TLS (the SHA-256 fingerprint of its certificate), `MTLS` — the server requires a client certificate (it has a keys file); a trailing space at the end |
 | C→S | `STARTTLS\n` | switch to TLS; the answer is `OK`, then the TLS handshake (started by the client) |
-| C→S | `AUTH <token>\n` | the token of the server (`BO_AUTH_TOKEN`); the answer is `ACCEPTED`, or `FAILED` and the connection is closed |
 | C→S | `TARGET_DIR <path>\n` | the root on the server where the files are copied |
 | C→S | `CACHE_MD5 <md5>\n` | md5 of the cache snapshot |
 | C→S | `CACHE_SIZE <n>\n` | the size of the cache snapshot in bytes |
@@ -98,7 +97,7 @@ The echo in `ACCEPTED` is informational: the client checks only the first 8 byte
 The version in the welcome message is informational: the client checks only the beginning
 of the line `Welcome to bo server` and logs a warning when it differs.
 
-The server does not check the order of commands (except for `STARTTLS` and `AUTH` — section 9).
+The server does not check the order of commands (except for `STARTTLS` — section 9).
 Access to a value that has not been sent yet is answered with `FAILED` and the connection
 is closed (section 7).
 
@@ -401,8 +400,6 @@ Reaction of the server to errors:
 | File: the directory or the temporary file could not be created, or the file could not be moved into place after 5 attempts (section 5) | `SKIPPED <reason>`, the connection stays open; the file on the server is not changed |
 | After `RUN_COMMAND` something other than `OUTPUT_REQUEST` was received | `FAILED`, closes the connection |
 | `STARTTLS` when TLS is not available or is already on | `FAILED`, closes the connection |
-| `AUTH` with a wrong token | `FAILED`, closes the connection |
-| A command other than `STARTTLS`/`AUTH` before `AUTH` (the server has `BO_AUTH_TOKEN`) | `FAILED`, closes the connection |
 | A command other than `STARTTLS` before the switch to TLS (`require_tls` / `BO_REQUIRE_TLS`) | `FAILED`, closes the connection |
 | A command longer than 1 MB, invalid JSON, any exception in the handler | `FAILED`, closes the connection |
 | The client is idle for more than 600 s | `FAILED`, closes the connection |
@@ -424,8 +421,7 @@ Reaction of the client `bo`:
 - `bo remote run` exits with the exit code of the remote command, or with code 1 when the
   command could not be started.
 - TLS errors (the server refused `STARTTLS`, the handshake failed, the fingerprint does not
-  match `tls_fingerprint`) — code 12; `AUTH` errors (the token is not set or not accepted) —
-  code 13.
+  match `tls_fingerprint`) — code 12.
 - Every client error exits with the code equal to the error number in the message
   `ERROR (<number>)` (on Linux — modulo 256).
 
@@ -434,7 +430,7 @@ Reaction of the client `bo`:
 - **Security by default.** The settings `bo server init` creates are the safe ones: TLS only,
   and nobody may connect until the public keys of the clients are added. An open server is
   made on purpose — `require_tls: false` without a keys file: then anyone who connects to the
-  port can run an arbitrary command on the server (the token is optional — section 9). Writing
+  port can run an arbitrary command on the server. Writing
   and deleting of files is limited to `TARGET_DIR`: the paths are checked, `..` and absolute
   paths are rejected.
 - **No message framing.** Every message is read with one `recv` — see section 2.
@@ -446,7 +442,7 @@ Reaction of the client `bo`:
 
 ## 9. Protection of the connection
 
-TLS, public key verification and the token are optional extensions of the protocol: each one
+TLS and the verification of the public keys are optional extensions of the protocol: each one
 is switched on by its own setting on the server, the client adapts to what the server has
 announced in the welcome message.
 
@@ -468,12 +464,8 @@ does not start, `bo server init` creates the default one:
 | `require_tls` | connections without TLS are not served |
 | `clients` | the file with the public keys of the machines that may connect — see below; a relative path is relative to the directory of the settings |
 
-The environment variables of the server still work and take precedence over the file:
-
-| Variable | Meaning |
-|---|---|
-| `BO_AUTH_TOKEN` | a token: every session must start with `AUTH`, otherwise `FAILED` and the connection is closed |
-| `BO_REQUIRE_TLS` | anything other than `0`/`false`/`no`: the same as `require_tls: true` |
+One environment variable of the server still works and takes precedence over the file:
+`BO_REQUIRE_TLS` — anything other than `0`/`false`/`no`: the same as `require_tls: true`.
 
 The certificate of the server comes from its identity (`id.crt`). The fingerprint of the
 certificate — SHA-256 of the certificate in DER — is shown by the server in the welcome
@@ -498,7 +490,6 @@ Additionally, in `config.yml`, in the section of the server:
 |---|---|
 | `tls_fingerprint` | the expected fingerprint of the server certificate; on a mismatch the client refuses the session (code 12) |
 | `tls` | `off` — do not switch to TLS; otherwise the client switches when the server offers it |
-| `auth_token` | the token for `AUTH`; sent only when the server has announced `AUTH` |
 
 **The order of a protected session:**
 
@@ -506,7 +497,6 @@ Additionally, in `config.yml`, in the section of the server:
 S->C  Welcome to bo server (vX.Y.Z)
       TLS <certificate fingerprint>
       MTLS
-      AUTH
       TARGET_DIR? 
 C->S  STARTTLS
 S->C  OK
@@ -514,15 +504,12 @@ S->C  OK
        the client, the client shows id.crt, the server compares its public key with
        the keys file; on a mismatch the server answers FAILED <reason> and closes the
        connection; from here on everything is inside TLS>
-C->S  AUTH <token>
-S->C  ACCEPTED
 C->S  TARGET_DIR <path>          then a normal session (sections 4 and 6)
 S->C  ACCEPTED <path>
 ```
 
 - The server announces only what it has: the `TLS` line — when the TLS library is available
-  and the identity is loaded, `MTLS` — when the keys file exists, `AUTH` — when a token
-  is set.
+  and the identity is loaded, `MTLS` — when the keys file exists.
 - `STARTTLS` is possible once per session and only before other commands. After `OK` the
   client sends `ClientHello`; the data sent before the handshake stayed in the open (the
   welcome message and the `STARTTLS` itself).
@@ -532,8 +519,6 @@ S->C  ACCEPTED <path>
 - The client does not know in advance whether the server needs its certificate: it always
   shows `id.crt` when the server requests it. Without an identity, a server with
   a keys file refuses the handshake.
-- `AUTH` is sent as the first message inside TLS, when the server has announced `AUTH`.
-  The token must not contain spaces or line breaks.
-- `require_tls` (or `BO_REQUIRE_TLS`) makes sense together with the token or the keys file:
-  then neither the token nor the certificate of the client is sent in the open. Without the
-  TLS library on the server and with TLS required the server does not start.
+- `require_tls` (or `BO_REQUIRE_TLS`) makes sense together with the keys file: then the
+  certificate of the client is not shown in the open. Without the TLS library on the server
+  and with TLS required the server does not start.

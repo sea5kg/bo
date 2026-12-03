@@ -247,7 +247,7 @@ bool checkClosed(RawClient &client, const std::string &message);
 
 // Writes config.yml into boHome: one workdir with the server 'base' (the server port, the
 // cache file next to the config). settings: the lines added to the server, for example
-// {"tls", "off"}, {"tls_fingerprint", "pin"}, {"auth_token", "..."}.
+// {"tls", "off"} or {"tls_fingerprint", "pin"}.
 // Returns the path of the file
 std::string writeTestConfig(
     const std::string &workdir, const std::string &targetDir, const std::string &boHome, int port = SERVER_PORT,

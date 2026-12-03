@@ -14,6 +14,9 @@
   with an empty keys file, `bo server --config-dir <dir>` points to another directory;
   without the file the server does not start. `BO_REQUIRE_TLS` takes precedence over
   `require_tls`; `test_bo_server` covers it (29 checks)
+- The token authentication is removed (`BO_AUTH_TOKEN` of the server, `auth_token` of the
+  client, the `AUTH` line of the welcome and the `AUTH` command): the machines are let in by
+  their public keys (`clients` of bo-server.yml, mTLS), nothing else
 
 ## [v0.1.1] - (2026 Dec 03)
 

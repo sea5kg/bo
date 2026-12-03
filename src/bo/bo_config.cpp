@@ -169,7 +169,6 @@ bool BoConfig::getServer(const std::string &workdir, const std::string &name, Se
   server.cache_path = scalarText(item->find("cache_path"), "");
   server.tls = scalarText(item->find("tls"), "auto");
   server.tls_fingerprint = toLower(trim(scalarText(item->find("tls_fingerprint"), "")));
-  server.auth_token = trim(scalarText(item->find("auth_token"), ""));
   return true;
 }
 

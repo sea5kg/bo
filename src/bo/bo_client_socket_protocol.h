@@ -13,7 +13,7 @@ enum class FileReply { Accepted, Skipped };
 // The client side of the protocol of bo (see docs/PROTOCOL.md).
 // Connection problems are fatal: fatal() is called.
 // The constructor connects, reads the welcome message and, when the server offers it,
-// switches the connection to TLS (checking the pinned fingerprint) and authenticates
+// switches the connection to TLS (checking the pinned fingerprint and the key of the server)
 class BoClientSocketProtocol {
 public:
   // homeDir: BO_HOME, for the identity of this machine (id.crt / id.key, shown to a server
@@ -55,7 +55,6 @@ public:
 private:
   std::string readReply(size_t maxSize);
   void startTls(const ServerConfig &server);
-  void authenticate(const ServerConfig &server);
 
   Socket m_socket;
   std::string m_welcome;
