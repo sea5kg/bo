@@ -49,6 +49,7 @@
 #include "bo_utils.h"
 
 #ifdef _WIN32
+#include <conio.h>
 #include <windows.h>
 #include <winsvc.h>
 #endif
@@ -221,6 +222,52 @@ void WINAPI serviceMain(DWORD argc, LPWSTR *argv) {
   reportStatus(SERVICE_STOPPED, NO_ERROR, 0);
 }
 
+bool endsWithText(const std::string &s, const std::string &suffix) {
+  return s.size() >= suffix.size() && s.compare(s.size() - suffix.size(), suffix.size(), suffix) == 0;
+}
+
+// Does the account need a password to be registered as a service? The system account and
+// the built-in service accounts do not
+bool needsPassword(const std::string &user) {
+  std::string s = toLower(trim(user));
+  return s != "system" && s != "localservice" && s != "networkservice" &&
+         !endsWithText(s, "\\localservice") && !endsWithText(s, "\\networkservice");
+}
+
+// The password of the account for the service manager: typed in the console, not echoed.
+// Returns false when it can not be asked for (the input is not a console)
+bool servicePassword(const std::string &user, std::wstring &password, std::string &error) {
+  password.clear();
+  DWORD consoleMode = 0;
+  if (GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &consoleMode) == 0) {
+    error = "The password of '" + user + "' is asked for when the service is installed: run bo in a console";
+    return false;
+  }
+  std::cout << "Password of '" << user << "' for the service manager (it keeps the password, bo does not): "
+            << std::flush;
+  for (;;) {
+    wint_t c = _getwch();
+    if (c == '\r' || c == '\n' || c == static_cast<wint_t>(WEOF)) {
+      break;
+    }
+    if (c == 0 || c == 0xE0) { // a special key: its code follows and is ignored
+      _getwch();
+    } else if (c == '\b') {
+      if (!password.empty()) {
+        password.pop_back();
+      }
+    } else if (c == 0x03) { // Ctrl+C
+      std::cout << "\n";
+      error = "Interrupted";
+      return false;
+    } else if (c >= 0x20) {
+      password += static_cast<wchar_t>(c);
+    }
+  }
+  std::cout << "\n";
+  return true;
+}
+
 std::string stateName(DWORD state) {
   switch (state) {
   case SERVICE_STOPPED:
@@ -276,6 +323,13 @@ bool winServiceInstall(const WinServiceOptions &options, std::string &error) {
   }
   std::string commandLine = "\"" + executable + "\" win-service run --name \"" + options.name + "\" --config-dir \"" +
                             configDir.u8string() + "\" --bo-home \"" + homeDir.u8string() + "\"";
+  // the account of the service: LocalSystem ("system") or the given account with its password
+  bool systemAccount = toLower(trim(options.user)) == "system";
+  std::wstring account = systemAccount ? std::wstring() : utf8ToWide(trim(options.user));
+  std::wstring password;
+  if (!systemAccount && needsPassword(options.user) && !servicePassword(options.user, password, error)) {
+    return false;
+  }
   std::wstring name = utf8ToWide(options.name);
   SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
   if (scm == nullptr) {
@@ -285,12 +339,18 @@ bool winServiceInstall(const WinServiceOptions &options, std::string &error) {
   SC_HANDLE service = CreateServiceW(
       scm, name.c_str(), L"bo server", SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
       options.startup == "manual" ? SERVICE_DEMAND_START : SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
-      utf8ToWide(commandLine).c_str(), nullptr, nullptr, nullptr, nullptr, nullptr
+      utf8ToWide(commandLine).c_str(), nullptr, nullptr, systemAccount ? nullptr : account.c_str(),
+      password.empty() ? nullptr : password.c_str(), nullptr
   );
   if (service == nullptr) {
-    error = GetLastError() == ERROR_SERVICE_EXISTS ? "The service '" + options.name +
-                                                           "' already exists: 'bo win-service uninstall' removes it"
-                                                   : scmError("CreateService");
+    DWORD code = GetLastError();
+    error = code == ERROR_SERVICE_EXISTS
+                ? "The service '" + options.name + "' already exists: 'bo win-service uninstall' removes it"
+                : scmError("CreateService");
+    if (code == ERROR_LOGON_FAILURE || code == ERROR_NO_SUCH_USER || code == ERROR_ACCOUNT_DISABLED ||
+        code == ERROR_PASSWORD_EXPIRED) {
+      error += " (the account '" + options.user + "' or its password)";
+    }
     closeServiceHandles(nullptr, scm);
     return false;
   }
@@ -423,6 +483,7 @@ bool winServiceQuery(const std::string &name, WinServiceStatus &status, std::str
     auto config = reinterpret_cast<LPQUERY_SERVICE_CONFIGW>(buffer.data());
     if (QueryServiceConfigW(service, config, bytes, &bytes)) {
       result.startup = config->dwStartType == SERVICE_AUTO_START ? "auto" : "manual";
+      result.account = config->lpServiceStartName != nullptr ? wideToUtf8(config->lpServiceStartName) : "LocalSystem";
       result.commandLine = config->lpBinaryPathName != nullptr ? wideToUtf8(config->lpBinaryPathName) : "";
     }
   } else {

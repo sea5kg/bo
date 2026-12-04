@@ -53,6 +53,12 @@ struct WinServiceOptions {
   std::string configDir;          // --config-dir: the directory with bo-server.yml
   std::string homeDir;            // --bo-home: BO_HOME of the server (id.key, id.crt, id.pub)
   std::string startup = "auto";   // --startup: auto | manual
+  // --user: the account the service runs under. "system": LocalSystem. Or an account
+  // ("DOMAIN\\name", ".\\name", "name@domain"): then the service gets the environment of that
+  // user. An account needs its password to be registered as a service: it is asked for in
+  // the console when the service is installed (not echoed); the service manager keeps it,
+  // bo does not
+  std::string user;
 };
 
 bool winServiceSupported();
@@ -71,6 +77,7 @@ struct WinServiceStatus {
   std::string state;       // stopped, starting, running, stopping, ...
   unsigned long pid = 0;   // the process of the service (when it runs)
   std::string startup;     // auto, manual
+  std::string account;     // the account the service runs under (LocalSystem, DOMAIN\user, ...)
   std::string commandLine; // how the service manager starts it
 };
 

@@ -13,6 +13,10 @@
 - Without the TLS library neither the server (exit code 31) nor the client (exit code 12) starts
 - The test of the corrupted upload uses a scripted server of the test: inside TLS an upload can
   not be corrupted on the way
+- `bo win-service install --user system|<name>` is mandatory: `system` is LocalSystem, an
+  account (`DOMAIN\name`, `.\name`, `name@domain`) makes the service run with the environment
+  of that user; the password of the account is asked for in the console when the service is
+  installed (not echoed), the service manager keeps it. `status` shows the account
 - The server starts the thread of a connection again when it has not started in 5 seconds:
   under Wine about once in 50 process starts the first created thread never ran, and the
   client waited for the handshake until its timeout. On Linux and Windows threads start at

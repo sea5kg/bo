@@ -147,8 +147,8 @@ void printHelp() {
                "    'bo server' - start server: the settings are read from bo-server.yml in the current directory\n"
                "    'bo server --config-dir <dir>' - the directory with bo-server.yml\n"
                "    'bo server init [--config-dir <dir>]' - create the default bo-server.yml and auth_keys\n"
-               "    'bo win-service install --config-dir <dir> [--name <name>] [--startup auto|manual]' - the server as "
-               "a windows service (as administrator)\n"
+               "    'bo win-service install --user system|<name> --config-dir <dir> [--name <name>] [--startup "
+               "auto|manual]' - the server as a windows service (as administrator)\n"
                "    'bo win-service uninstall|start|stop|restart|status' - the windows service\n"
                "    'bo win-service log [-n <lines>]' - the last lines of the log of the windows service\n\n";
 }
@@ -188,12 +188,22 @@ int runWinServiceCommand(const std::string &homeDir, const ArgsParser &args) {
   if (options.startup.empty()) {
     options.startup = "auto";
   }
+  options.user = args.optionValue("--user");
   std::string error;
   if (action == "install") {
     if (options.configDir.empty()) {
       bo::fatal(
         80,
         "'bo win-service install' needs --config-dir <dir>: the directory with bo-server.yml (made by 'bo server init')"
+      );
+    }
+    if (bo::trim(options.user).empty()) {
+      std::string currentUser = bo::trim(bo::envVar("USERDOMAIN") + "\\" + bo::envVar("USERNAME"));
+      bo::fatal(
+        80,
+        "'bo win-service install' needs --user system|<name>: the account the service runs under. 'system' is "
+        "LocalSystem; or an account like DOMAIN\\name, then the service gets the environment of that user" +
+            (currentUser.empty() ? std::string() : " (the current user is " + currentUser + ")")
       );
     }
     if (options.startup != "auto" && options.startup != "manual") {
@@ -211,6 +221,9 @@ int runWinServiceCommand(const std::string &homeDir, const ArgsParser &args) {
       bo::fatal(80, error);
     }
     std::cout << "The service '" << options.name << "' is registered (startup " << options.startup << ")\n"
+              << "  Account:  "
+              << (bo::toLower(bo::trim(options.user)) == "system" ? std::string("LocalSystem") : bo::trim(options.user))
+              << "\n"
               << "  Settings: " << settings.configPath << "\n"
               << "  Identity: " << options.homeDir << "\n"
               << "  Log:      " << settings.configDir << "\\bo-server.log\n"
@@ -286,6 +299,7 @@ int runWinServiceCommand(const std::string &homeDir, const ArgsParser &args) {
       std::cout << "Service: " << options.name << "\n"
                 << "State:   " << status.state << (status.pid != 0 ? " (pid " + std::to_string(status.pid) + ")" : "")
                 << "\n"
+                << "Account:  " << status.account << "\n"
                 << "Startup: " << status.startup << "\n"
                 << "Command: " << status.commandLine << "\n";
       std::string configDir = bo::configDirOfCommandLine(status.commandLine);
@@ -297,8 +311,8 @@ int runWinServiceCommand(const std::string &homeDir, const ArgsParser &args) {
     return 0;
   }
   std::cout << "Usage:\n"
-               "    'bo win-service install --config-dir <dir> [--name <name>] [--startup auto|manual] "
-               "[--bo-home <dir>]'\n"
+               "    'bo win-service install --user system|<name> --config-dir <dir> [--name <name>] [--startup "
+               "auto|manual] [--bo-home <dir>]'\n"
                "    'bo win-service uninstall|start|stop|restart|status'\n"
                "    'bo win-service log [-n <lines>]'\n";
   return action.empty() ? 1 : 3;
