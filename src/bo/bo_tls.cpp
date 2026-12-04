@@ -557,6 +557,119 @@ bool Tls::publicKeyReport(const std::string &homeDir, std::string &report, std::
   return true;
 }
 
+// a self-signed certificate for the key (valid for 10 years, CN = bo); nullptr when it fails
+X509 *newSelfSignedCertificate(EVP_PKEY *pkey) {
+  X509 *cert = g_X509_new();
+  if (cert == nullptr) {
+    return nullptr;
+  }
+  long serial = static_cast<long>(std::time(nullptr)) * 1000 + (std::clock() % 1000);
+  g_X509_set_version(cert, 2);
+  g_ASN1_INTEGER_set(g_X509_get_serialNumber(cert), serial);
+  g_X509_gmtime_adj(g_X509_getm_notBefore(cert), 0);
+  g_X509_gmtime_adj(g_X509_getm_notAfter(cert), 10L * 365 * 24 * 60 * 60);
+  X509_NAME *name = g_X509_get_subject_name(cert);
+  const unsigned char *commonName = reinterpret_cast<const unsigned char *>("bo");
+  if (
+    g_X509_set_pubkey(cert, pkey) != 1 ||
+    g_X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, commonName, -1, -1, 0) != 1 ||
+    g_X509_set_issuer_name(cert, name) != 1 || g_X509_sign(cert, pkey, g_EVP_sha256()) <= 0
+  ) {
+    g_X509_free(cert);
+    return nullptr;
+  }
+  return cert;
+}
+
+// the private key of the file (PEM "PRIVATE KEY"); nullptr with the error
+EVP_PKEY *loadPrivateKeyFile(const std::string &keyPath, std::string &error) {
+  std::string pem;
+  BIO *bio = nullptr;
+  EVP_PKEY *key = fileBio(keyPath, pem, bio) ? g_PEM_read_bio_PrivateKey(bio, nullptr, nullptr, nullptr) : nullptr;
+  if (bio != nullptr) {
+    g_BIO_free(bio);
+  }
+  if (key == nullptr) {
+    error = "Could not read the private key " + keyPath + ": " + lastErrorText();
+  }
+  return key;
+}
+
+bool Tls::ensurePublicKey(const std::string &keyPath, const std::string &pubPath, std::string &error) {
+  if (!loadOnce(error)) {
+    return false;
+  }
+  EVP_PKEY *key = loadPrivateKeyFile(keyPath, error);
+  if (key == nullptr) {
+    return false;
+  }
+  std::string hash = publicKeyHashOfKey(key);
+  bool ok = true;
+  if (isFile(pubPath)) {
+    std::string published;
+    std::string ofFile;
+    readFile(pubPath, published);
+    if (!publicKeyHashOfPem(published, ofFile) || ofFile != hash) {
+      error = "The public key " + pubPath + " does not belong to the private key " + keyPath;
+      ok = false;
+    }
+  } else {
+    FILE *f = openFile(pubPath, "wb");
+    ok = f != nullptr;
+    if (ok) {
+      ok = g_PEM_write_PUBKEY(f, key) == 1;
+      std::fclose(f);
+    }
+    if (!ok) {
+      error = "Could not write the public key " + pubPath;
+    }
+  }
+  g_EVP_PKEY_free(key);
+  return ok;
+}
+
+bool Tls::ensureCertificate(const std::string &keyPath, const std::string &certPath, std::string &error) {
+  if (!loadOnce(error)) {
+    return false;
+  }
+  EVP_PKEY *key = loadPrivateKeyFile(keyPath, error);
+  if (key == nullptr) {
+    return false;
+  }
+  std::string hash = publicKeyHashOfKey(key);
+  bool ok = true;
+  if (isFile(certPath)) {
+    std::string published;
+    std::string ofCert;
+    readFile(certPath, published);
+    if (!publicKeyHashOfPem(published, ofCert) || ofCert != hash) {
+      error = "The certificate " + certPath + " does not belong to the private key " + keyPath;
+      ok = false;
+    }
+  } else {
+    X509 *cert = newSelfSignedCertificate(key);
+    ok = cert != nullptr;
+    if (ok) {
+      FILE *f = openFile(certPath, "wb");
+      ok = f != nullptr;
+      if (ok) {
+        ok = g_PEM_write_X509(f, cert) == 1;
+        std::fclose(f);
+      }
+      if (!ok) {
+        error = "Could not write the certificate " + certPath;
+      }
+    } else {
+      error = "Could not make a certificate for the key " + keyPath + ": " + lastErrorText();
+    }
+    if (cert != nullptr) {
+      g_X509_free(cert);
+    }
+  }
+  g_EVP_PKEY_free(key);
+  return ok;
+}
+
 bool Tls::certificateFingerprint(const std::string &certPath, std::string &fingerprint, std::string &error) {
   if (!loadOnce(error)) {
     return false;
@@ -601,27 +714,33 @@ bool writePublicKeyFile(const std::string &pubPath, X509 *cert) {
 }
 
 bool Tls::ensureIdentity(const std::string &homeDir, std::string &error) {
+  Identity identity = Identity::inDirectory(homeDir);
+  return ensureKeyFiles(identity.keyPath, identity.certPath, identity.pubPath, error);
+}
+
+bool Tls::ensureKeyFiles(
+  const std::string &keyPath, const std::string &certPath, const std::string &pubPath, std::string &error
+) {
   if (!loadOnce(error)) {
     return false; // the files of an existing identity are read with the library too
   }
-  Identity identity = Identity::inDirectory(homeDir);
-  if (isFile(identity.keyPath) && isFile(identity.certPath)) {
-    if (isFile(identity.pubPath)) {
+  if (isFile(keyPath) && isFile(certPath)) {
+    if (isFile(pubPath)) {
       return true;
     }
     // the public key file was lost: it is the same key as in the certificate
     std::string pem;
     BIO *bio = nullptr;
-    X509 *cert = fileBio(identity.certPath, pem, bio) ? g_PEM_read_bio_X509(bio, nullptr, nullptr, nullptr) : nullptr;
+    X509 *cert = fileBio(certPath, pem, bio) ? g_PEM_read_bio_X509(bio, nullptr, nullptr, nullptr) : nullptr;
     if (bio != nullptr) {
       g_BIO_free(bio);
     }
-    bool ok = cert != nullptr && writePublicKeyFile(identity.pubPath, cert);
+    bool ok = cert != nullptr && writePublicKeyFile(pubPath, cert);
     if (cert != nullptr) {
       g_X509_free(cert);
     }
     if (!ok) {
-      error = "Could not restore " + identity.pubPath;
+      error = "Could not restore " + pubPath;
     }
     return ok;
   }
@@ -643,33 +762,19 @@ bool Tls::ensureIdentity(const std::string &homeDir, std::string &error) {
   }
   g_EVP_PKEY_CTX_free(pctx);
 
-  X509 *cert = g_X509_new();
+  X509 *cert = newSelfSignedCertificate(pkey);
   bool ok = cert != nullptr;
   if (ok) {
-    long serial = static_cast<long>(std::time(nullptr)) * 1000 + (std::clock() % 1000);
-    g_X509_set_version(cert, 2);
-    g_ASN1_INTEGER_set(g_X509_get_serialNumber(cert), serial);
-    g_X509_gmtime_adj(g_X509_getm_notBefore(cert), 0);
-    g_X509_gmtime_adj(g_X509_getm_notAfter(cert), 10L * 365 * 24 * 60 * 60);
-    ok = g_X509_set_pubkey(cert, pkey) == 1;
-  }
-  if (ok) {
-    X509_NAME *name = g_X509_get_subject_name(cert);
-    const unsigned char *commonName = reinterpret_cast<const unsigned char *>("bo");
-    ok = g_X509_NAME_add_entry_by_txt(name, "CN", MBSTRING_ASC, commonName, -1, -1, 0) == 1 &&
-         g_X509_set_issuer_name(cert, name) == 1 && g_X509_sign(cert, pkey, g_EVP_sha256()) > 0;
-  }
-  if (ok) {
-    FILE *f = openFile(identity.keyPath, "wb");
+    FILE *f = openFile(keyPath, "wb");
     ok = f != nullptr;
     if (ok) {
       ok = g_PEM_write_PrivateKey(f, pkey, nullptr, nullptr, 0, nullptr, nullptr) == 1;
       std::fclose(f);
-      setFileMode(identity.keyPath, 0600);
+      setFileMode(keyPath, 0600);
     }
   }
   if (ok) {
-    FILE *f = openFile(identity.certPath, "wb");
+    FILE *f = openFile(certPath, "wb");
     ok = f != nullptr;
     if (ok) {
       ok = g_PEM_write_X509(f, cert) == 1;
@@ -677,17 +782,17 @@ bool Tls::ensureIdentity(const std::string &homeDir, std::string &error) {
     }
   }
   if (ok) {
-    ok = writePublicKeyFile(identity.pubPath, cert);
+    ok = writePublicKeyFile(pubPath, cert);
   }
   if (cert != nullptr) {
     g_X509_free(cert);
   }
   g_EVP_PKEY_free(pkey);
   if (!ok) {
-    error = "Could not create the identity " + identity.keyPath + ": " + lastErrorText();
-    removeFile(identity.keyPath);
-    removeFile(identity.certPath);
-    removeFile(identity.pubPath);
+    error = "Could not create the keys " + keyPath + ": " + lastErrorText();
+    removeFile(keyPath);
+    removeFile(certPath);
+    removeFile(pubPath);
     return false;
   }
   return true;

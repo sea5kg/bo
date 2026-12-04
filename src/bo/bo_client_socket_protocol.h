@@ -53,7 +53,7 @@ enum class FileReply { Accepted, Skipped };
 class BoClientSocketProtocol {
 public:
   // homeDir: BO_HOME, for the identity of this machine (id.crt / id.key: the server only
-  // accepts a machine whose key is in its keys file) and for known_hosts.
+  // accepts a machine whose key is in its clients directories) and for known_hosts.
   // timeoutSec: the send/receive inactivity timeout (<= 0: no timeout)
   BoClientSocketProtocol(const ServerConfig &server, const std::string &homeDir, int timeoutSec);
   ~BoClientSocketProtocol();

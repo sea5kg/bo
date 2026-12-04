@@ -8,7 +8,7 @@
 //   - actions: UPDATE (new and existing file, file mode), DELETE, zero-size file
 //   - files the server can not write are skipped; paths with non-ascii letters
 //   - file upload with a wrong md5 or cut short: nothing is left on the server
-// The remote commands are in test_bo_protocol_commands.cpp, TLS and the keys file in
+// The remote commands are in test_bo_protocol_commands.cpp, TLS and the keys of the server in
 // test_bo_protocol_tls.cpp.
 //
 // The test detects whether the server runs on windows (for example a windows binary under
@@ -55,10 +55,10 @@ void testWelcomeAndParams(ProtocolState &state) {
   check(client.tlsEstablished && lines == expected, "welcome message inside TLS: " + pythonListRepr(lines));
   std::string certificateError;
   std::string ofFile;
-  Tls::certificateFingerprint(pathJoin(state.serverHome, "id.crt"), ofFile, certificateError);
+  Tls::certificateFingerprint(pathJoin(state.serverWorkDir, "server.crt"), ofFile, certificateError);
   bool shown = client.socket().peerFingerprint(state.fingerprint) && !state.fingerprint.empty();
   check(shown && state.fingerprint == ofFile,
-        "the certificate of the server (BO_HOME/id.crt) is shown in the handshake");
+        "the certificate of the server (server.crt in its config directory) is shown in the handshake");
   checkReply(client.cmd("TARGET_DIR", state.targetDir), "ACCEPTED " + state.targetDir, "TARGET_DIR echo");
   checkReply(client.cmd("SUB_DIR", "sub"), "ACCEPTED sub", "SUB_DIR echo");
   checkReply(client.cmd("SUB_DIR"), "ACCEPTED ", "SUB_DIR without value: 'ACCEPTED ' + space");

@@ -1,10 +1,16 @@
 // The settings of the server: bo-server.yml ('bo server init' creates the default one,
 // 'bo server --config-dir <dir>' tells where it is). Covered:
 //   - without bo-server.yml the server does not start and says where to get it
-//   - 'bo server init': the default file with an empty keys file; an existing one is kept
-//   - port and clients of the file; a relative path of the keys file
-//   - the keys file decides who may connect (the connection is TLS, the client has to be
-//     one of its machines); 'require_tls' of the old settings is ignored with a warning
+//   - 'bo server init': the default file, an empty directory for the keys of the machines and
+//     the keys of the server (server.key, server.crt, server.pub); an existing file is kept
+//   - port and 'clients' (the list of the directories with the keys of the machines) of the
+//     settings: relative paths, several directories, one file per machine, a file in the list
+//   - the keys decide who may connect (the connection is TLS, the client has to be one of
+//     the machines); 'require_tls' of the old settings is ignored with a warning
+//   - the keys of the server itself: server.key, server.crt, server.pub in its directory (made
+//     when missing; id.key of the first v0.2.0 builds is not used — a warning tells how to keep
+//     it), 'server-key-private' (the certificate and the public key are made from the key),
+//     'server-key-public'
 //   - an invalid file: the server does not start and says what is wrong
 //   - the server stops on SIGTERM properly (what the windows service asks for too)
 //   - 'bo win-service': the log, and on other systems the answers that need no service manager
@@ -43,6 +49,37 @@ RunResult serverExitsAtOnce(const std::string &dir, const std::vector<std::strin
   return runBo(args, dir, "", 20);
 }
 
+// the keys of the server in the directory: server.key, server.crt, server.pub
+bool hasServerKeys(const std::string &dir) {
+  return isFile(pathJoin(dir, "server.key")) && isFile(pathJoin(dir, "server.crt")) &&
+         isFile(pathJoin(dir, "server.pub"));
+}
+
+// renames the files of the keys of the server: <prefix>key, <prefix>crt, <prefix>pub — for
+// example "server." into "id."
+void renameServerKeys(const std::string &dir, const std::string &from, const std::string &to) {
+  std::string error;
+  for (const char *ext : {"key", "crt", "pub"}) {
+    replaceFile(pathJoin(dir, from + ext), pathJoin(dir, to + ext), error);
+  }
+}
+
+// the last lines of the output of the server, one string; a windows server prints the
+// path with backslashes — they are made '/'
+std::string joinedTail(TestServer &server) {
+  std::string output;
+  for (const std::string &line : server.outputTail(50)) {
+    output += line;
+  }
+  for (char &c : output) {
+    if (c == '\\') {
+      c = '/';
+    }
+  }
+  return output;
+}
+
+
 // ---------------------------------------------------------------------
 // without the settings the server does not start
 
@@ -67,42 +104,62 @@ void testInit() {
   std::string dir = scenarioDir("init");
   RunResult result = runBo({"server", "init"}, dir);
   std::string configPath = pathJoin(dir, "bo-server.yml");
-  std::string keysPath = pathJoin(dir, "auth_keys");
-  bool created = result.exitCode == 0 && isFile(configPath) && isFile(keysPath);
-  check(created, "'bo server init': creates bo-server.yml and auth_keys (exit " + std::to_string(result.exitCode) +
-                    ")");
+  std::string clientsDir = pathJoin(dir, "clients");
+  bool created = result.exitCode == 0 && isFile(configPath) && isDir(clientsDir);
+  check(created, "'bo server init': creates bo-server.yml and the directory clients (exit " +
+                    std::to_string(result.exitCode) + ")");
+  check(hasServerKeys(dir), "'bo server init': creates the keys of the server (server.key, server.crt, server.pub)");
   ServerSettings settings;
   std::string error;
-  bool loaded =
-      loadServerSettings(dir, settings, error) && settings.port == 4319 && settings.clientsPath == keysPath;
-  check(loaded, "the default settings: port 4319, clients ./auth_keys" + (loaded ? "" : ": " + error));
-  std::string keys;
-  check(readFile(keysPath, keys) && keys.empty(), "the default keys file is empty: nobody may connect yet");
+  bool loaded = loadServerSettings(dir, settings, error) && settings.port == 4319 &&
+                settings.clients == std::vector<std::string>{clientsDir};
+  check(loaded, "the default settings: port 4319, clients: ./clients" + (loaded ? "" : ": " + error));
+  check(listDir(clientsDir).empty(), "the default clients directory is empty: nobody may connect yet");
+  unsigned int mode = 0;
+  check(fileMode(pathJoin(dir, "server.key"), mode) && mode == 0600,
+        "the private key of the server is readable by the owner only (mode " + std::to_string(mode) + ")");
   std::string config;
-  bool shown = readFile(configPath, config) && contains(result.output, configPath) && contains(result.output, keysPath);
-  check(shown, "'bo server init' prints the created files");
+  bool shown = readFile(configPath, config) && contains(result.output, configPath) &&
+               contains(result.output, clientsDir) && contains(result.output, pathJoin(dir, "server.key")) &&
+               contains(result.output, pathJoin(dir, "server.pub"));
+  check(shown, "'bo server init' prints what it created");
+  // the server uses these keys
+  std::string fingerprint;
+  Tls::certificateFingerprint(pathJoin(dir, "server.crt"), fingerprint, error);
+  TestServer server;
+  if (checkStarted(server, dir, "the server starts in the directory made by 'bo server init'")) {
+    check(contains(joinedTail(server), "certificate sha256 " + fingerprint),
+          "the server uses the keys made by 'bo server init'");
+  }
 }
 
 void testInitExisting() {
   std::string dir = scenarioDir("init_existing");
-  RunResult result = runBo({"server", "init"}, dir);
+  runBo({"server", "init"}, dir);
   std::string configPath = pathJoin(dir, "bo-server.yml");
   std::string before = "port: 4321\n";
   writeFile(configPath, before);
-  result = runBo({"server", "init"}, dir);
+  for (const char *ext : {"key", "crt", "pub"}) { // the keys are lost
+    removeFile(pathJoin(dir, std::string("server.") + ext));
+  }
+  RunResult result = runBo({"server", "init"}, dir);
   std::string after;
   bool kept = result.exitCode == 24 && readFile(configPath, after) && after == before &&
               contains(result.output, "already exists");
-  check(kept, "'bo server init' with an existing bo-server.yml: nothing is changed, exit code 24");
+  check(kept, "'bo server init' with an existing bo-server.yml: it is not changed, exit code 24");
+  check(hasServerKeys(dir) && contains(result.output, pathJoin(dir, "server.key")) &&
+            !contains(result.output, "Created " + configPath),
+        "'bo server init' with an existing bo-server.yml: the missing keys of the server are made");
 }
 
 void testInitOtherDir() {
   std::string dir = scenarioDir("init_other_dir");
   std::string other = pathJoin(dir, "new/nested");
   RunResult result = runBo({"server", "init", "--config-dir", other}, dir);
-  bool created =
-      result.exitCode == 0 && isFile(pathJoin(other, "bo-server.yml")) && isFile(pathJoin(other, "auth_keys"));
-  check(created, "'bo server init --config-dir <dir>': creates the directory with the files");
+  bool created = result.exitCode == 0 && isFile(pathJoin(other, "bo-server.yml")) &&
+                 isDir(pathJoin(other, "clients")) && hasServerKeys(other);
+  check(created, "'bo server init --config-dir <dir>': the settings, the clients directory and the keys of the server"
+                 " are created there");
 }
 
 // ---------------------------------------------------------------------
@@ -111,7 +168,7 @@ void testInitOtherDir() {
 void testDefaultSettings() {
   std::string dir = scenarioDir("default_settings");
   makeDirs(dir);
-  runBo({"server", "init"}, dir); // the keys file is empty until the keys are added by hand
+  runBo({"server", "init"}, dir); // the clients directory is empty until the keys are put there
   TestServer server;
   if (!checkStarted(server, dir, "the server starts with the default settings")) {
     return;
@@ -119,7 +176,7 @@ void testDefaultSettings() {
   {
     RawClient client;
     check(startsWith(client.welcome, "FAILED the public key of this client is not in the keys file"),
-          "with the default settings nobody may connect: the keys file is empty, the client is refused");
+          "with the default settings nobody may connect: there are no keys, the client is refused");
   }
   std::string output;
   for (const std::string &line : server.outputTail(50)) {
@@ -130,14 +187,73 @@ void testDefaultSettings() {
       c = '/';
     }
   }
-  check(contains(output, "nobody is accepted") && contains(output, pathJoin(dir, "auth_keys")),
-        "the log of the server tells that the keys file is empty and where it is");
+  check(contains(output, "nobody is accepted") && contains(output, pathJoin(dir, "clients")),
+        "the log of the server tells that there are no keys and where they have to be put");
   std::string publicKey;
   readFile(testIdentity().pubPath, publicKey);
-  writeFile(pathJoin(dir, "auth_keys"), publicKey);
+  writeFile(pathJoin(pathJoin(dir, "clients"), "test-machine.pub"), publicKey);
   RawClient accepted;
   check(accepted.tlsEstablished && startsWith(accepted.welcome, "Welcome to bo server"),
-        "a key added to the keys file while the server runs lets the machine in at once");
+        "a key file put into the clients directory while the server runs lets the machine in at once");
+}
+
+// ---------------------------------------------------------------------
+// 'bo server init' and the keys of the settings
+
+void testInitServerKey() {
+  std::string dir = scenarioDir("init_server_key");
+  makeDirs(dir);
+  std::string keysDir = pathJoin(dir, "mykeys");
+  makeDirs(keysDir);
+  std::string error;
+  Tls::ensureIdentity(keysDir, error); // its id.key is taken as the key of the server
+  removeFile(pathJoin(keysDir, "id.crt"));
+  std::string configPath = pathJoin(dir, "bo-server.yml");
+  std::string header = "port: " + std::to_string(SERVER_PORT) + "\n";
+  writeFile(configPath, header + "server-key-private: mykeys/id.key\nserver-key-public: mykeys/server.pub\n");
+  RunResult result = runBo({"server", "init"}, dir);
+  bool made = result.exitCode == 24 && isFile(pathJoin(keysDir, "id.crt")) && isFile(pathJoin(keysDir, "server.pub")) &&
+              contains(result.output, pathJoin(keysDir, "server.pub")) &&
+              contains(result.output, pathJoin(keysDir, "id.crt"));
+  check(made,
+        "'bo server init' with 'server-key-private': the certificate and the public key of the key are made");
+  // the private key of the settings is not there: nothing is made
+  writeFile(configPath, header + "server-key-private: mykeys/missing.key\n");
+  removeFile(pathJoin(keysDir, "id.crt"));
+  result = runBo({"server", "init"}, dir);
+  check(result.exitCode == 24 && contains(result.output, "The private key of the server is not found") &&
+            !isFile(pathJoin(keysDir, "id.crt")),
+        "'bo server init' with a 'server-key-private' that is not there: exit code 24, no key is made");
+}
+
+// ---------------------------------------------------------------------
+// id.key of the first v0.2.0 builds in the config directory
+
+void testOldIdentity() {
+  std::string dir = scenarioDir("old_identity");
+  runBo({"server", "init"}, dir);
+  std::string publicKey;
+  readFile(testIdentity().pubPath, publicKey);
+  writeFile(pathJoin(pathJoin(dir, "clients"), "test-machine.pub"), publicKey); // the raw client may connect
+  renameServerKeys(dir, "server.", "id.");
+  RunResult init = runBo({"server", "init"}, dir);
+  check(init.exitCode == 24 && contains(init.output, "WARNING") && contains(init.output, "rename id.key") &&
+            hasServerKeys(dir),
+        "'bo server init' with id.key of the old build in the directory: a new key is made, the warning says how to"
+        " keep the old one");
+  // the server tells it in its log and works with the new key
+  for (const char *ext : {"key", "crt", "pub"}) {
+    removeFile(pathJoin(dir, std::string("server.") + ext));
+  }
+  TestServer server;
+  if (checkStarted(server, dir, "the server starts with id.key of the old build in its directory")) {
+    std::string output = joinedTail(server);
+    check(contains(output, "WARNING") && contains(output, "rename id.key") && hasServerKeys(dir),
+          "the log of the server says that id.key is not used any more and a new key is made");
+    RawClient client;
+    check(client.tlsEstablished && startsWith(client.welcome, "Welcome to bo server"),
+          "the server works with the new key");
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -176,42 +292,82 @@ void testConfigDir() {
 }
 
 // ---------------------------------------------------------------------
-// the keys file: who may connect
+// the keys of the server: who may connect
 
-void testClientsFile() {
-  std::string dir = scenarioDir("clients_file");
+void testClientsDirs() {
+  std::string dir = scenarioDir("clients_dirs");
   makeDirs(dir);
-  std::string keysFile = pathJoin(dir, "keys/clients.txt");
-  writeFile(pathJoin(dir, "bo-server.yml"), "port: " + std::to_string(SERVER_PORT) + "\nclients: keys/clients.txt\n");
-  writeFile(keysFile, "# the keys come here\n");
-  {
-    // a relative path is relative to the directory of the settings: the file is found there
-    TestServer server;
-    if (!checkStarted(server, dir, "a relative 'clients' path: the server starts")) {
-      return;
-    }
-    RawClient client;
-    check(startsWith(client.welcome, "FAILED the public key of this client"),
-          "a relative 'clients' path: the keys file next to the settings is used (it is empty: nobody may connect)");
-    std::string publicKey;
-    readFile(testIdentity().pubPath, publicKey);
-    writeFile(keysFile, publicKey);
-    RawClient accepted;
-    check(accepted.tlsEstablished && startsWith(accepted.welcome, "Welcome to bo server"),
-          "a relative 'clients' path: a key put into the file lets the machine in at once");
-  }
+  std::string first = pathJoin(dir, "keys/first");
+  std::string second = pathJoin(dir, "keys/second");
+  std::string publicKey;
+  readFile(testIdentity().pubPath, publicKey);
+  // two directories with relative paths: the first one is empty, the second one does not exist
+  makeDirs(first);
   writeFile(pathJoin(dir, "bo-server.yml"),
-            "port: " + std::to_string(SERVER_PORT) + "\nclients: " + yamlQuote(pathJoin(dir, "no-such-file")) + "\n");
+            "port: " + std::to_string(SERVER_PORT) + "\nclients:\n  - keys/first\n  - keys/second\n");
   {
-    // a missing keys file: nobody
     TestServer server;
-    if (!checkStarted(server, dir, "a missing keys file: the server starts")) {
+    if (!checkStarted(server, dir, "two clients directories with relative paths: the server starts")) {
       return;
     }
     RawClient client;
     check(startsWith(client.welcome, "FAILED the public key of this client"),
-          "a missing keys file: nobody may connect");
+          "a clients directory that is empty and one that is missing: nobody may connect");
   }
+  writeFile(pathJoin(first, "machine.pub"), publicKey);
+  {
+    TestServer server;
+    if (!checkStarted(server, dir, "the server starts")) {
+      return;
+    }
+    RawClient client;
+    check(client.tlsEstablished && startsWith(client.welcome, "Welcome to bo server"),
+          "a key file put into the first directory lets the machine in");
+  }
+  removeRecursively(first);
+  makeDirs(second);
+  writeFile(pathJoin(second, "machine.pub"), publicKey);
+  {
+    TestServer server;
+    if (!checkStarted(server, dir, "the server starts")) {
+      return;
+    }
+    RawClient client;
+    check(client.tlsEstablished && startsWith(client.welcome, "Welcome to bo server"),
+          "a key file in the second directory of the list lets the machine in");
+    removeRecursively(second);
+    RawClient refused;
+    check(startsWith(refused.welcome, "FAILED the public key of this client"),
+          "a clients directory that disappears: nobody may connect");
+  }
+}
+
+void testClientsOneFile() {
+  // a file in the list (instead of a directory) is read as one keys file — with several keys
+  std::string dir = scenarioDir("clients_one_file");
+  makeDirs(dir);
+  writeFile(pathJoin(dir, "bo-server.yml"), "port: " + std::to_string(SERVER_PORT) + "\nclients: ./auth_keys\n");
+  std::string publicKey;
+  std::string otherKey;
+  readFile(testIdentity().pubPath, publicKey);
+  std::string identities = pathJoin(dir, "identities");
+  makeDirs(pathJoin(identities, "other"));
+  std::string error;
+  Tls::ensureIdentity(pathJoin(identities, "other"), error);
+  readFile(pathJoin(pathJoin(identities, "other"), "id.pub"), otherKey);
+  writeFile(pathJoin(dir, "auth_keys"), "# two machines in one file\n" + otherKey + publicKey);
+  TestServer server;
+  if (!checkStarted(server, dir, "'clients: <file>' without a list: the server starts")) {
+    return;
+  }
+  {
+    RawClient client(SERVER_PORT, pathJoin(identities, "other"));
+    check(client.tlsEstablished && startsWith(client.welcome, "Welcome to bo server"),
+          "'clients: <file>': the file is read, with all its keys");
+  }
+  RawClient raw;
+  check(raw.tlsEstablished && startsWith(raw.welcome, "Welcome to bo server"),
+        "'clients: <file>': the second key of the file lets its machine in too");
 }
 
 void testClientsKey() {
@@ -229,16 +385,16 @@ void testClientsKey() {
   }
   std::string publicKey;
   readFile(pathJoin(knownDir, "id.pub"), publicKey);
-  writeFile(pathJoin(dir, "auth_keys"), "# the machine of the test\n" + publicKey);
+  writeFile(pathJoin(pathJoin(dir, "clients"), "known-machine.pub"), "# the machine of the test\n" + publicKey);
   writeFile(pathJoin(dir, "bo-server.yml"), "port: " + std::to_string(SERVER_PORT) + "\n");
   TestServer server;
-  if (!checkStarted(server, dir, "the server starts with a key in auth_keys")) {
+  if (!checkStarted(server, dir, "the server starts with a key file in the clients directory")) {
     return;
   }
   {
     RawClient client(SERVER_PORT, knownDir);
     checkReply(client.welcome, "Welcome to bo server (" WSJCPP_APP_VERSION ")\nTARGET_DIR? ",
-               "a machine whose key is in the keys file is let in");
+               "a machine whose key is in the clients directory is let in");
     checkReply(client.cmd("TARGET_DIR", "/tmp"), "ACCEPTED /tmp", "... and the session goes on");
   }
   {
@@ -260,6 +416,7 @@ void testInvalidSettings() {
   std::vector<std::pair<std::string, std::string>> cases = {
       {"must be a number from 1 to 65535", "port: abc\n"},
       {"Unknown key 'prot'", "prot: 1\n"},
+      {"'clients' in " + configPath + " has an empty path", "clients:\n  - ./auth_keys\n  - \n"},
       {"is not a YAML mapping", "{[not yaml"},
   };
   for (const auto &testCase : cases) {
@@ -267,6 +424,108 @@ void testInvalidSettings() {
     RunResult result = serverExitsAtOnce(dir);
     check(result.exitCode == 23 && contains(result.output, testCase.first),
           "a broken bo-server.yml (" + repr(testCase.second) + "): the server does not start, exit code 23");
+  }
+}
+
+// ---------------------------------------------------------------------
+// the keys of the server itself: 'server-key-private', 'server-key-public'
+
+void testServerKeys() {
+  std::string dir = scenarioDir("server_keys");
+  makeDirs(dir);
+  std::string keysDir = pathJoin(dir, "mykeys");
+  std::string keyPath = pathJoin(keysDir, "id.key");
+  std::string certPath = pathJoin(keysDir, "id.crt");
+  std::string pubPath = pathJoin(keysDir, "server.pub");
+  std::string configPath = pathJoin(dir, "bo-server.yml");
+  std::string error;
+  makeDirs(keysDir);
+  Tls::ensureIdentity(keysDir, error); // its id.key is taken as the key of the server
+  std::string otherDir = pathJoin(dir, "other_machine");
+  makeDirs(otherDir);
+  Tls::ensureIdentity(otherDir, error);
+  std::string publicKey;
+  readFile(testIdentity().pubPath, publicKey);
+  writeFile(pathJoin(pathJoin(dir, "clients"), "test-machine.pub"), publicKey);
+  std::string header = "port: " + std::to_string(SERVER_PORT) + "\n";
+  auto settings = [&](const std::string &keys) { writeFile(configPath, header + keys); };
+
+  // the private key is not there: the server does not start
+  settings("server-key-private: mykeys/missing.key\n");
+  RunResult missing = serverExitsAtOnce(dir);
+  check(missing.exitCode == 31 && contains(missing.output, "The private key of the server is not found"),
+        "'server-key-private' with a file that does not exist: the server does not start, exit code 31");
+
+  // the public key is made from the private key, the certificate next to it is used
+  settings("server-key-private: mykeys/id.key\nserver-key-public: mykeys/server.pub\n");
+  std::string fingerprint;
+  Tls::certificateFingerprint(certPath, fingerprint, error);
+  {
+    TestServer server;
+    if (checkStarted(server, dir, "'server-key-private': the server starts with the key")) {
+      std::string output = joinedTail(server);
+      check(isFile(pubPath), "'server-key-public' with a file that does not exist: it is made from the private key");
+      // under wine the path has the drive letter in front: only the rest of it is looked for
+      bool told = contains(output, "the private key ") && contains(output, keyPath) &&
+                  contains(output, "the certificate ") && contains(output, certPath) &&
+                  contains(output, "certificate sha256 " + fingerprint);
+      check(told, "the log of the server tells the key and the certificate it uses" +
+                      (told ? "" : ": expected " + keyPath + ", " + certPath + ", sha256 " + fingerprint));
+      RawClient client;
+      check(client.tlsEstablished && startsWith(client.welcome, "Welcome to bo server"),
+            "the server works with these keys: the client connects");
+    }
+  }
+
+  // the certificate is made from the key when it is missing
+  removeFile(certPath);
+  {
+    TestServer server;
+    if (checkStarted(server, dir, "the server starts without a certificate next to the key")) {
+      std::string made;
+      Tls::certificateFingerprint(certPath, made, error);
+      check(isFile(certPath) && !made.empty() && contains(joinedTail(server), "certificate sha256 " + made),
+            "the certificate is made from the private key (the same path with .crt)");
+    }
+  }
+
+  // the public key of another machine does not pass
+  settings("server-key-private: mykeys/id.key\nserver-key-public: other_machine/id.pub\n");
+  RunResult wrongPub = serverExitsAtOnce(dir);
+  check(wrongPub.exitCode == 31 && contains(wrongPub.output, "does not belong to the private key"),
+        "'server-key-public' with the key of another machine: the server does not start, exit code 31");
+
+  // the certificate of another machine does not pass either
+  std::string otherCert;
+  readFile(pathJoin(otherDir, "id.crt"), otherCert);
+  writeFile(certPath, otherCert);
+  settings("server-key-private: mykeys/id.key\n");
+  RunResult wrongCert = serverExitsAtOnce(dir);
+  check(wrongCert.exitCode == 31 && contains(wrongCert.output, "does not belong to the private key"),
+        "a certificate next to the key that belongs to another key: the server does not start, exit code 31");
+
+  // mistakes in the settings
+  std::vector<std::pair<std::string, std::string>> cases = {
+      {"'server-key-public' in " + configPath + " goes only together with 'server-key-private'",
+       "server-key-public: mykeys/server.pub\n"},
+      {"'server-key-private' in " + configPath + " must be the path of the key", "server-key-private: []\n"},
+      {"Unknown key 'server-key'", "server-key: mykeys/id.key\n"},
+  };
+  for (const auto &testCase : cases) {
+    settings(testCase.second);
+    RunResult result = serverExitsAtOnce(dir);
+    check(result.exitCode == 23 && contains(result.output, testCase.first),
+          "a broken bo-server.yml (" + repr(testCase.second) + "): the server does not start, exit code 23");
+  }
+
+  // without 'server-key-public' the public key of the server is the one of its certificate
+  removeFile(certPath);
+  settings("server-key-private: mykeys/id.key\n");
+  TestServer server;
+  if (checkStarted(server, dir, "'server-key-private' alone: the server starts")) {
+    RawClient client;
+    check(client.tlsEstablished && startsWith(client.welcome, "Welcome to bo server"),
+          "the certificate is made from the key and is enough for the server");
   }
 }
 
@@ -414,12 +673,16 @@ int main() {
   testInit();
   testInitExisting();
   testInitOtherDir();
+  testInitServerKey();
+  testOldIdentity();
   testDefaultSettings();
   testPort();
   testConfigDir();
-  testClientsFile();
+  testClientsDirs();
+  testClientsOneFile();
   testClientsKey();
   testInvalidSettings();
+  testServerKeys();
   testOldRequireTls();
   testGracefulStop();
   testWinServiceLog();

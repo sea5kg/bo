@@ -299,29 +299,28 @@ void TestServer::setExtraArgs(const std::vector<std::string> &args) {
   m_extraArgs = args;
 }
 
-// The settings of the server for a test that does not care: the port and the keys file
-// 'auth_keys' in workDir. The keys file is made with the public keys of the client of this
-// test (BO_HOME) and of the raw clients of the tests — unless the test made its own
+// The settings of the server for a test that does not care: the port and the directory
+// 'clients' in workDir with one file per key: the client of this test (BO_HOME) and the raw
+// clients of the tests — unless the test made the directory itself
 void TestServer::writeDefaultSettings(const std::string &workDir) {
   std::string configPath = pathJoin(workDir, "bo-server.yml");
-  std::string keysPath = pathJoin(workDir, "auth_keys");
+  std::string clientsDir = pathJoin(workDir, "clients");
   if (!isFile(configPath)) { // the test made its own settings: it is kept
-    writeFile(configPath, "port: " + std::to_string(m_port) + "\nclients: " + yamlQuote(keysPath) + "\n");
+    writeFile(configPath, "port: " + std::to_string(m_port) + "\nclients:\n  - " + yamlQuote(clientsDir) + "\n");
   }
-  if (isFile(keysPath)) {
-    return; // the test manages the keys itself (an empty file too)
+  if (isDir(clientsDir)) {
+    return; // the test manages the keys itself (an empty directory too)
   }
-  std::string keys;
+  makeDirs(clientsDir);
   std::string boHome = trim(envVar("BO_HOME"));
-  std::string publicKey;
   std::string error;
+  std::string publicKey;
   if (!boHome.empty() && Tls::ensureIdentity(boHome, error) && readFile(pathJoin(boHome, "id.pub"), publicKey)) {
-    keys += "# the client of this test\n" + publicKey + "\n";
+    writeFile(pathJoin(clientsDir, "client-of-the-test.pub"), publicKey);
   }
   if (readFile(testIdentity().pubPath, publicKey)) {
-    keys += "# the raw clients of the tests\n" + publicKey + "\n";
+    writeFile(pathJoin(clientsDir, "raw-clients.pub"), publicKey);
   }
-  writeFile(keysPath, keys);
 }
 
 bool TestServer::start(const std::string &workDir, std::string &error) {

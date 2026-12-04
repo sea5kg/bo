@@ -184,7 +184,7 @@ BoClientSocketProtocol::BoClientSocketProtocol(const ServerConfig &server, const
 }
 
 // The connection is TLS from its first byte. The server only accepts a machine whose key is
-// in its keys file, so the certificate of this machine is shown in the handshake
+// in its clients directories, so the certificate of this machine is shown in the handshake
 void BoClientSocketProtocol::establishTls(const ServerConfig &server) {
   std::string error;
   Identity identity = Identity::inDirectory(m_homeDir);
@@ -198,7 +198,7 @@ void BoClientSocketProtocol::establishTls(const ServerConfig &server) {
   if (!m_socket.startTls(context, false, error)) {
     fatal(
       12,
-      error + " (the server only accepts a machine whose key is in its keys file: is the public key of this "
+      error + " (the server only accepts a machine whose key is in the keys of the server: is the public key of this "
               "machine, 'bo config pubkey', there? A server of bo before v0.2.0 speaks the old protocol with "
               "STARTTLS and has to be updated together with the client)"
     );
@@ -317,9 +317,9 @@ std::string BoClientSocketProtocol::readReply(size_t maxSize) {
 // The server refused the key of this machine: show the key and tell where to add it,
 // like 'bo config pubkey' does
 void BoClientSocketProtocol::explainRefusedKey() {
-  std::cout << "The server does not accept the key of this machine: it is not in the keys file of the server.\n"
-               "Add this public key to the keys file of the server ('clients' in its bo-server.yml,\n"
-               "auth_keys by default, next to bo-server.yml) and connect again:\n";
+  std::cout << "The server does not accept the key of this machine: it is not in the keys of the server.\n"
+               "Save it as a file in a directory listed under 'clients' in bo-server.yml of the server\n"
+               "(by default ./clients, next to bo-server.yml) and connect again:\n";
   std::string report;
   std::string error;
   if (Tls::publicKeyReport(m_homeDir, report, error)) {

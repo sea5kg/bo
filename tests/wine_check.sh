@@ -28,6 +28,8 @@ if ! command -v wine > /dev/null 2>&1; then
 fi
 
 WORK="${BO_WINE_CHECK_DIR:-${TMPDIR:-/tmp}/bo-wine-check}"
+# the prefix of the previous run is removed first: its space counts as free below
+[ -z "${BO_WINE_CHECK_FRESH:-}" ] && rm -rf "$WORK/prefix"
 # the wine prefix takes about 1.2 GB: without the space wine breaks in random ways
 # (a wineserver that "can't map error: Disk quota exceeded"), so it is checked first
 FREE_KB=$(df -Pk "$(dirname "$WORK")" 2> /dev/null | awk 'NR==2 {print $4}')
@@ -37,7 +39,6 @@ if [ -n "$FREE_KB" ] && [ "$FREE_KB" -lt 1500000 ]; then
     exit 2
 fi
 rm -rf "$WORK/unz" "$WORK/w" "$WORK"/*.log
-[ -z "${BO_WINE_CHECK_FRESH:-}" ] && rm -rf "$WORK/prefix"
 mkdir -p "$WORK/unz"
 if command -v unzip > /dev/null 2>&1; then
     unzip -q -o "$ARCHIVE" -d "$WORK/unz" || exit 2
@@ -102,11 +103,12 @@ TARGET_DIR="$W/цель"
 SUB_DIR="HiDA/Lüdenscheid, SA"
 mkdir -p "$HOME_DIR" "$WORK_DIR/$SUB_DIR" "$TARGET_DIR" "$W/server_cwd"
 # the settings of the server (bo-server.yml) are read from the working directory; the server
-# lets in only the machines of its keys file: the key of the windows client goes there first
+# lets in only the machines of its clients directories: the key of the windows client goes there first
 printf 'port: %s\n' "$PORT" > "$W/server_cwd/bo-server.yml"
 export BO_HOME="Z:${HOME_DIR//\//\\}" # the identity of the windows client is made in its home
 printf 'y\n' | (cd "$W" && timeout 120 wine "$BO_EXE" config pubkey > "$W/pubkey.log" 2>&1)
-cp "$HOME_DIR/id.pub" "$W/server_cwd/auth_keys"
+mkdir -p "$W/server_cwd/clients"
+cp "$HOME_DIR/id.pub" "$W/server_cwd/clients/windows-client.pub"
 printf 'hello\n' > "$WORK_DIR/Grüße.txt"
 printf 'привет\n' > "$WORK_DIR/$SUB_DIR/настройки.txt"
 
