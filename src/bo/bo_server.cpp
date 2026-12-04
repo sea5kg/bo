@@ -93,12 +93,10 @@ const char *DEFAULT_SETTINGS_TEXT =
     "# the port to listen on\n"
     "port: 4319\n"
     "\n"
-    "# plain connections are not served: every client has to switch to TLS\n"
-    "require_tls: true\n"
-    "\n"
     "# the file with the public keys of the machines that may connect ('bo config pubkey' on\n"
     "# a machine prints its key). A relative path is relative to the directory of this file.\n"
-    "# An empty file: nobody may connect. A missing file: any client may connect.\n"
+    "# The connection is always TLS with the certificate of the machine: a machine whose key\n"
+    "# is not in this file is refused. An empty file: nobody may connect.\n"
     "clients: ./auth_keys\n";
 
 // the absolute path of the directory ('.' when it is empty)
@@ -106,20 +104,6 @@ std::string absoluteDir(const std::string &dir) {
   std::error_code ec;
   fs::path path = fs::absolute(fs::u8path(dir.empty() ? "." : dir), ec);
   return ec ? dir : path.lexically_normal().u8string();
-}
-
-// a boolean of the settings: true/false, yes/no, on/off, 1/0
-bool parseSettingsBool(const std::string &text, bool &value) {
-  std::string s = toLower(trim(text));
-  if (s == "true" || s == "yes" || s == "on" || s == "1") {
-    value = true;
-    return true;
-  }
-  if (s == "false" || s == "no" || s == "off" || s == "0") {
-    value = false;
-    return true;
-  }
-  return false;
 }
 
 } // namespace
@@ -150,10 +134,8 @@ bool loadServerSettings(const std::string &configDir, ServerSettings &settings, 
       }
       result.port = static_cast<int>(number);
     } else if (key == "require_tls") {
-      if (!value.isScalar() || !parseSettingsBool(value.scalar, result.requireTls)) {
-        error = "'require_tls' in " + result.configPath + " must be true or false";
-        return false;
-      }
+      // TLS is always on now: the key of the old settings is taken, but does nothing
+      std::cout << "WARNING: 'require_tls' in " << result.configPath << " is ignored: TLS is always used now\n";
     } else if (key == "clients") {
       if (!value.isScalar() || trim(value.scalar).empty()) {
         error = "'clients' in " + result.configPath + " must be the path of the keys file";
@@ -161,7 +143,7 @@ bool loadServerSettings(const std::string &configDir, ServerSettings &settings, 
       }
       result.clientsPath = trim(value.scalar);
     } else {
-      error = "Unknown key '" + key + "' in " + result.configPath + " (allowed: port, require_tls, clients)";
+      error = "Unknown key '" + key + "' in " + result.configPath + " (allowed: port, clients)";
       return false;
     }
   }
@@ -212,12 +194,23 @@ volatile std::sig_atomic_t g_stopRequested = 0;
 constexpr int FINISH_SECONDS = 5;
 constexpr int CLOSE_SECONDS = 3;
 
+// the TLS handshake has to come soon: a connection that sends no ClientHello (a port scanner,
+// a client of the old protocol) does not hold its thread for the whole session timeout
+constexpr int HANDSHAKE_TIMEOUT = 30;
+
+// A connection thread normally starts at once. When it has not started after this many
+// seconds, the connection is given to a new thread (the first one to wake up serves it, the
+// other one goes away): the client is waiting for the handshake all this time
+constexpr int THREAD_START_SECONDS = 5;
+constexpr int THREAD_START_RESTARTS = 3;
+
 // what the log says about the machines that may connect
 std::string clientsSummary(const std::string &keysPath) {
   std::string error;
   std::vector<std::string> keys;
   if (!isFile(keysPath)) {
-    return "Clients: any client is accepted (there is no " + keysPath + ")";
+    return "Clients: nobody is accepted (there is no keys file " + keysPath + "): create it with the public keys "
+           "of the machines ('bo config pubkey' on them prints a key)";
   }
   if (!Tls::publicKeyHashesFromFile(keysPath, keys, error)) {
     return "Clients: the keys file " + keysPath + " can not be read: " + error;
@@ -312,15 +305,11 @@ public:
 
   void run() {
     try {
-      m_socket.setTimeouts(SERVER_SOCKET_TIMEOUT);
-      std::string welcome = std::string("Welcome to bo server (") + WSJCPP_APP_VERSION + ")\n";
-      if (m_security.tlsAvailable()) {
-        welcome += "TLS " + m_security.fingerprint + "\n";
-        if (isFile(m_security.clientsPath)) {
-          welcome += "MTLS\n";
-        }
+      if (!establishTls()) {
+        return;
       }
-      welcome += "TARGET_DIR? ";
+      m_socket.setTimeouts(SERVER_SOCKET_TIMEOUT);
+      std::string welcome = std::string("Welcome to bo server (") + WSJCPP_APP_VERSION + ")\nTARGET_DIR? ";
       if (!m_socket.sendAll(welcome)) {
         log("Failed to send the welcome message to " + m_peer);
         return;
@@ -362,13 +351,8 @@ private:
         log("Empty command from " + m_peer + ", close connection");
         return;
       }
-      if (!allowed(name)) {
-        return;
-      }
       bool next;
-      if (name == "STARTTLS") {
-        next = onStartTls();
-      } else if (name == "TARGET_DIR") {
+      if (name == "TARGET_DIR") {
         next = onTargetDir(value);
       } else if (name == "SUB_DIR") {
         next = onSubDir(value);
@@ -420,57 +404,38 @@ private:
     return 1;
   }
 
-  // TLS may be required before any other command
-  bool allowed(const std::string &name) {
-    if (m_security.requireTls && !m_socket.isTls() && name != "STARTTLS") {
-      log("Rejected '" + name + "' from " + m_peer + ": TLS is required");
-      m_socket.sendAll("FAILED");
-      return false;
-    }
-    return true;
-  }
-
-  bool onStartTls() {
-    if (!m_security.tlsAvailable() || m_socket.isTls()) {
-      return reply("FAILED") && false;
-    }
-    if (!reply("OK")) {
-      return false;
-    }
-    // with the keys file the client has to show the certificate of one of its public keys
-    std::string authorizedPath = m_security.clientsPath;
-    bool clientCertificate = isFile(authorizedPath);
+  // The connection is TLS from its first byte, and the client has to show the certificate of
+  // its key: the key has to be in the keys file, which is read on every connection. A client
+  // that is not accepted gets FAILED with the reason (the client shows its key and where to
+  // add it) — nothing else is answered to it
+  bool establishTls() {
+    m_socket.setTimeouts(HANDSHAKE_TIMEOUT);
     std::string error;
-    std::vector<std::string> authorized;
-    if (clientCertificate && !Tls::publicKeyHashesFromFile(authorizedPath, authorized, error)) {
-      log("Rejected " + m_peer + ": " + error);
-      return false;
-    }
-    TlsContext *context = clientCertificate ? m_security.tlsMtls.get() : m_security.tls.get();
-    if (!m_socket.startTls(*context, true, error)) {
+    if (!m_socket.startTls(*m_security.tls, true, error)) {
       log(
-        "TLS with " + m_peer + " failed: " + error +
-        (clientCertificate ? " (a client certificate is required: is its public key in " + authorizedPath + " ?)" : "")
+        "TLS with " + m_peer + " failed: " + error + " (a client certificate is required: 'bo config pubkey' on the "
+        "machine prints the key that has to be in " + m_security.clientsPath + ")"
       );
       return false;
     }
-    if (clientCertificate) {
-      std::string hash;
-      if (
-        !m_socket.peerPublicKeyHash(hash) || std::find(authorized.begin(), authorized.end(), hash) == authorized.end()
-      ) {
-        log(
-          "Rejected " + m_peer + ": the public key of the client (" + (hash.empty() ? "none" : "sha256 " + hash) +
-          ") is not in " + authorizedPath
-        );
-        m_socket.sendAll("FAILED the public key of this client is not in the keys file of the server");
-        return false;
-      }
+    std::string hash;
+    std::vector<std::string> authorized;
+    bool shown = m_socket.peerPublicKeyHash(hash);
+    bool loaded = Tls::publicKeyHashesFromFile(m_security.clientsPath, authorized, error);
+    if (shown && loaded && std::find(authorized.begin(), authorized.end(), hash) != authorized.end()) {
       log("TLS established with " + m_peer + ", the client public key sha256 " + hash);
-    } else {
-      log("TLS established with " + m_peer);
+      return true;
     }
-    return true;
+    std::string why = !shown        ? "no certificate was shown"
+                      : !loaded     ? error
+                      : authorized.empty() ? m_security.clientsPath + " is empty"
+                                    : "the key is not in " + m_security.clientsPath;
+    log(
+      "Rejected " + m_peer + ": the public key of the client (" + (hash.empty() ? "none" : "sha256 " + hash) +
+      ") is not accepted: " + why
+    );
+    m_socket.sendAll("FAILED the public key of this client is not in the keys file of the server");
+    return false;
   }
 
   bool reply(const std::string &text) {
@@ -537,11 +502,11 @@ private:
       std::string chunk;
       size_t n = static_cast<size_t>(std::min<long long>(static_cast<long long>(m_sendBuffer), size - received));
       int r = m_socket.readSome(chunk, n);
-      if (r < 0) {
-        throw HandlerError(m_socket.timedOut() ? "Timeout while receiving a file" : "Socket error");
-      }
-      if (r == 0) {
-        break; // the client closed the connection
+      if (r <= 0) {
+        if (r < 0 && m_socket.timedOut()) {
+          throw HandlerError("Timeout while receiving a file");
+        }
+        break; // the client closed the connection or it broke: the md5 of the file will not match
       }
       received += static_cast<long long>(chunk.size());
     }
@@ -587,11 +552,11 @@ private:
           std::string chunk;
           size_t n = static_cast<size_t>(std::min<long long>(static_cast<long long>(m_sendBuffer), size - received));
           int r = m_socket.readSome(chunk, n);
-          if (r < 0) {
-            throw HandlerError(m_socket.timedOut() ? "Timeout while receiving a file" : "Socket error");
-          }
-          if (r == 0) {
-            break; // the client closed the connection
+          if (r <= 0) {
+            if (r < 0 && m_socket.timedOut()) {
+              throw HandlerError("Timeout while receiving a file");
+            }
+            break; // the client closed the connection or it broke: the md5 of the file will not match
           }
           f.write(chunk.data(), static_cast<std::streamsize>(chunk.size()));
           received += static_cast<long long>(chunk.size());
@@ -790,58 +755,32 @@ ServerSecurity BoServer::initSecurity() {
   }
   log("BO_HOME: " + m_homeDir);
   log("Settings: " + m_settings.configPath);
-  std::string requireTls = toLower(trim(envVar("BO_REQUIRE_TLS")));
-  bool envRequireTls = !requireTls.empty() && requireTls != "0" && requireTls != "false" && requireTls != "no";
-  security.requireTls = m_settings.requireTls || envRequireTls;
   security.homeDir = m_homeDir;
   security.clientsPath = m_settings.clientsPath;
   Identity identity = Identity::inDirectory(m_homeDir);
   security.certPath = identity.certPath;
   security.keyPath = identity.keyPath;
   std::string error;
-  TlsContext context;
-  TlsContext contextMtls;
   if (!Tls::load(error) || !Tls::ensureIdentity(m_homeDir, error)) {
-    log("TLS is not available: " + error);
-  } else {
-    // the files are read once: one context without and one with a required client certificate
-    context = TlsContext::createServer(security.certPath, security.keyPath, false, error);
-    contextMtls = TlsContext::createServer(security.certPath, security.keyPath, true, error);
+    fatal(31, "TLS is required, but it is not available: " + error);
   }
-  if (context.isValid()) {
-    std::vector<std::string> hashes;
-    if (
-      !contextMtls.isValid() || !Tls::certificateFingerprint(security.certPath, security.fingerprint, error) ||
-      !Tls::publicKeyHashesFromFile(identity.pubPath, hashes, error) || hashes.empty()
-    ) {
-      context = TlsContext();
-    } else {
-      security.publicKeyHash = hashes[0];
-    }
+  // the files are read once: the context with a required certificate of the client
+  TlsContext context = TlsContext::createServer(security.certPath, security.keyPath, true, error);
+  std::vector<std::string> hashes;
+  if (
+    !context.isValid() || !Tls::certificateFingerprint(security.certPath, security.fingerprint, error) ||
+    !Tls::publicKeyHashesFromFile(identity.pubPath, hashes, error) || hashes.empty()
+  ) {
+    fatal(31, "The certificate of this server could not be loaded (" + security.certPath + "): " + error);
   }
-  if (context.isValid()) {
-    security.tls = std::make_shared<TlsContext>(std::move(context));
-    security.tlsMtls = std::make_shared<TlsContext>(std::move(contextMtls));
-    log(
-      "TLS: " + Tls::version() + ", the identity " + security.keyPath + " (certificate sha256 " + security.fingerprint +
-      ", public key sha256 " + security.publicKeyHash + ")"
-    );
-    log(clientsSummary(security.clientsPath));
-  } else {
-    security.certPath.clear();
-    security.keyPath.clear();
-    security.fingerprint.clear();
-    if (security.requireTls) {
-      fatal(
-        31,
-        "TLS is required (require_tls in " + m_settings.configPath + " or BO_REQUIRE_TLS) but it is not available: " +
-          error
-      );
-    }
-  }
-  if (security.requireTls) {
-    log("Plain connections are not served (require_tls" + std::string(envRequireTls ? " or BO_REQUIRE_TLS" : "") + ")");
-  }
+  security.publicKeyHash = hashes[0];
+  security.tls = std::make_shared<TlsContext>(std::move(context));
+  log(
+    "TLS: " + Tls::version() + ", the identity " + security.keyPath + " (certificate sha256 " + security.fingerprint +
+    ", public key sha256 " + security.publicKeyHash + ")"
+  );
+  log("TLS is required: every client has to show the certificate of its key");
+  log(clientsSummary(security.clientsPath));
   return security;
 }
 
@@ -876,6 +815,9 @@ void BoServer::start() {
   Socket listener = Socket::fromHandle(srv);
   std::shared_ptr<Connections> connections = m_connections;
   for (;;) {
+    // the loop comes here at least 5 times a second: the connections whose thread has not
+    // started yet are looked after
+    restartStalled(connections, security);
     if (m_stopping.load() || g_stopRequested != 0) {
       break;
     }
@@ -907,11 +849,16 @@ void BoServer::start() {
     inet_ntop(AF_INET, &cli.sin_addr, ip, sizeof(ip));
     std::string peer = std::string(ip) + ":" + std::to_string(ntohs(cli.sin_port));
     log("Connected from " + peer);
+    Connections::Pending pending;
+    pending.started = std::make_shared<std::atomic<bool>>(false);
+    pending.acceptedAt = std::chrono::steady_clock::now();
+    pending.peer = peer;
     {
       std::lock_guard<std::mutex> lock(connections->mutex);
       connections->handles.insert(cliSock);
+      connections->pending[cliSock] = pending;
     }
-    std::thread(&BoServer::serve, connections, cliSock, peer, security).detach();
+    std::thread(&BoServer::serve, connections, pending.started, cliSock, peer, security).detach();
   }
   log("Stopped listening " + m_host + ":" + std::to_string(m_settings.port));
   listener.close(); // new connections are refused from now on
@@ -919,17 +866,55 @@ void BoServer::start() {
   log("Server stopped");
 }
 
-// one connection in its own thread: the handler closes the socket at the end
+// one connection in its own thread: the handler closes the socket at the end.
+// The thread may have been started again by restartStalled(): only the first one to
+// wake up takes the connection
 void BoServer::serve(
-    const std::shared_ptr<Connections> &connections, BoSocketHandle socket, const std::string &peer,
-    const ServerSecurity &security
+    const std::shared_ptr<Connections> &connections, const std::shared_ptr<std::atomic<bool>> &started,
+    BoSocketHandle socket, const std::string &peer, const ServerSecurity &security
 ) {
+  bool expected = false;
+  if (!started->compare_exchange_strong(expected, true)) {
+    return; // another thread has taken this connection
+  }
+  {
+    std::lock_guard<std::mutex> lock(connections->mutex);
+    connections->pending.erase(socket);
+  }
   {
     BoServerSocketHandler handler(Socket::fromHandle(socket), peer, security);
     handler.run();
   }
   std::lock_guard<std::mutex> lock(connections->mutex);
   connections->handles.erase(socket);
+}
+
+// A thread that did not start (it was seen under wine: once in a hundred process starts
+// the first created thread never ran) gets the connection started again
+void BoServer::restartStalled(const std::shared_ptr<Connections> &connections, const ServerSecurity &security) {
+  std::vector<std::pair<BoSocketHandle, std::shared_ptr<std::atomic<bool>>>> again;
+  {
+    std::lock_guard<std::mutex> lock(connections->mutex);
+    auto now = std::chrono::steady_clock::now();
+    for (auto &item : connections->pending) {
+      if (now - item.second.acceptedAt < std::chrono::seconds(THREAD_START_SECONDS)) {
+        continue;
+      }
+      if (item.second.restarts >= THREAD_START_RESTARTS) {
+        continue;
+      }
+      item.second.restarts++;
+      item.second.acceptedAt = now;
+      log(
+        "The thread of the connection from " + item.second.peer + " has not started in " +
+        std::to_string(THREAD_START_SECONDS) + " seconds: started again (" + std::to_string(item.second.restarts) + ")"
+      );
+      again.emplace_back(item.first, item.second.started);
+    }
+  }
+  for (const auto &item : again) {
+    std::thread(&BoServer::serve, connections, item.second, item.first, std::string(), security).detach();
+  }
 }
 
 // The connections get FINISH_SECONDS to finish by themselves; those that are still open

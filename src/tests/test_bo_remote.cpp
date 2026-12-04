@@ -1,9 +1,10 @@
 // End-to-end tests for bo: remote commands, error handling and CLI.
 //
-// The client talks to the server through a small TCP proxy (it can corrupt an uploaded
-// file, so TLS is switched off for this client: the proxy must see the protocol). Covered:
+// The connection is TLS from its first byte, so an upload can not be corrupted on the way
+// any more: the reaction of the client to WRONG_MD5 is checked with a scripted server of the
+// test. Covered:
 //   - remote run: arguments, quoted arguments, long command, long output line, exit code
-//   - sync: corrupted upload (WRONG_MD5) keeps the old file on the server, next sync retries
+//   - sync: WRONG_MD5 from the server is reported, the next sync retries the file
 //   - sync: empty directories are removed on the server, 'Changes' counter
 //   - files the server can not write are skipped and listed at the end; non-ascii paths
 //   - server answers FAILED and closes the connection on: invalid cache entry,
@@ -15,9 +16,11 @@
 // The exit code is 0 when every check passed.
 
 #include <chrono>
+#include <cstring>
 #include <iostream>
 
 #include "bo/bo_yaml.h"
+#include "bo_global.h"
 #include "bo_test_protocol.h"
 #include "bo_test_utils.h"
 
@@ -30,13 +33,153 @@ namespace test {
 
 namespace {
 
-constexpr int TAP_PORT = 4320; // the clients connect here (proxy to SERVER_PORT)
+constexpr int SCRIPTED_PORT = 4320; // the scripted server of the test listens here
+
+// reads exactly size bytes from the socket
+bool receiveBytes(Socket &socket, long long size, std::string &data) {
+  data.clear();
+  while (static_cast<long long>(data.size()) < size) {
+    std::string chunk;
+    long long left = size - static_cast<long long>(data.size());
+    if (socket.readSome(chunk, static_cast<size_t>(left)) <= 0) {
+      return false;
+    }
+    data += chunk;
+  }
+  return true;
+}
+
+// A server of the test for one session. It speaks the protocol like the real one up to the
+// upload of one file ("hello.txt") and answers WRONG_MD5 to it: so the reaction of the real
+// client to a refused upload is checked. Its certificate is the identity of the raw clients
+// of the tests; the certificate of the client is not checked here
+class ScriptedServer {
+public:
+  ScriptedServer() : m_listen(BO_INVALID_SOCKET) {
+  }
+
+  ~ScriptedServer() {
+    stop();
+  }
+
+  ScriptedServer(const ScriptedServer &) = delete;
+  ScriptedServer &operator=(const ScriptedServer &) = delete;
+
+  // listens on SCRIPTED_PORT
+  bool start(std::string &error) {
+    m_listen = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (m_listen == BO_INVALID_SOCKET) {
+      error = "socket() failed";
+      return false;
+    }
+    int reuse = 1;
+    ::setsockopt(m_listen, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&reuse), sizeof(reuse));
+    sockaddr_in address;
+    std::memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_port = htons(static_cast<unsigned short>(SCRIPTED_PORT));
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (::bind(m_listen, reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0 || ::listen(m_listen, 4) != 0) {
+      error = "can not listen on the port " + std::to_string(SCRIPTED_PORT) + ": errno " + std::to_string(errno);
+      CLOSE_SOCKET(m_listen);
+      m_listen = BO_INVALID_SOCKET;
+      return false;
+    }
+    m_thread = std::thread(&ScriptedServer::acceptLoop, this);
+    return true;
+  }
+
+  void stop() {
+    if (m_listen == BO_INVALID_SOCKET) {
+      return;
+    }
+#ifdef _WIN32
+    ::shutdown(m_listen, SD_BOTH);
+#else
+    ::shutdown(m_listen, SHUT_RDWR);
+#endif
+    CLOSE_SOCKET(m_listen); // accept() fails: the thread ends
+    m_listen = BO_INVALID_SOCKET;
+    if (m_thread.joinable()) {
+      m_thread.join();
+    }
+  }
+
+private:
+  void acceptLoop() {
+    for (;;) {
+      BoSocketHandle socket = ::accept(m_listen, nullptr, nullptr);
+      if (socket == BO_INVALID_SOCKET) {
+        return;
+      }
+      serve(socket);
+    }
+  }
+
+  // one session: the welcome, the parameters, the snapshot, then the file gets WRONG_MD5
+  void serve(BoSocketHandle handle) {
+    Socket socket = Socket::fromHandle(handle);
+    socket.setTimeouts(10);
+    std::string error;
+    TlsContext context = TlsContext::createServer(testIdentity().certPath, testIdentity().keyPath, false, error);
+    if (!context.isValid() || !socket.startTls(context, true, error)) {
+      return;
+    }
+    if (!socket.sendAll(std::string("Welcome to bo server (") + WSJCPP_APP_VERSION + ")\nTARGET_DIR? ")) {
+      return;
+    }
+    long long cacheSize = 0;
+    std::string snapshot;
+    for (;;) {
+      std::string line;
+      if (socket.readLine(line, 1024 * 1024) <= 0) {
+        return;
+      }
+      std::string command = trim(line);
+      size_t space = command.find(' ');
+      std::string name = space == std::string::npos ? command : command.substr(0, space);
+      std::string value = space == std::string::npos ? "" : trim(command.substr(space + 1));
+      if (name == "CACHE_SIZE") {
+        cacheSize = std::atoll(value.c_str());
+      }
+      if (name == "CACHE_SEND") { // "ACCEPTED" first, then the data, then "ACCEPTED" again
+        if (!socket.sendAll("ACCEPTED") || !receiveBytes(socket, cacheSize, snapshot) || !socket.sendAll("ACCEPTED")) {
+          return;
+        }
+        continue;
+      }
+      if (name == "ACTION_REQUEST") {
+        long long size = 0;
+        YamlValue cache;
+        std::string yamlError;
+        if (yamlParse(snapshot, cache, yamlError)) {
+          const YamlValue *entry = cache.find("hello.txt");
+          if (entry != nullptr && entry->find("size") != nullptr) {
+            entry->find("size")->toLongLong(size);
+          }
+        }
+        std::string data;
+        if (!socket.sendAll("ACTION_SEND_ME_FILE hello.txt") || !receiveBytes(socket, size, data)) {
+          return;
+        }
+        socket.sendAll("WRONG_MD5"); // the upload "is damaged": the client has to report it
+        return;
+      }
+      if (!socket.sendAll(name == "TARGET_DIR" ? "ACCEPTED " + value : "ACCEPTED")) {
+        return;
+      }
+    }
+  }
+
+  BoSocketHandle m_listen;
+  std::thread m_thread;
+};
 
 // act as a raw client: send the snapshot and one ACTION_REQUEST.
 // Return (all the bytes received after the welcome, did the server close the connection)
 std::pair<std::string, bool> rawSyncSession(const std::string &targetDir, const std::string &snapshotText,
                                             const std::string &cacheMd5 = "") {
-  RawClient client(TAP_PORT);
+  RawClient client;
   std::string received;
   std::vector<std::pair<std::string, std::string>> params = {
       {"TARGET_DIR", targetDir},
@@ -92,18 +235,27 @@ void testRemoteRun(const std::string &workdir) {
 // ---------------------------------------------------------------------
 // a corrupted upload must not damage the file on the server
 
-void testSyncCorruptedUpload(const std::string &workdir, const std::string &targetDir, TcpTap &tap) {
+void testSyncCorruptedUpload(const std::string &workdir, const std::string &targetDir, const std::string &boHome) {
   std::string targetFile = pathJoin(targetDir, "hello.txt");
   sleepSeconds(1.1);
   writeFile(pathJoin(workdir, "hello.txt"), "corrupted attempt\n");
-  tap.setCorruptFile("hello.txt");
-  RunResult result = runBo({"sync"}, workdir);
-  tap.setCorruptFile("");
-  check(result.exitCode != 0 && contains(result.output, "WRONG_MD5"), "sync reports WRONG_MD5 on a corrupted upload");
+  // the client is pointed at the scripted server for one sync: it answers WRONG_MD5
+  ScriptedServer scripted;
+  std::string error;
+  if (!scripted.start(error)) {
+    check(false, "the scripted server of the test starts: " + error);
+    return;
+  }
+  writeTestConfig(workdir, targetDir, boHome, SCRIPTED_PORT);
+  RunResult result = runBo({"sync"}, workdir, "y\n"); // the question about the key of the scripted server
+  scripted.stop();
+  check(result.exitCode == 8 && contains(result.output, "WRONG_MD5"),
+        "sync reports WRONG_MD5 when the server does not accept the upload (exit " + std::to_string(result.exitCode) +
+            ")");
   std::string content;
-  check(readFile(targetFile, content) && content == "hello world\n",
-        "the old file is kept on the server after WRONG_MD5");
-  check(noLeftovers(targetDir), "no temporary files are left in the target dir");
+  check(readFile(targetFile, content) && content == "hello world\n" && noLeftovers(targetDir),
+        "the real server is not touched by the refused upload");
+  writeTestConfig(workdir, targetDir, boHome); // back to the real server
   result = runBo({"sync"}, workdir);
   check(result.exitCode == 0 && readFile(targetFile, content) && content == "corrupted attempt\n",
         "the next sync retries the file");
@@ -321,11 +473,9 @@ int main() {
   bo::makeDirs(boHome);
   bo::makeDirs(serverCwd);
   setEnvVar("BO_HOME", boHome);
-  writeTestConfig(workdir, targetDir, boHome, TAP_PORT, {{"tls", "off"}});
+  writeTestConfig(workdir, targetDir, boHome);
   writeFile(pathJoin(workdir, "hello.txt"), "hello world\n");
 
-  // the proxy is made before the server: it is stopped after the server is gone
-  TcpTap tap(TAP_PORT, SERVER_PORT);
   TestServer server;
   std::string error;
   if (!server.start(serverCwd, error)) {
@@ -335,14 +485,14 @@ int main() {
     }
     check(false, "server did not start");
   } else {
-    if (check(runBo({"sync"}, workdir).exitCode == 0, "first sync")) {
+    if (check(runBo({"sync"}, workdir, "y\n").exitCode == 0, "first sync")) {
       RunResult result = runBo({"sync"}, workdir);
       check(result.exitCode == 0 && contains(result.output, "Changes:  0 ,") &&
                 contains(result.output, "Updated 0/0"),
             "a sync without changes has nothing to do (the mtimes survive the cache)");
 
       testRemoteRun(workdir);
-      testSyncCorruptedUpload(workdir, targetDir, tap);
+      testSyncCorruptedUpload(workdir, targetDir, boHome);
       testSyncDirsAndCounter(workdir, targetDir);
       testSyncSkippedFile(workdir, targetDir);
       testSyncUnicodePaths(workdir, targetDir);
@@ -354,6 +504,5 @@ int main() {
     }
     server.stop();
   }
-  tap.stop();
   return finish(server);
 }

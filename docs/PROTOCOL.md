@@ -19,7 +19,7 @@ code involved): `tmp/release/tests/test_bo_protocol` after the build, or
 | Session | one TCP connection — one task: a file synchronization **or** one remote command |
 | Closing the connection | initiated by the client; the server closes it by itself only on an error |
 | Timeouts | client: 60 s during synchronization, none for a command; server: 600 s of connection inactivity |
-| Authentication and encryption | none by default; the server may offer TLS (`STARTTLS`) and ask for the certificate of the client (`MTLS`) — section 9 |
+| Authentication and encryption | always: the connection is TLS from its first byte and the client has to show the certificate of its key — section 9 |
 
 The server handles every connection in its own thread. Everything the client has sent
 during a session — `TARGET_DIR`, `SUB_DIR`, the receive settings, the cache snapshot — is
@@ -29,6 +29,9 @@ The exchange follows a strict request–response scheme: a side sends one messag
 for the answer. The only data that is not a text line is the content of files (section 5).
 
 ## 2. Framing
+
+Everything below travels inside TLS (section 9): the connection starts with the TLS
+handshake, the first message is the welcome message of the server.
 
 A **command** (client → server) is one line in UTF-8 terminated by `\n`:
 
@@ -63,8 +66,7 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 
 | Direction | Message | Meaning |
 |---|---|---|
-| S→C | `Welcome to bo server (vX.Y.Z)\n`[`TLS <fingerprint>\n`][`MTLS\n`]`TARGET_DIR?` | the welcome message right after connecting; the `TLS` line — the server supports TLS (the SHA-256 fingerprint of its certificate), `MTLS` — the server requires a client certificate (it has a keys file); a trailing space at the end |
-| C→S | `STARTTLS\n` | switch to TLS; the answer is `OK`, then the TLS handshake (started by the client) |
+| S→C | `Welcome to bo server (vX.Y.Z)\nTARGET_DIR?` | the welcome message, the first message after the TLS handshake (only when the key of the client is in the keys file of the server — section 9); a trailing space at the end |
 | C→S | `TARGET_DIR <path>\n` | the root on the server where the files are copied |
 | C→S | `CACHE_MD5 <md5>\n` | md5 of the cache snapshot |
 | C→S | `CACHE_SIZE <n>\n` | the size of the cache snapshot in bytes |
@@ -97,7 +99,7 @@ The echo in `ACCEPTED` is informational: the client checks only the first 8 byte
 The version in the welcome message is informational: the client checks only the beginning
 of the line `Welcome to bo server` and logs a warning when it differs.
 
-The server does not check the order of commands (except for `STARTTLS` — section 9).
+The server does not check the order of commands.
 Access to a value that has not been sent yet is answered with `FAILED` and the connection
 is closed (section 7).
 
@@ -225,8 +227,7 @@ reason and goes on with the next `ACTION_REQUEST` — the file will be sent agai
 ### 4.4 Example of a session
 
 The second synchronization session: one file is deleted, two are changed or added. The
-example was recorded without TLS (`tls: off` on the client); with a TLS-capable server the
-welcome message contains one more line, `TLS <fingerprint>`.
+messages are shown as they travel inside TLS (the handshake is not shown).
 
 ```
 S->C  Welcome to bo server (vX.Y.Z)\nTARGET_DIR?
@@ -360,7 +361,7 @@ On Linux the first element is a shell command line, the rest are its arguments. 
 arrives as a whole: `["echo", "a b"]` runs `echo 'a b'`.
 
 An example of a session — `bo remote run "echo hello"` from the root of the project
-(without TLS; see 4.4):
+(inside TLS; see 4.4):
 
 ```
 S->C  Welcome to bo server (vX.Y.Z)\nTARGET_DIR?
@@ -399,13 +400,14 @@ Reaction of the server to errors:
 | File: md5 does not match | `WRONG_MD5`, closes the connection; the file on the server is not changed |
 | File: the directory or the temporary file could not be created, or the file could not be moved into place after 5 attempts (section 5) | `SKIPPED <reason>`, the connection stays open; the file on the server is not changed |
 | After `RUN_COMMAND` something other than `OUTPUT_REQUEST` was received | `FAILED`, closes the connection |
-| `STARTTLS` when TLS is not available or is already on | `FAILED`, closes the connection |
-| A command other than `STARTTLS` before the switch to TLS (`require_tls` / `BO_REQUIRE_TLS`) | `FAILED`, closes the connection |
+| The connection is not TLS, or the client shows no certificate | the handshake fails, the connection is closed (nothing is answered) |
+| The key of the client is not in the keys file (or the file is empty / missing) | `FAILED the public key of this client is not in the keys file of the server` instead of the welcome message, then the connection is closed |
 | A command longer than 1 MB, invalid JSON, any exception in the handler | `FAILED`, closes the connection |
 | The client is idle for more than 600 s | `FAILED`, closes the connection |
 
-In one case the server sends a second message without waiting for a request: `FAILED`
-after `ACCEPTED`, when the snapshot was received but did not pass the check.
+In two cases the server sends a message without waiting for a request: `FAILED` after
+`ACCEPTED`, when the snapshot was received but did not pass the check — and the refusal of
+the key of the client, as the first message of the connection.
 
 Reaction of the client `bo`:
 
@@ -420,19 +422,19 @@ Reaction of the client `bo`:
   be sent again in the next session.
 - `bo remote run` exits with the exit code of the remote command, or with code 1 when the
   command could not be started.
-- TLS errors (the server refused `STARTTLS`, the handshake failed, the fingerprint does not
-  match `tls_fingerprint`) — code 12.
+- TLS errors (the handshake failed, the server did not answer after it, the fingerprint does
+  not match `tls_fingerprint`, the key of the server is not trusted) and the refusal of the
+  key of this machine by the server — code 12.
 - Every client error exits with the code equal to the error number in the message
   `ERROR (<number>)` (on Linux — modulo 256).
 
 ## 8. Limitations
 
-- **Security by default.** The settings `bo server init` creates are the safe ones: TLS only,
-  and nobody may connect until the public keys of the clients are added. An open server is
-  made on purpose — `require_tls: false` without a keys file: then anyone who connects to the
-  port can run an arbitrary command on the server. Writing
-  and deleting of files is limited to `TARGET_DIR`: the paths are checked, `..` and absolute
-  paths are rejected.
+- **Security by default.** The connection is always TLS with the certificate of the machine,
+  and the settings `bo server init` creates let nobody in until the public keys of the
+  machines are added to the keys file. Without the TLS library neither the server nor the
+  client starts. Writing and deleting of files is limited to `TARGET_DIR`: the paths are
+  checked, `..` and absolute paths are rejected.
 - **No message framing.** Every message is read with one `recv` — see section 2.
   Two consequences follow:
   - **A file of zero size.** Two answers in a row (`ACTION_SEND_ME_FILE`, `ACCEPTED`) may
@@ -442,17 +444,18 @@ Reaction of the client `bo`:
 
 ## 9. Protection of the connection
 
-TLS and the verification of the public keys are optional extensions of the protocol: each one
-is switched on by its own setting on the server, the client adapts to what the server has
-announced in the welcome message.
+The connection is TLS from its first byte (TLS 1.2 or newer; the handshake starts as soon as
+the TCP connection is made), and the server accepts a client only when it shows the
+certificate of one of the keys of its keys file. Nothing is sent in the open — not even the
+welcome message. Without the TLS library (`libssl.so.3` on Linux, the OpenSSL 3 DLLs next to
+`bo.exe` on Windows) neither the server nor the client starts.
 
 **Identity of a machine.** Every installation of `bo` has an identity in `BO_HOME`: `id.key`
 (the private key), `id.crt` (a self-signed certificate, valid for 10 years) and `id.pub`
 (the public key, PEM `PUBLIC KEY`). It is created on the first use — by the server at start,
-by the client at the first TLS connection; `bo config pubkey` creates it and prints the
-public key. The fingerprint of the public key is SHA-256 of its DER form
-(SubjectPublicKeyInfo), 64 hex characters, the same as
-`openssl pkey -pubin -outform DER | sha256sum`.
+by the client at its first connection; `bo config pubkey` creates it and prints the public
+key. The fingerprint of the public key is SHA-256 of its DER form (SubjectPublicKeyInfo),
+64 hex characters, the same as `openssl pkey -pubin -outform DER | sha256sum`.
 
 **Server.** The settings are in `bo-server.yml` in the directory of the server (the current
 directory, or the one given by `bo server --config-dir <dir>`); without the file the server
@@ -461,31 +464,27 @@ does not start, `bo server init` creates the default one:
 | Key | Meaning |
 |---|---|
 | `port` | the port to listen on (the default 4319) |
-| `require_tls` | connections without TLS are not served |
-| `clients` | the file with the public keys of the machines that may connect — see below; a relative path is relative to the directory of the settings |
+| `clients` | the keys file: the public keys of the machines that may connect — see below; a relative path is relative to the directory of the settings |
 
-One environment variable of the server still works and takes precedence over the file:
-`BO_REQUIRE_TLS` — anything other than `0`/`false`/`no`: the same as `require_tls: true`.
+`require_tls` of the settings before v0.2.0 is accepted and ignored (the server warns about
+it in the log): TLS is always used.
 
 The certificate of the server comes from its identity (`id.crt`). The fingerprint of the
-certificate — SHA-256 of the certificate in DER — is shown by the server in the welcome
-message and in the log at start.
+certificate — SHA-256 of the certificate in DER — is printed by the client after every
+handshake and can be pinned with `tls_fingerprint`.
 
-**The clients of the server — the keys file** (`clients` of `bo-server.yml`, by default
-`auth_keys` next to it; like `authorized_keys` in ssh): the public keys of the clients that
-are allowed to connect. The format is PEM blocks
-`PUBLIC KEY` (or `CERTIFICATE` — the key is taken from the certificate), one per client;
-the lines outside the blocks are ignored, `#` comments are allowed. While the file exists,
-the server requires a certificate from the client and accepts only those whose public key is
-in the file; an empty file means "nobody is authorized". The file is read on every
-connection — keys can be added without restarting the server. Without the file the client
-certificate is not requested.
+**The keys file** (`clients` of `bo-server.yml`, by default `auth_keys` next to it; like
+`authorized_keys` in ssh): the public keys of the machines that are allowed to connect. The
+format is PEM blocks `PUBLIC KEY` (or `CERTIFICATE` — the key is taken from the certificate),
+one per machine; the lines outside the blocks are ignored, `#` comments are allowed. An
+empty file and a missing file mean "nobody is allowed". The file is read on every connection
+— keys can be added without restarting the server.
 
 **Client.** The servers it trusts are in `BO_HOME/known_hosts`:
 - `<host>:<port> <sha-256 of the public key>` — a server the user has trusted. When a server
-  that offers TLS is not known, the client asks `Trust this server and add its key to
-  known_hosts? [y/N]`: `y` adds the line (the file is made when there is none), anything
-  else — no answer included, like under a script — refuses the session (code 12).
+  is not known, the client asks `Trust this server and add its key to known_hosts? [y/N]`:
+  `y` adds the line (the file is made when there is none), anything else — no answer
+  included, like under a script — refuses the session (code 12).
 - a PEM block of a public key (the same format as the keys file of the server) — this key is
   trusted on any server.
 
@@ -496,36 +495,30 @@ section of the server:
 | Field | Meaning |
 |---|---|
 | `tls_fingerprint` | the expected fingerprint of the server certificate; on a mismatch the client refuses the session (code 12) |
-| `tls` | `off` — do not switch to TLS; otherwise the client switches when the server offers it |
+| `tls` | not used any more: the connection is always TLS (`off` is ignored with a warning) |
 
-**The order of a protected session:**
+**The order of a session:**
 
 ```
+C->S  <TCP connection>
+C->S  <TLS handshake: started by the client, which shows the certificate of its identity;
+       the server asks every client for its certificate>
 S->C  Welcome to bo server (vX.Y.Z)
-      TLS <certificate fingerprint>
-      MTLS
-      TARGET_DIR? 
-C->S  STARTTLS
-S->C  OK
-      <TLS 1.2+ handshake: started by the client; the server requests the certificate of
-       the client, the client shows id.crt, the server compares its public key with
-       the keys file; on a mismatch the server answers FAILED <reason> and closes the
-       connection; from here on everything is inside TLS>
+      TARGET_DIR?                     when the key of the client is in the keys file
+      FAILED the public key of this client is not in the keys file of the server
+                                      otherwise; then the connection is closed
 C->S  TARGET_DIR <path>          then a normal session (sections 4 and 6)
 S->C  ACCEPTED <path>
 ```
 
-- The server announces only what it has: the `TLS` line — when the TLS library is available
-  and the identity is loaded, `MTLS` — when the keys file exists.
-- `STARTTLS` is possible once per session and only before other commands. After `OK` the
-  client sends `ClientHello`; the data sent before the handshake stayed in the open (the
-  welcome message and the `STARTTLS` itself).
+- A client that shows no certificate, or whose handshake fails for another reason, gets no
+  answer: the handshake fails and the server closes the connection. The handshake has to be
+  finished within 30 seconds after the connection was made.
+- The refusal of a key is polite on purpose: the client prints its public key and where to
+  add it (the same key that `bo config pubkey` shows) and exits with code 12.
 - Certificate chains are not validated: the server checks the key of the client against
   the keys file, the client checks the key of the server against `known_hosts`, like
   `known_hosts` in ssh: without a certificate authority, trust is distributed by hand.
-- The client does not know in advance whether the server needs its certificate: it always
-  shows `id.crt` when the server requests it. Without an identity, a server with
-  a keys file refuses the handshake.
-- `require_tls` (or `BO_REQUIRE_TLS`) makes sense together with the keys file: then the
-  certificate of the client is not shown in the open. Without the TLS library on the server
-  and with TLS required the server does not start.
+- Without the TLS library the server does not start (exit code 31) and the client does not
+  connect (exit code 12). A client and a server of different versions do not understand each
+  other: before v0.2.0 the protocol began in the open and switched to TLS with `STARTTLS`.

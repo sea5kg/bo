@@ -20,9 +20,9 @@ namespace test {
 struct ProtocolState {
   std::string testDir;           // the temporary directory of the test
   std::string targetDir;         // TARGET_DIR of the sessions
-  std::string serverHome;        // BO_HOME of the server (authorized_keys goes here)
+  std::string serverHome;        // BO_HOME of the server (its identity)
   std::string serverWorkDir;     // where the server was started
-  std::string fingerprint;       // announced in the welcome; set by testWelcomeAndParams
+  std::string fingerprint;       // of the certificate of the server: set by testWelcomeAndParams
   bool serverIsWindows = false;  // set by detectWindowsServer
 };
 
@@ -82,10 +82,9 @@ void testRemoteCommand(ProtocolState &state);
 void testTwoClients(ProtocolState &state);
 void testServerAlive(ProtocolState &state);
 
-// test_bo_protocol_tls.cpp: TLS and mTLS
-void testStartTls(ProtocolState &state);
-// Must be the last scenario: it switches the server to client certificates
-void testMtls(ProtocolState &state);
+// test_bo_protocol_tls.cpp: the connection is TLS and the client has to be in the keys file
+void testTls(ProtocolState &state);
+void testClients(ProtocolState &state);
 
 } // namespace test
 } // namespace bo

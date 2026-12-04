@@ -2,6 +2,22 @@
 
 ## [v0.2.0] - (2026 ?? ??)
 
+- `STARTTLS` is removed from the protocol: the connection is TLS from its first byte, nothing
+  is sent in the open (not even the welcome message). Not compatible with v0.1.2 — the client
+  and the server have to be updated together
+- The server only accepts a machine whose public key is in its keys file (`clients` of
+  `bo-server.yml`): the certificate of the machine is asked for in the handshake, an empty or
+  missing keys file lets nobody in. A refused machine gets `FAILED ...` with the reason and the
+  client prints its public key and where to add it. `require_tls`, `BO_REQUIRE_TLS` and
+  `tls: off` of the client are gone (the first two are ignored with a warning)
+- Without the TLS library neither the server (exit code 31) nor the client (exit code 12) starts
+- The test of the corrupted upload uses a scripted server of the test: inside TLS an upload can
+  not be corrupted on the way
+- The server starts the thread of a connection again when it has not started in 5 seconds:
+  under Wine about once in 50 process starts the first created thread never ran, and the
+  client waited for the handshake until its timeout. On Linux and Windows threads start at
+  once, so it never comes to that
+
 
 
 ## [v0.1.2] - (2026 Dec 03)

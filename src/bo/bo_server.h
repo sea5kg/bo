@@ -36,7 +36,9 @@
 #pragma once
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -53,9 +55,9 @@ struct ServerSettings {
   std::string configDir;   // the directory of bo-server.yml
   std::string configPath;  // bo-server.yml itself
   int port = DEFAULT_PORT; // 'port': the port to listen on
-  bool requireTls = false; // 'require_tls': plain connections are not served
   // 'clients': the file with the public keys of the machines that may connect (PEM, like
-  // authorized_keys of ssh). An empty file: nobody may connect. A missing file: any client
+  // authorized_keys of ssh). Only these machines may connect, over TLS with the certificate
+  // of the key. An empty or missing file: nobody may connect
   std::string clientsPath;
 };
 
@@ -67,19 +69,18 @@ bool loadServerSettings(const std::string &configDir, ServerSettings &settings, 
 // Returns false with the error when bo-server.yml already exists or can not be written
 bool initServerSettings(const std::string &configDir, ServerSettings &settings, std::string &error);
 
-// The security settings of the server
+// The security settings of the server: every connection is TLS and the client has to show
+// the certificate of one of the keys of the keys file
 struct ServerSecurity {
-  std::shared_ptr<TlsContext> tls;     // TLS is available when the context is set
-  std::shared_ptr<TlsContext> tlsMtls; // the same, with a required certificate of the client
+  std::shared_ptr<TlsContext> tls; // the context with a required certificate of the client
   std::string homeDir;
   std::string certPath;
   std::string keyPath;
-  std::string fingerprint;   // SHA-256 of the certificate (hex), shown in the welcome
+  std::string fingerprint;   // SHA-256 of the certificate (hex)
   std::string publicKeyHash; // SHA-256 of the public key of this server (hex)
-  bool requireTls = false;   // require_tls of the settings (or BO_REQUIRE_TLS): plain connections are not served
 
-  // The public keys of the clients that may connect (PEM): 'clients' of bo-server.yml.
-  // When the file exists every client has to show the certificate of one of these keys
+  // The public keys of the machines that may connect (PEM): 'clients' of bo-server.yml.
+  // The file is read on every connection, so keys can be added without a restart
   std::string clientsPath;
 
   bool tlsAvailable() const {
@@ -105,22 +106,33 @@ public:
   // only sets a flag that start() looks at
   static void requestStop(int signal = 0);
 
-  // Loads OpenSSL, creates the server certificate if needed.
-  // BO_REQUIRE_TLS switches TLS on even when 'require_tls' is off in the config.
-  // Calls fatal() if TLS is required but is not available
+  // Loads OpenSSL, creates the server certificate if needed, reads the keys file.
+  // Calls fatal() when TLS is not available: without it the server can not work
   ServerSecurity initSecurity();
 
 private:
-  // the sockets being served: shared with the connection threads, so that a thread that is
-  // still running when the server is gone does not touch the server
+  // The connections being served: shared with the connection threads, so that a thread that
+  // is still running when the server is gone does not touch the server
   struct Connections {
+    // a connection that is accepted, but its thread has not started yet
+    struct Pending {
+      std::shared_ptr<std::atomic<bool>> started; // set by the one thread that takes the connection
+      std::chrono::steady_clock::time_point acceptedAt;
+      int restarts = 0;
+      std::string peer;
+    };
+
     std::mutex mutex;
+    std::map<BoSocketHandle, Pending> pending;
     std::set<BoSocketHandle> handles;
   };
 
-  static void
-  serve(const std::shared_ptr<Connections> &connections, BoSocketHandle socket, const std::string &peer,
-        const ServerSecurity &security);
+  static void serve(
+      const std::shared_ptr<Connections> &connections, const std::shared_ptr<std::atomic<bool>> &started,
+      BoSocketHandle socket, const std::string &peer, const ServerSecurity &security
+  );
+  // starts the thread of a connection again when it has not started in time
+  static void restartStalled(const std::shared_ptr<Connections> &connections, const ServerSecurity &security);
   void finishConnections();
 
   std::string m_host;

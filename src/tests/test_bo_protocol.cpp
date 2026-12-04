@@ -1,14 +1,14 @@
 // The conformance test of the protocol of 'bo server' (docs/PROTOCOL.md): the main() and the
 // scenarios of the synchronization sessions. The server is started in a subprocess and is
-// tested by a raw client over a socket (the client code of bo is not involved).
+// tested by a raw client over a TLS connection (the client code of bo is not involved).
 //
 // Covered here:
-//   - welcome message (with the TLS announcement), echo of the parameters
+//   - welcome message (inside TLS), echo of the parameters
 //   - snapshot: empty, wrong md5, not YAML, invalid entries, path with '..'
 //   - actions: UPDATE (new and existing file, file mode), DELETE, zero-size file
 //   - files the server can not write are skipped; paths with non-ascii letters
 //   - file upload with a wrong md5 or cut short: nothing is left on the server
-// The remote commands are in test_bo_protocol_commands.cpp, TLS and mTLS in
+// The remote commands are in test_bo_protocol_commands.cpp, TLS and the keys file in
 // test_bo_protocol_tls.cpp.
 //
 // The test detects whether the server runs on windows (for example a windows binary under
@@ -26,19 +26,6 @@ namespace test {
 
 namespace {
 
-bool isFingerprintLine(const std::string &line) {
-  if (!startsWith(line, "TLS ") || line.size() != 4 + 64) {
-    return false;
-  }
-  for (size_t i = 4; i < line.size(); i++) {
-    char c = line[i];
-    bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-    if (!hex) {
-      return false;
-    }
-  }
-  return true;
-}
 
 std::string octal(unsigned int mode) {
   char buf[16];
@@ -64,19 +51,14 @@ bool noLeftovers(const std::string &dir) {
 void testWelcomeAndParams(ProtocolState &state) {
   RawClient client;
   std::vector<std::string> lines = split(client.welcome, '\n');
-  std::string announced;
-  bool known = true;
-  for (size_t i = 1; i + 1 < lines.size(); i++) { // the lines between the welcome and the prompt
-    if (announced.empty() && startsWith(lines[i], "TLS ")) {
-      announced = lines[i].substr(4);
-    }
-    known = known && (isFingerprintLine(lines[i]) || lines[i] == "MTLS");
-  }
-  bool firstOk = !lines.empty() && lines[0] == std::string("Welcome to bo server (") + WSJCPP_APP_VERSION + ")";
-  bool lastOk = !lines.empty() && lines.back() == "TARGET_DIR? ";
-  check(firstOk && lastOk && known, "welcome message: " + pythonListRepr(lines));
-  state.fingerprint = announced;
-  check(!state.fingerprint.empty(), "the server announces TLS with a sha-256 fingerprint");
+  std::vector<std::string> expected = {"Welcome to bo server (" WSJCPP_APP_VERSION ")", "TARGET_DIR? "};
+  check(client.tlsEstablished && lines == expected, "welcome message inside TLS: " + pythonListRepr(lines));
+  std::string certificateError;
+  std::string ofFile;
+  Tls::certificateFingerprint(pathJoin(state.serverHome, "id.crt"), ofFile, certificateError);
+  bool shown = client.socket().peerFingerprint(state.fingerprint) && !state.fingerprint.empty();
+  check(shown && state.fingerprint == ofFile,
+        "the certificate of the server (BO_HOME/id.crt) is shown in the handshake");
   checkReply(client.cmd("TARGET_DIR", state.targetDir), "ACCEPTED " + state.targetDir, "TARGET_DIR echo");
   checkReply(client.cmd("SUB_DIR", "sub"), "ACCEPTED sub", "SUB_DIR echo");
   checkReply(client.cmd("SUB_DIR"), "ACCEPTED ", "SUB_DIR without value: 'ACCEPTED ' + space");
@@ -344,12 +326,24 @@ void testFileErrors(ProtocolState &state) {
     client.send(ACTION_REQUEST);
     client.recv();
     client.send("01234");
-    client.shutdownWrite(); // the upload is cut short
+    client.shutdownWrite(); // the upload is cut short: "no more data", the answers are still read
     std::string data;
     bool closed = client.readAll(data);
     checkReply(closed ? data : "", "WRONG_MD5", "upload cut short: WRONG_MD5");
   }
   check(!exists(cutFile), "upload cut short: no file is created");
+  {
+    // the connection just breaks (a crash, a lost network): no file and no garbage is left
+    RawClient client;
+    sendSnapshot(client, target, snapshot({{"cut.txt", updateEntry("0123456789")}}));
+    client.recv();
+    client.send(ACTION_REQUEST);
+    client.recv();
+    client.send("01234");
+    client.close();
+  }
+  sleepSeconds(0.5); // the server needs a moment to see the end of the connection
+  check(!exists(cutFile), "a broken connection: no file is created");
   check(noLeftovers(target), "no temporary files are left in the target dir");
 }
 
@@ -381,7 +375,7 @@ int main() {
   } else {
     bo::test::testWelcomeAndParams(state);
     bo::test::detectWindowsServer(state);
-    bo::test::testStartTls(state);
+    bo::test::testTls(state);
     bo::test::testUnknownCommand(state);
     bo::test::testSnapshotErrors(state);
     bo::test::testActions(state);
@@ -393,7 +387,7 @@ int main() {
     bo::test::testRemoteCommand(state);
     bo::test::testTwoClients(state);
     bo::test::testServerAlive(state);
-    bo::test::testMtls(state);
+    bo::test::testClients(state);
     bo::test::check(!bo::test::exists(bo::test::pathJoin(state.serverWorkDir, "test")),
                     "the server does not leave a 'test' file in its working directory");
   }

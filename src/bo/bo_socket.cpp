@@ -116,6 +116,9 @@ bool Socket::shutdownWrite() {
   if (!isValid()) {
     return false;
   }
+  if (m_tls != nullptr) {
+    m_tls->closeNotify(); // in TLS the end of the data is said with "close_notify"
+  }
   return ::shutdown(m_handle, SHUTDOWN_WRITE) == 0;
 }
 

@@ -959,6 +959,15 @@ bool Tls::peerPublicKeyHash(std::string &hash) const {
   return !hash.empty();
 }
 
+bool Tls::closeNotify() {
+  if (m_ssl == nullptr) {
+    return false;
+  }
+  m_timedOut = false;
+  // once: the notice is sent (0), or the peer has sent its own one already (1)
+  return g_SSL_shutdown(m_ssl) >= 0;
+}
+
 void Tls::shutdown() {
   release();
 }
