@@ -21,7 +21,7 @@
 #include <iostream>
 
 #include "bo/bo_server.h"
-#include "bo/bo_yaml.h"
+#include "bo/utils/bo_yaml.h"
 #include "bo_test_utils.h"
 
 namespace bo {

@@ -45,7 +45,7 @@
 #include <vector>
 
 #include "bo_global.h"
-#include "bo_utils.h"
+#include "bo/utils/bo_utils.h"
 
 namespace bo {
 

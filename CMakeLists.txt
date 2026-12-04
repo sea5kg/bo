@@ -54,8 +54,8 @@ list (APPEND WSJCPP_INCLUDE_DIRS "src/include")
 list (APPEND WSJCPP_INCLUDE_DIRS "src/third_party")
 
 list (APPEND WSJCPP_SOURCES "src/third_party/md5/md5.cpp")
-list (APPEND WSJCPP_SOURCES "src/bo/bo_utils.cpp")
-list (APPEND WSJCPP_SOURCES "src/bo/bo_yaml.cpp")
+list (APPEND WSJCPP_SOURCES "src/bo/utils/bo_utils.cpp")
+list (APPEND WSJCPP_SOURCES "src/bo/utils/bo_yaml.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/bo_socket.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/bo_tls.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/bo_process.cpp")
@@ -82,7 +82,8 @@ include_directories(${WSJCPP_INCLUDE_DIRS})
 add_executable (bo ${WSJCPP_SOURCES})
 
 if(WIN32)
-    target_link_libraries(bo ${WSJCPP_LIBRARIES} ws2_32)  # winsock; LoadLibrary needs no library
+    target_link_libraries(bo ${WSJCPP_LIBRARIES} ws2_32 secur32)  # winsock; LSA (the rights of a service account);
+                                                                  # LoadLibrary needs no library
 else()
     target_link_libraries(bo ${WSJCPP_LIBRARIES} pthread ${CMAKE_DL_LIBS})
 endif()

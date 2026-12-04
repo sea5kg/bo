@@ -53,10 +53,12 @@ struct WinServiceOptions {
   std::string configDir;          // --config-dir: the directory with bo-server.yml and the identity
   std::string startup = "auto";   // --startup: auto | manual
   // --user: the account the service runs under. "system": LocalSystem. Or an account
-  // ("DOMAIN\\name", ".\\name", "name@domain"): then the service gets the environment of that
-  // user. An account needs its password to be registered as a service: it is asked for in
-  // the console when the service is installed (not echoed); the service manager keeps it,
-  // bo does not
+  // (".\\name", "DOMAIN\\name", "name@domain" — also with '/' and without the domain: an
+  // account of this computer): then the service gets the environment of that user. An
+  // account needs its password to be registered as a service: it is asked for in the
+  // console when the service is installed (shown as '*'); the service manager keeps it,
+  // bo does not. The account and the password are checked before the service is made:
+  // a Microsoft account can not run a service, Windows needs a local or a domain one
   std::string user;
 };
 

@@ -46,10 +46,12 @@
 #include <vector>
 
 #include "bo_server.h"
-#include "bo_utils.h"
+#include "bo/utils/bo_utils.h"
 
 #ifdef _WIN32
 #include <conio.h>
+#include <cwchar>
+#include <ntsecapi.h>
 #include <windows.h>
 #include <winsvc.h>
 #endif
@@ -233,7 +235,207 @@ bool needsPassword(const std::string &user) {
          !endsWithText(s, "\\localservice") && !endsWithText(s, "\\networkservice");
 }
 
-// The password of the account for the service manager: typed in the console, not echoed.
+// The account of the service for the service manager. It is given as DOMAIN\name or .\name
+// ('/' is taken for '\', a name without a domain is an account of this computer). The account
+// has to exist: it is looked up by its SID, and the account is named the way the system names
+// it (so 'name@domain' works too — the service manager itself wants DOMAIN\name). The name
+// and the domain of a logon are the same parts. Returns false with the reason
+bool resolveAccount(
+    const std::string &user, std::wstring &account, std::wstring &logonName, std::wstring &logonDomain,
+    std::vector<unsigned char> &sid, std::string &error
+) {
+  std::wstring given = utf8ToWide(trim(user));
+  for (wchar_t &c : given) {
+    if (c == L'/') {
+      c = L'\\'; // written with a slash: it is the same account
+    }
+  }
+  std::string name = toLower(wideToUtf8(given));
+  if (name == "localservice" || name == ".\\localservice") {
+    account = L"NT AUTHORITY\\LocalService";
+  } else if (name == "networkservice" || name == ".\\networkservice") {
+    account = L"NT AUTHORITY\\NetworkService";
+  } else {
+    account = given.find(L'\\') == std::wstring::npos ? L".\\" + given : given; // this computer by default
+  }
+  bool hadDomain = account != given || given.find(L'\\') != std::wstring::npos;
+  size_t slash = account.find(L'\\');
+  logonName = slash == std::wstring::npos ? account : account.substr(slash + 1);
+  logonDomain = slash == std::wstring::npos ? L"." : account.substr(0, slash);
+  if (logonName.empty()) {
+    error = "The account '" + user + "' has no name: give it as .\\name, DOMAIN\\name or system";
+    return false;
+  }
+  // The lookup: '.' is the name of this computer. A name without a domain may belong to an
+  // account of a domain too: it is looked for there when this computer has no such account
+  std::vector<std::wstring> candidates;
+  if (logonDomain == L".") {
+    wchar_t computer[MAX_COMPUTERNAME_LENGTH + 1] = {0};
+    DWORD computerSize = MAX_COMPUTERNAME_LENGTH + 1;
+    candidates.push_back(
+        GetComputerNameW(computer, &computerSize) ? std::wstring(computer) + L"\\" + logonName : account
+    );
+  } else {
+    candidates.push_back(account);
+  }
+  if (!hadDomain) {
+    candidates.push_back(logonName);
+  }
+  bool found = false;
+  DWORD code = ERROR_SUCCESS;
+  for (const std::wstring &candidate : candidates) {
+    DWORD sidSize = 0;
+    DWORD domainSize = 0;
+    SID_NAME_USE use = SidTypeUnknown;
+    SetLastError(ERROR_SUCCESS);
+    LookupAccountNameW(nullptr, candidate.c_str(), nullptr, &sidSize, nullptr, &domainSize, &use);
+    code = GetLastError();
+    if (code != ERROR_INSUFFICIENT_BUFFER) { // the account is found: the sizes of its SID and domain
+      continue;
+    }
+    sid.assign(sidSize, 0);
+    std::vector<wchar_t> foundDomain(domainSize, 0);
+    SetLastError(ERROR_SUCCESS);
+    if (LookupAccountNameW(nullptr, candidate.c_str(), sid.data(), &sidSize, foundDomain.data(), &domainSize, &use)) {
+      code = ERROR_SUCCESS;
+      found = true;
+      break;
+    }
+    code = GetLastError();
+  }
+  if (!found) {
+    error = "The account '" + user + "' is not found: " + lastErrorText(code) +
+            " (an account of this computer: .\\name; of a domain: DOMAIN\\name; or system)";
+    return false;
+  }
+  // how the system names the account: DOMAIN\name
+  DWORD nameSize = 0;
+  DWORD canonicalDomainSize = 0;
+  SID_NAME_USE use = SidTypeUnknown;
+  SetLastError(ERROR_SUCCESS);
+  LookupAccountSidW(nullptr, sid.data(), nullptr, &nameSize, nullptr, &canonicalDomainSize, &use);
+  code = GetLastError();
+  if (code == ERROR_INSUFFICIENT_BUFFER) {
+    std::vector<wchar_t> canonicalName(nameSize, 0);
+    std::vector<wchar_t> canonicalDomain(canonicalDomainSize, 0);
+    if (LookupAccountSidW(
+            nullptr, sid.data(), canonicalName.data(), &nameSize, canonicalDomain.data(), &canonicalDomainSize, &use
+        )) {
+      logonDomain = canonicalDomain.data();
+      logonName = canonicalName.data();
+      account = logonDomain + L"\\" + logonName;
+    }
+  }
+  return true;
+}
+
+// Is the password of the account right? The same service logon the service manager makes at
+// the start of the service (the account has to have the right "Log on as a service" already):
+// it shows the reason exactly, unlike CreateService, which says the same for everything
+bool checkPassword(
+    const std::wstring &name, const std::wstring &domain, const std::wstring &password, std::string &error
+) {
+  HANDLE token = nullptr;
+  if (LogonUserW(
+          name.c_str(), domain.c_str(), password.c_str(), LOGON32_LOGON_SERVICE, LOGON32_PROVIDER_DEFAULT, &token
+      )) {
+    CloseHandle(token);
+    return true;
+  }
+  DWORD code = GetLastError();
+  std::string why = lastErrorText(code);
+  std::string whatToDo = "give the account a password";
+  switch (code) {
+    case ERROR_LOGON_FAILURE:
+      why = "the password is wrong — or the account is a Microsoft account (the one used to sign in to Windows)";
+      whatToDo = "check the password; a service can run only under a local account or a domain account: make one "
+                 "(as administrator: net user <name> <password> /add) and give it in --user";
+      break;
+    case ERROR_PRIVILEGE_NOT_HELD:
+      why = "Windows does not let the password be checked here: usually the account is a Microsoft account (the one "
+            "used to sign in to Windows)";
+      whatToDo = "a service can run only under a local account or a domain account: make one (as administrator: "
+                 "net user <name> <password> /add) and give it in --user";
+      break;
+    case ERROR_PASSWORD_EXPIRED:
+      why = "the password has expired";
+      whatToDo = "set a new password for the account";
+      break;
+    case ERROR_PASSWORD_MUST_CHANGE:
+      why = "the password has to be changed at the next logon";
+      whatToDo = "sign in as this account once and change the password (or: net user <name> <password>)";
+      break;
+    case ERROR_ACCOUNT_DISABLED:
+      why = "the account is disabled";
+      whatToDo = "enable it (net user <name> /active:yes)";
+      break;
+    case ERROR_ACCOUNT_LOCKED_OUT:
+      why = "the account is locked out (too many wrong passwords in a row)";
+      whatToDo = "wait or unlock it (net user <name> /active:yes)";
+      break;
+    case ERROR_ACCOUNT_RESTRICTION:
+      why = "the account is restricted — usually its password is empty, and such an account can not run a service";
+      break;
+    case ERROR_LOGON_TYPE_NOT_GRANTED:
+      why = "the right 'Log on as a service' does not work for the account on this computer";
+      whatToDo = "look at the local security policy (secpol.msc, User Rights Assignment)";
+      break;
+    default:
+      whatToDo = "";
+      break;
+  }
+  error = "The account '" + wideToUtf8(name) + "' can not run a service: " + why + "." +
+          (whatToDo.empty() ? "" : " What to do: " + whatToDo + ".");
+  return false;
+}
+
+// Gives the account the right "Log on as a service" (secpol: Local Policy, User Rights
+// Assignment): without it the service manager can not start a service under the account
+bool grantServiceLogonRight(const std::vector<unsigned char> &sid, std::string &error) {
+  LSA_OBJECT_ATTRIBUTES attributes;
+  std::memset(&attributes, 0, sizeof(attributes));
+  attributes.Length = sizeof(attributes);
+  LSA_HANDLE policy = nullptr;
+  NTSTATUS status = LsaOpenPolicy(nullptr, &attributes, POLICY_LOOKUP_NAMES, &policy);
+  if (status != 0) {
+    error = "LsaOpenPolicy: " + lastErrorText(LsaNtStatusToWinError(status));
+    return false;
+  }
+  static const wchar_t serviceLogonRight[] = L"SeServiceLogonRight"; // SE_SERVICE_LOGON_NAME
+  LSA_UNICODE_STRING right;
+  std::memset(&right, 0, sizeof(right));
+  right.Buffer = const_cast<PWSTR>(serviceLogonRight);
+  right.Length = static_cast<USHORT>(std::wcslen(serviceLogonRight) * sizeof(WCHAR));
+  right.MaximumLength = static_cast<USHORT>(right.Length + sizeof(WCHAR));
+  PSID accountSid = const_cast<unsigned char *>(sid.data());
+  status = LsaAddAccountRights(policy, accountSid, &right, 1);
+  LsaClose(policy);
+  if (status != 0) {
+    error = "LsaAddAccountRights: " + lastErrorText(LsaNtStatusToWinError(status));
+    return false;
+  }
+  return true;
+}
+
+// The account of the registered service (DOMAIN\name, or NT AUTHORITY\LocalService) with
+// its password: what services.msc does in "Log On". The password is not checked here: the
+// service manager would show a wrong one only when the service starts — it is checked by the
+// caller before
+bool setServiceAccount(
+    SC_HANDLE service, const std::wstring &account, const std::wstring &password, std::string &error
+) {
+  // (the header of mingw has one parameter more than the documentation: lpDisplayName)
+  if (ChangeServiceConfigW(
+          service, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE, nullptr, nullptr, nullptr, nullptr,
+          account.c_str(), password.c_str(), nullptr
+      )) {
+    return true;
+  }
+  error = scmError("ChangeServiceConfig");
+  return false;
+}
+
+// The password of the account for the service manager: typed in the console, shown as '*'.
 // Returns false when it can not be asked for (the input is not a console)
 bool servicePassword(const std::string &user, std::wstring &password, std::string &error) {
   password.clear();
@@ -254,6 +456,7 @@ bool servicePassword(const std::string &user, std::wstring &password, std::strin
     } else if (c == '\b') {
       if (!password.empty()) {
         password.pop_back();
+        std::cout << "\b \b" << std::flush;
       }
     } else if (c == 0x03) { // Ctrl+C
       std::cout << "\n";
@@ -261,6 +464,7 @@ bool servicePassword(const std::string &user, std::wstring &password, std::strin
       return false;
     } else if (c >= 0x20) {
       password += static_cast<wchar_t>(c);
+      std::cout << '*' << std::flush;
     }
   }
   std::cout << "\n";
@@ -321,12 +525,34 @@ bool winServiceInstall(const WinServiceOptions &options, std::string &error) {
   }
   std::string commandLine = "\"" + executable + "\" win-service run --name \"" + options.name + "\" --config-dir \"" +
                             configDir.u8string() + "\"";
-  // the account of the service: LocalSystem ("system") or the given account with its password
+  // The account of the service: LocalSystem ("system") or the given account with its password.
+  // The account and the password are checked before anything is registered: the service
+  // manager would only say that one of them is wrong
   bool systemAccount = toLower(trim(options.user)) == "system";
-  std::wstring account = systemAccount ? std::wstring() : utf8ToWide(trim(options.user));
+  std::wstring account;
+  std::wstring logonName;
+  std::wstring logonDomain;
+  std::vector<unsigned char> sid;
   std::wstring password;
-  if (!systemAccount && needsPassword(options.user) && !servicePassword(options.user, password, error)) {
+  if (!systemAccount && !resolveAccount(options.user, account, logonName, logonDomain, sid, error)) {
     return false;
+  }
+  std::string accountUtf8 = wideToUtf8(account);
+  bool withPassword = !systemAccount && needsPassword(accountUtf8);
+  if (withPassword) {
+    // The right to run a service is given before the password is checked: the check is the
+    // same logon the service manager makes when it starts the service
+    if (!servicePassword(accountUtf8, password, error)) {
+      return false;
+    }
+    if (!grantServiceLogonRight(sid, error)) {
+      error = "The right 'Log on as a service' could not be given to '" + accountUtf8 + "': " + error +
+              ". Give it by hand (secpol.msc: Local Policy, User Rights Assignment), or the service does not start";
+      return false;
+    }
+    if (!checkPassword(logonName, logonDomain, password, error)) {
+      return false;
+    }
   }
   std::wstring name = utf8ToWide(options.name);
   SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
@@ -334,22 +560,25 @@ bool winServiceInstall(const WinServiceOptions &options, std::string &error) {
     error = scmError("OpenSCManager");
     return false;
   }
+  // The service is registered under LocalSystem first and gets the account afterwards, the
+  // way services.msc does it: CreateService checks the password its own way and can refuse an
+  // account that runs the service fine. The password is checked above, with the same logon the
+  // service manager makes when it starts the service
   SC_HANDLE service = CreateServiceW(
       scm, name.c_str(), L"bo server", SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
       options.startup == "manual" ? SERVICE_DEMAND_START : SERVICE_AUTO_START, SERVICE_ERROR_NORMAL,
-      utf8ToWide(commandLine).c_str(), nullptr, nullptr, systemAccount ? nullptr : account.c_str(),
-      password.empty() ? nullptr : password.c_str(), nullptr
+      utf8ToWide(commandLine).c_str(), nullptr, nullptr, nullptr, nullptr, nullptr
   );
   if (service == nullptr) {
-    DWORD code = GetLastError();
-    error = code == ERROR_SERVICE_EXISTS
+    error = GetLastError() == ERROR_SERVICE_EXISTS
                 ? "The service '" + options.name + "' already exists: 'bo win-service uninstall' removes it"
                 : scmError("CreateService");
-    if (code == ERROR_LOGON_FAILURE || code == ERROR_NO_SUCH_USER || code == ERROR_ACCOUNT_DISABLED ||
-        code == ERROR_PASSWORD_EXPIRED) {
-      error += " (the account '" + options.user + "' or its password)";
-    }
     closeServiceHandles(nullptr, scm);
+    return false;
+  }
+  if (!systemAccount && !setServiceAccount(service, account, password, error)) {
+    DeleteService(service); // not the account that was asked for: no service is left
+    closeServiceHandles(service, scm);
     return false;
   }
   SERVICE_DESCRIPTIONW description;

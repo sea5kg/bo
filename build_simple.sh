@@ -118,7 +118,7 @@ else
         fi
     fi
     "$WIN_CXX" -std=c++17 -O2 -DNDEBUG -static -pthread "${WIN_FLAGS[@]}" -I src -I src/include \
-        src/main.cpp src/bo/*.cpp src/third_party/md5/md5.cpp "${WIN_RES[@]}" -o bo.exe -lws2_32
+        src/main.cpp src/bo/utils/*.cpp src/bo/*.cpp src/third_party/md5/md5.cpp "${WIN_RES[@]}" -o bo.exe -lws2_32
     check_ret $? "windows cross build ($WIN_CXX) -> bo.exe"
     if [ ${#WIN_RES[@]} -gt 0 ] && ! grep -a -q "activeCodePage" bo.exe; then
         echo "WARNING: bo.exe was built without the manifest"

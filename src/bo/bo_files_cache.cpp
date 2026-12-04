@@ -43,8 +43,8 @@
 #include <iostream>
 #include <set>
 
-#include "bo_utils.h"
-#include "bo_yaml.h"
+#include "bo/utils/bo_utils.h"
+#include "bo/utils/bo_yaml.h"
 
 namespace bo {
 

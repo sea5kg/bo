@@ -52,7 +52,7 @@
 #include "bo/bo_server.h"
 #include "bo/bo_win_service.h"
 #include "bo/bo_tls.h"
-#include "bo/bo_utils.h"
+#include "bo/utils/bo_utils.h"
 #include "bo_global.h"
 
 namespace fs = std::filesystem;
@@ -199,7 +199,8 @@ int runWinServiceCommand(const ArgsParser &args) {
       bo::fatal(
         80,
         "'bo win-service install' needs --user system|<name>: the account the service runs under. 'system' is "
-        "LocalSystem; or an account like DOMAIN\\name, then the service gets the environment of that user" +
+        "LocalSystem; or an account like .\\name, DOMAIN\\name — then the service gets the environment "
+        "of that user" +
             (currentUser.empty() ? std::string() : " (the current user is " + currentUser + ")")
       );
     }
@@ -217,10 +218,14 @@ int runWinServiceCommand(const ArgsParser &args) {
     if (!bo::winServiceInstall(options, error)) {
       bo::fatal(80, error);
     }
+    // the account as the service manager has it now (DOMAIN\name, LocalSystem, ...)
+    bo::WinServiceStatus status;
+    std::string account = bo::toLower(bo::trim(options.user)) == "system" ? "LocalSystem" : bo::trim(options.user);
+    if (bo::winServiceQuery(options.name, status, error)) {
+      account = status.account;
+    }
     std::cout << "The service '" << options.name << "' is registered (startup " << options.startup << ")\n"
-              << "  Account:  "
-              << (bo::toLower(bo::trim(options.user)) == "system" ? std::string("LocalSystem") : bo::trim(options.user))
-              << "\n"
+              << "  Account:  " << account << "\n"
               << "  Settings: " << settings.configPath << "\n"
               << "  Keys:     " << bo::serverKeysOf(settings).keyPath << " (the certificate: "
               << bo::serverKeysOf(settings).certPath << ")\n"

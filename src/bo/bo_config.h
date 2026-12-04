@@ -40,7 +40,7 @@
 #include <vector>
 
 #include "bo_global.h"
-#include "bo_yaml.h"
+#include "bo/utils/bo_yaml.h"
 
 namespace bo {
 

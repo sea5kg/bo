@@ -10,8 +10,8 @@
 #   test_bo_server     the settings of the server: bo-server.yml, 'bo server init', --config-dir
 
 set(BO_TEST_BO_SOURCES
-    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_utils.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_yaml.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/utils/bo_utils.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/utils/bo_yaml.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_socket.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_tls.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_process.cpp"
