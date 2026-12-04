@@ -101,9 +101,24 @@ public:
   // Creates the identity (id.key, id.crt, id.pub) in homeDir if it does not exist yet
   static bool ensureIdentity(const std::string &homeDir, std::string &error);
 
+  // A key with its certificate and its public key in these files (PEM). When the key is missing
+  // a new one is made with a self-signed certificate and the public key; when only the public
+  // key is missing it is taken from the certificate. Returns false with the error
+  static bool ensureKeyFiles(
+      const std::string &keyPath, const std::string &certPath, const std::string &pubPath, std::string &error
+  );
+
   // What 'bo config pubkey' shows: the files of the identity (it is created when there is
   // none), the sha-256 of the public key and the public key as PEM. Returns false with the error
   static bool publicKeyReport(const std::string &homeDir, std::string &report, std::string &error);
+
+  // A private key of the server that is not the made identity ('server-key-private' of
+  // bo-server.yml). ensurePublicKey: the public key file is made from the private key when it
+  // is missing and has to belong to it when it is there. ensureCertificate: the self-signed
+  // certificate is made from the key when it is missing and has to belong to it when it is
+  // there. Return false with the error
+  static bool ensurePublicKey(const std::string &keyPath, const std::string &pubPath, std::string &error);
+  static bool ensureCertificate(const std::string &keyPath, const std::string &certPath, std::string &error);
 
   // SHA-256 of the DER certificate as a hex string
   static bool certificateFingerprint(const std::string &certPath, std::string &fingerprint, std::string &error);

@@ -1,10 +1,10 @@
 // The scenarios of the conformance test about TLS (see test_bo_protocol.cpp). The connection
-// is TLS from its first byte and the client has to be one of the machines of the keys file
+// is TLS from its first byte and the client has to be one of the machines of the keys of the server
 // of the server. Covered:
 //   - nothing is said in the open: a plaintext client gets no welcome
 //   - a client without a certificate: the handshake is refused
-//   - a client with a key that is not in the keys file: FAILED with the reason, then closed
-//   - the keys file is read on every connection: a key added or removed is in force at once;
+//   - a client with a key that is not in the keys of the server: FAILED with the reason, then closed
+//   - the keys are read on every connection: a key added or removed is in force at once;
 //     an empty file and a missing file let nobody in
 
 #include <iostream>
@@ -16,8 +16,29 @@ namespace test {
 
 namespace {
 
-// the identity of a machine that is not in the keys file (made by testTls)
+// the identity of a machine that is not in the keys of the server (made by testTls)
 std::string g_stranger;
+
+// The keys of the server: the keys of every file of the directory; setKeys makes the
+// directory with one file ("" — an empty directory)
+std::string allKeys(const std::string &dir) {
+  std::string keys;
+  for (const std::string &name : listDir(dir)) {
+    std::string content;
+    if (readFile(pathJoin(dir, name), content)) {
+      keys += content;
+    }
+  }
+  return keys;
+}
+
+void setKeys(const std::string &dir, const std::string &keys) {
+  removeRecursively(dir);
+  makeDirs(dir);
+  if (!keys.empty()) {
+    writeFile(pathJoin(dir, "key.pub"), keys);
+  }
+}
 
 } // namespace
 
@@ -53,47 +74,48 @@ void testTls(ProtocolState &state) {
   check(
     client.tlsEstablished &&
         startsWith(client.welcome, "FAILED the public key of this client is not in the keys file of the server"),
-    withGot("a client with a key that is not in the keys file: FAILED with the reason", client.welcome)
+    withGot("a client with a key that is not in the keys of the server: FAILED with the reason", client.welcome)
   );
   check(closed && data.empty(), "... then the connection is closed and nothing else is answered");
 }
 
 void testClients(ProtocolState &state) {
-  std::string keysPath = pathJoin(state.serverWorkDir, "auth_keys");
-  std::string keys;
+  std::string keysDir = pathJoin(state.serverWorkDir, "clients");
+  std::string keys = allKeys(keysDir);
   std::string strangerPub;
-  if (!readFile(keysPath, keys) || !readFile(pathJoin(g_stranger, "id.pub"), strangerPub)) {
-    check(false, "the keys file of the test server and the key of the stranger are read");
+  if (keys.empty() || !readFile(pathJoin(g_stranger, "id.pub"), strangerPub)) {
+    check(false, "the keys of the test server and the key of the stranger are read");
     return;
   }
-  writeFile(keysPath, keys + "# the stranger\n" + strangerPub + "\n");
+  writeFile(pathJoin(keysDir, "stranger.pub"), strangerPub);
   {
     RawClient client(SERVER_PORT, g_stranger);
     check(client.tlsEstablished && startsWith(client.welcome, "Welcome to bo server"),
-          "a key added to the keys file while the server runs lets the machine in at once");
+          "a key file added to the clients directory while the server runs lets the machine in at once");
   }
-  writeFile(keysPath, keys);
+  removeFile(pathJoin(keysDir, "stranger.pub"));
   {
     RawClient client(SERVER_PORT, g_stranger);
     check(startsWith(client.welcome, "FAILED the public key of this client"),
-          "a key removed from the keys file is refused at once");
+          "a key file removed from the clients directory: refused at once");
   }
-  writeFile(keysPath, "");
-  {
-    RawClient client;
-    check(startsWith(client.welcome, "FAILED the public key of this client"), "an empty keys file: nobody may connect");
-  }
-  removeFile(keysPath);
+  setKeys(keysDir, "");
   {
     RawClient client;
     check(startsWith(client.welcome, "FAILED the public key of this client"),
-          "a missing keys file: nobody may connect");
+          "an empty clients directory: nobody may connect");
   }
-  writeFile(keysPath, keys);
+  removeRecursively(keysDir);
+  {
+    RawClient client;
+    check(startsWith(client.welcome, "FAILED the public key of this client"),
+          "a missing clients directory: nobody may connect");
+  }
+  setKeys(keysDir, keys);
   {
     RawClient client;
     check(client.tlsEstablished && startsWith(client.welcome, "Welcome to bo server"),
-          "the keys file back: the machine is let in again");
+          "the keys back: the machine is let in again");
   }
 }
 

@@ -43,15 +43,14 @@ namespace bo {
 // winServiceSupported() is false and the rest answers that it is for windows only.
 //
 // The service manager starts the server as
-//     "<bo.exe>" win-service run --name <name> --config-dir <dir> --bo-home <dir>
-// where --config-dir is the directory with bo-server.yml and --bo-home is BO_HOME of the
-// server (its identity). Everything the server prints goes to bo-server.log in the
-// config directory (with the time of every line).
+//     "<bo.exe>" win-service run --name <name> --config-dir <dir>
+// where --config-dir is the directory with bo-server.yml (and the identity of the server).
+// Everything the server prints goes to bo-server.log in the config directory (with the
+// time of every line).
 
 struct WinServiceOptions {
   std::string name = "bo-server"; // --name: the name of the service
-  std::string configDir;          // --config-dir: the directory with bo-server.yml
-  std::string homeDir;            // --bo-home: BO_HOME of the server (id.key, id.crt, id.pub)
+  std::string configDir;          // --config-dir: the directory with bo-server.yml and the identity
   std::string startup = "auto";   // --startup: auto | manual
   // --user: the account the service runs under. "system": LocalSystem. Or an account
   // ("DOMAIN\\name", ".\\name", "name@domain"): then the service gets the environment of that

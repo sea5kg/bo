@@ -8,9 +8,11 @@ socket, against it:
 test_bo_protocol   the conformance test of the protocol (docs/PROTOCOL.md): 120 checks
 test_bo_sync       the end-to-end test of 'bo sync': the file trees have to match
 test_bo_remote     remote commands, error handling and the CLI: 40 checks
-test_bo_tls        TLS, the keys file, the fingerprint pinning and the trust question: 57 checks
+test_bo_tls        TLS, the keys of the machines, the fingerprint pinning and the trust question:
+                   58 checks
 test_bo_server     the settings of the server (bo-server.yml, 'bo server init', --config-dir), the
-                   stop on SIGTERM, 'bo win-service' without the service manager: 48 checks
+                   clients directories and the keys of the server (server.key, server-key-private),
+                   the stop on SIGTERM, 'bo win-service' without the service manager: 81 checks
 ```
 
 ## Running

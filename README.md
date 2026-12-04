@@ -22,7 +22,8 @@ Usage:
     'bo remote run <cmd> <arg1> <arg2> ... <argN>' - call command on remote host
     'bo server' - start server (the settings are read from bo-server.yml in the current directory)
     'bo server --config-dir <dir>' - the directory with bo-server.yml
-    'bo server init [--config-dir <dir>]' - create the default bo-server.yml and auth_keys
+    'bo server init [--config-dir <dir>]' - create bo-server.yml, the directory clients and the keys of
+        the server (server.key, server.crt, server.pub)
 ```
 
 
@@ -133,13 +134,16 @@ Wine — see [docs/TESTS.md](docs/TESTS.md).
 
 The connection between the client and the server is always TLS, from its first byte: nothing
 travels in the open, not even the version of the server. And the server accepts a machine
-only when it shows the certificate of one of the keys of its keys file — so both sides always
+only when it shows the certificate of one of the keys in its `clients` directories — so both
+sides always
 know who they talk to. Without the TLS library neither the server nor the client starts.
 
-Every machine gets an identity on the first use (`BO_HOME/id.key`, `id.crt`, `id.pub`): the
-server logs the SHA-256 fingerprint of its certificate at start, the client prints it after
-every connection. To pin the server, put the fingerprint into `config.yml` (or use
-`known_hosts` below):
+Every machine gets its keys on the first use: the client an identity (`id.key`, `id.crt`,
+`id.pub`) in `BO_HOME`, the server `server.key`, `server.crt`, `server.pub` in its config
+directory next to `bo-server.yml` (the server does not use `BO_HOME`). The server logs the
+SHA-256 fingerprint of its
+certificate at start, the client prints it after every connection. To pin the server, put
+the fingerprint into `config.yml` (or use `known_hosts` below):
 
 ```yaml
 servers:
@@ -154,10 +158,12 @@ creates the default one, see "Run bo server" below):
 | Key | Meaning |
 |---|---|
 | `port` | the port to listen on |
-| `clients` | the file with the public keys of the machines that may connect, see below |
+| `clients` | the list of the directories with the public keys of the machines that may connect, see below |
+| `server-key-private` | a private key of the server of your own instead of `server.key` next to the settings, see "Run bo server" |
+| `server-key-public` | where the public key of that key goes (optional) |
 
-`require_tls` of the settings before v0.2.0 is ignored (the server warns about it): TLS is
-always used now.
+`require_tls` of the settings before v0.2.0 is ignored (with a warning): TLS is always used
+now.
 
 ### Mutual authentication by public keys (like authorized_keys in ssh)
 
@@ -167,11 +173,12 @@ $ bo config pubkey
 
 prints the public key of this machine (`BO_HOME/id.pub`) and its sha-256.
 
-- **Server**: put the public keys of the allowed clients into the keys file of the server
-  (`clients` in `bo-server.yml`, by default `auth_keys` next to it; one PEM block per key,
-  `#` comments are allowed). Every client has to prove one of these keys; an empty or a
-  missing file means "nobody"; the file is re-read on every connection, and a client whose
-  key is not there is refused — the client prints its public key and where to add it.
+- **Server**: put the public key of every allowed client as a file into a directory listed
+  under `clients` in `bo-server.yml` (by default one — `clients` next to it): one file per
+  machine with the PEM block of its key, `#` comments are allowed. Every client has to
+  prove one of these keys; no keys at all (the directories are empty or missing) means
+  "nobody"; the files are re-read on every connection, and a client whose key is not there
+  is refused — the client prints its public key and where to put it.
 - **Client**: the trusted servers are in `BO_HOME/known_hosts`, like in ssh. When a server
   is not known yet, the client asks:
 
@@ -203,9 +210,14 @@ versions do not understand each other: before v0.2.0 the connection began in the
 $ cd C:\bo-server
 $ bo server init
 Created C:\bo-server\bo-server.yml
-Created an empty C:\bo-server\auth_keys: add the public keys of the machines that may
-connect ('bo config pubkey' on a machine prints its key)
+Created an empty C:\bo-server\clients: put a file with the public key
+of every machine that may connect there ('bo config pubkey' on a machine prints its key)
+Created the keys of the server: C:\bo-server\server.key, C:\bo-server\server.crt, C:\bo-server\server.pub
 ```
+
+Run in a directory that has `bo-server.yml` already, `bo server init` keeps the file (and
+says so, exit code 24) and makes only what is missing — the directory `clients`, the keys
+of the server.
 
 ```yaml
 # bo-server.yml: the settings of 'bo server' and of the windows service
@@ -213,20 +225,38 @@ connect ('bo config pubkey' on a machine prints its key)
 # the port to listen on
 port: 4319
 
-# the file with the public keys of the machines that may connect. A relative path is
-# relative to the directory of this file. The connection is always TLS with the
-# certificate of the machine: a machine whose key is not in this file is refused.
-# An empty file: nobody may connect.
-clients: ./auth_keys
+# the directories with the public keys of the machines that may connect: one file per
+# machine ('bo config pubkey' on a machine prints its key). A relative path is relative
+# to the directory of this file. The connection is always TLS with the certificate of the
+# machine: a machine whose key is not there is refused. No keys: nobody may connect.
+clients:
+  - ./clients
+  # - D:/bo/keys/team          # as many directories as you like
+
+# The keys of the server itself: by default server.key, server.crt and server.pub are made
+# in the directory of this file ('bo server init' makes them too). Your own private key
+# (the public key is made from it when it is missing; the certificate for TLS is made from
+# it too, the same path with .crt):
+# server-key-private: D:/bo/keys/server.key
+# server-key-public: D:/bo/keys/server.pub
 ```
 
-3. Add the public keys of the client machines to `auth_keys` (`bo config pubkey` on them
-   prints a key).
+3. Put the public key of every client machine as a file into `clients` (`bo config pubkey`
+   on a machine prints its key), for example `clients\work-laptop.pub`. The keys are read
+   on every connection: the server does not have to be restarted.
 4. Start the server in this directory:
 
 ```sh
 $ bo server                           # or from anywhere: bo server --config-dir C:\bo-server
 ```
+
+The keys of the server (`server.key`, `server.crt`, `server.pub`) are made in this directory
+by `bo server init` — and at the first start when they are missing: copy them together with
+the directory when the server moves. To use a private key of your own instead, point
+`server-key-private` in `bo-server.yml` to it: the certificate for TLS (the same path with
+`.crt`) and the public key (`server-key-public`, by default taken from the certificate) are
+made from the key when they are missing — and have to belong to it when they exist,
+otherwise the server does not start.
 
 Without `bo-server.yml` the server does not start. The default settings are the safe ones:
 TLS with the certificate of the machine, and nobody may connect until the keys are added.
@@ -243,11 +273,12 @@ Everything is done as administrator, in the directory of the server:
 
 ```sh
 $ cd C:\bo-server
-$ bo server init                     # bo-server.yml and an empty auth_keys
-$ bo win-service install --config-dir C:\bo-server
+$ bo server init                     # bo-server.yml, clients/ and the keys of the server
+$ bo win-service install --user system --config-dir C:\bo-server
 The service 'bo-server' is registered (startup auto)
+  Account:  LocalSystem
   Settings: C:\bo-server\bo-server.yml
-  Identity: C:\Users\me\.bo-by-sea5kg
+  Keys:     C:\bo-server\server.key (the certificate: C:\bo-server\server.crt)
   Log:      C:\bo-server\bo-server.log
 Start it: bo win-service start --name bo-server   (or: net start bo-server)
 $ bo win-service start
@@ -257,15 +288,20 @@ $ bo win-service stop
 $ bo win-service uninstall
 ```
 
+- `--user system|<name>` is mandatory: the account the service runs under.
+  - `system` is LocalSystem: the service has no user environment (mapped network drives,
+    the user's profile and `BO_HOME` of a user are not there).
+  - An account — `DOMAIN\name`, `.\name` or `name@domain` — makes the service run with the
+    environment and the profile of that user; to register the current user give their own
+    name. The password of the account is asked for in the console when the service is
+    installed (not echoed). The service manager keeps the password, `bo` does not; when the
+    password changes, register the service again (`uninstall`, then `install`).
 - `--config-dir <dir>` is mandatory: the directory with `bo-server.yml`; the settings are
   checked before anything is registered.
-- `--name` (default `bo-server`), `--startup auto|manual` (default `auto`), `--bo-home <dir>`:
-  BO_HOME of the service, where its identity (`id.key`, `id.crt`) lives — by default BO_HOME of
-  the user that installs the service, so the service has the same key as `bo server` started by
-  hand on this machine.
-- The service runs as LocalSystem: the paths in `bo-server.yml` have to be absolute (the
-  working directory of a service is `C:\Windows\System32`) and the identity directory has to be
-  readable by SYSTEM.
+- `--name` (default `bo-server`), `--startup auto|manual` (default `auto`).
+- The paths in `bo-server.yml` have to be absolute (the working directory of a service is
+  `C:\Windows\System32`), and the account of the service has to be able to read the config
+  directory — with the keys and the clients directories — and to write its log there.
 - Everything the server prints goes to `bo-server.log` in the config directory, every line
   with its time.
 - On other systems `bo win-service` answers that it is for windows only (exit code 80).

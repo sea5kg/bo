@@ -65,7 +65,6 @@ namespace {
 // what 'bo win-service run' was started with
 std::wstring g_serviceName;
 std::string g_configDir;
-std::string g_homeDir;
 
 SERVICE_STATUS_HANDLE g_statusHandle = nullptr;
 SERVICE_STATUS g_status = {};
@@ -213,7 +212,7 @@ void WINAPI serviceMain(DWORD argc, LPWSTR *argv) {
     reportStatus(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR, 0);
     return;
   }
-  BoServer server("0.0.0.0", settings, g_homeDir);
+  BoServer server("0.0.0.0", settings);
   g_server = &server;
   std::thread serverThread([&server]() { server.start(); });
   reportStatus(SERVICE_RUNNING, NO_ERROR, 0);
@@ -316,13 +315,12 @@ bool winServiceInstall(const WinServiceOptions &options, std::string &error) {
   }
   std::error_code ec;
   fs::path configDir = fs::absolute(fs::u8path(options.configDir), ec).lexically_normal();
-  fs::path homeDir = fs::absolute(fs::u8path(options.homeDir), ec).lexically_normal();
   if (ec || !fs::is_directory(configDir, ec)) {
     error = "The config directory does not exist: " + options.configDir;
     return false;
   }
   std::string commandLine = "\"" + executable + "\" win-service run --name \"" + options.name + "\" --config-dir \"" +
-                            configDir.u8string() + "\" --bo-home \"" + homeDir.u8string() + "\"";
+                            configDir.u8string() + "\"";
   // the account of the service: LocalSystem ("system") or the given account with its password
   bool systemAccount = toLower(trim(options.user)) == "system";
   std::wstring account = systemAccount ? std::wstring() : utf8ToWide(trim(options.user));
@@ -355,7 +353,7 @@ bool winServiceInstall(const WinServiceOptions &options, std::string &error) {
     return false;
   }
   SERVICE_DESCRIPTIONW description;
-  std::wstring text = L"bo server: synchronizes files and runs commands for the machines of its keys file";
+  std::wstring text = L"bo server: synchronizes files and runs commands for the machines of its clients directories";
   description.lpDescription = const_cast<LPWSTR>(text.c_str());
   ChangeServiceConfig2W(service, SERVICE_CONFIG_DESCRIPTION, &description);
   // the service manager starts the server again when it dies: a minute later
@@ -497,7 +495,6 @@ bool winServiceQuery(const std::string &name, WinServiceStatus &status, std::str
 int winServiceRun(const WinServiceOptions &options) {
   g_serviceName = utf8ToWide(options.name);
   g_configDir = options.configDir;
-  g_homeDir = options.homeDir;
   SERVICE_TABLE_ENTRYW table[] = {{g_serviceName.data(), serviceMain}, {nullptr, nullptr}};
   if (!StartServiceCtrlDispatcherW(table)) {
     // the process was not started by the service manager: a console, a script

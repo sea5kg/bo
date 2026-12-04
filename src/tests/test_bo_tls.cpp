@@ -1,6 +1,6 @@
 // End-to-end tests of the security of bo, for any client/server (BO_TEST_CLIENT /
 // BO_TEST_SERVER). The connection is TLS from its first byte, the server only accepts the
-// machines whose public keys are in its keys file, and the client trusts a server by
+// machines whose public keys are in its clients directories, and the client trusts a server by
 // tls_fingerprint in the config or by known_hosts (the question "trust this server?" like in
 // ssh). Covered:
 //   - the sync and the remote commands work inside TLS; a line longer than one TLS record
@@ -10,8 +10,8 @@
 //   - a server that is not known yet: the question — 'y' adds its key to known_hosts, 'n' or
 //     no answer (a script) refuses the session; a known server with another key is refused
 //     without a question
-//   - the keys file of the server: a machine with another key, an empty file and a missing
-//     file are refused — the client shows its public key and where to add it; a certificate
+//   - the keys of the machines: a machine with another key, an empty directory and a missing
+//     one are refused — the client shows its public key and where to add it; a certificate
 //     works instead of the key; a key added while the server runs is accepted at once
 //   - 'bo config pubkey': the files of the identity, the mode of the private key, the hash
 //     of the key as openssl computes it
@@ -64,14 +64,14 @@ RunResult runProgram(const std::vector<std::string> &command, const std::string 
   return result;
 }
 
-// three "machines" with their own BO_HOME and identity: the client, the server, another one;
-// the config of the client; the keys file of the server (it lives next to its settings)
+// Three "machines": the client (its BO_HOME), the server (its config directory with the
+// settings, the keys of the server and its identity — the server has no BO_HOME) and another one;
+// and the config of the client
 struct Machines {
   std::string workdir;
   std::string targetDir;
   std::string serverCwd;
   std::string cliHome;
-  std::string srvHome;
   std::string otherHome;
   std::string cliPub;
   std::string srvPub;
@@ -79,7 +79,7 @@ struct Machines {
   std::string cliCert;
   std::string srvCert;
   std::string knownHosts; // of the client
-  std::string keysFile;   // of the server
+  std::string clientsDir; // of the server: one file per key
 };
 
 std::string readOrEmpty(const std::string &path) {
@@ -88,24 +88,36 @@ std::string readOrEmpty(const std::string &path) {
   return content;
 }
 
-// an identity made in the directory (with the TLS library of the test): its public key and
-// certificate as PEM, "" when the identity could not be made
-bool makeIdentity(const std::string &dir, std::string &publicKey, std::string &certificate) {
+// the files of the keys of a machine in the directory: <prefix>key, <prefix>crt, <prefix>pub —
+// "id." for a client, "server." for the server
+std::vector<std::string> keyFiles(const std::string &dir, const std::string &prefix) {
+  return {pathJoin(dir, prefix + "key"), pathJoin(dir, prefix + "crt"), pathJoin(dir, prefix + "pub")};
+}
+
+// keys made in the directory (with the TLS library of the test): the public key and the
+// certificate as PEM, "" when the keys could not be made
+bool makeKeys(const std::string &dir, const std::string &prefix, std::string &publicKey, std::string &certificate) {
   std::string error;
-  if (!makeDirs(dir) || !Tls::ensureIdentity(dir, error)) {
-    check(false, "the identity in " + dir + ": " + error);
+  std::vector<std::string> files = keyFiles(dir, prefix);
+  if (!makeDirs(dir) || !Tls::ensureKeyFiles(files[0], files[1], files[2], error)) {
+    check(false, "the keys " + prefix + "* in " + dir + ": " + error);
     return false;
   }
-  publicKey = readOrEmpty(pathJoin(dir, "id.pub"));
-  certificate = readOrEmpty(pathJoin(dir, "id.crt"));
+  publicKey = readOrEmpty(files[2]);
+  certificate = readOrEmpty(files[1]);
   return !publicKey.empty() && !certificate.empty();
+}
+
+// an identity made in the directory (id.key, id.crt, id.pub)
+bool makeIdentity(const std::string &dir, std::string &publicKey, std::string &certificate) {
+  return makeKeys(dir, "id.", publicKey, certificate);
 }
 
 // the sha-256 of the certificate of the server (what 'tls_fingerprint' pins)
 std::string serverFingerprint(const Machines &m) {
   std::string fingerprint;
   std::string error;
-  Tls::certificateFingerprint(pathJoin(m.srvHome, "id.crt"), fingerprint, error);
+  Tls::certificateFingerprint(pathJoin(m.serverCwd, "server.crt"), fingerprint, error);
   return fingerprint;
 }
 
@@ -119,7 +131,6 @@ std::string serverKeyHash(const Machines &m) {
 bool prepareMachines(Machines &m) {
   std::string tmp = prepareTestDir("test_bo_tls");
   m.cliHome = pathJoin(tmp, "cli_home");
-  m.srvHome = pathJoin(tmp, "srv_home");
   m.otherHome = pathJoin(tmp, "other_home");
   m.workdir = pathJoin(tmp, "work");
   m.targetDir = pathJoin(tmp, "target");
@@ -128,22 +139,31 @@ bool prepareMachines(Machines &m) {
   makeDirs(m.serverCwd);
   writeFile(pathJoin(m.workdir, "hello.txt"), "hello\n");
   bool ok = makeIdentity(m.cliHome, m.cliPub, m.cliCert);
-  ok = makeIdentity(m.srvHome, m.srvPub, m.srvCert) && ok;
+  ok = makeKeys(m.serverCwd, "server.", m.srvPub, m.srvCert) && ok; // the server finds it there and keeps it
   ok = makeIdentity(m.otherHome, m.otherPub, m.otherPub) && ok; // the certificate is not needed here
   m.knownHosts = pathJoin(m.cliHome, "known_hosts");
-  m.keysFile = pathJoin(m.serverCwd, "auth_keys");
+  m.clientsDir = pathJoin(m.serverCwd, "clients");
   writeTestConfig(m.workdir, m.targetDir, m.cliHome, SERVER_PORT);
   setEnvVar("BO_HOME", m.cliHome);
   return ok;
 }
 
-// starts the server of the machines with the given content of its keys file
+// starts the server of the machines with the given keys
+// The keys of the server: one file with the given keys (several PEM blocks); "" — an empty
+// directory, then nobody may connect
+void setKeys(const Machines &m, const std::string &keys) {
+  removeRecursively(m.clientsDir);
+  makeDirs(m.clientsDir);
+  if (!keys.empty()) {
+    writeFile(pathJoin(m.clientsDir, "key.pub"), keys);
+  }
+}
+
 bool startServer(const Machines &m, const std::string &keys, TestServer &server) {
-  writeFile(m.keysFile, keys); // may be empty: then nobody may connect
-  setEnvVar("BO_HOME", m.srvHome);
+  setKeys(m, keys); // may be empty: then nobody may connect
+  setEnvVar("BO_HOME", m.cliHome);
   std::string error;
   bool started = server.start(m.serverCwd, error);
-  setEnvVar("BO_HOME", m.cliHome);
   return check(started, error.empty() ? "the server starts" : "the server starts: " + error);
 }
 
@@ -181,7 +201,7 @@ void expectRefused(const Machines &m, int expectedCode, const std::string &text)
 void expectKeyRefused(const Machines &m, const std::string &name) {
   RunResult result = client(m, {"sync"}, "");
   bool refused = result.exitCode == 12 && contains(result.output, REFUSED_KEY) &&
-                 contains(result.output, "Add this public key to the keys file of the server") &&
+                 contains(result.output, "Save it as a file in a directory listed under 'clients'") &&
                  contains(result.output, "-----BEGIN PUBLIC KEY-----") &&
                  contains(result.output, "Public key sha256: ");
   check(refused, name + ": the client is refused and shows its public key and where to add it (exit " +
@@ -280,32 +300,34 @@ void caseQuestion(Machines &m) {
 }
 
 // ---------------------------------------------------------------------
-// the keys file of the server
+// the keys of the machines
 
 void caseKeysFile(Machines &m) {
-  std::cout << "--- the keys file of the server ---\n";
+  std::cout << "--- the keys of the machines ---\n";
   writeFile(m.knownHosts, m.srvPub); // the client trusts the server
   TestServer server;
   if (!startServer(m, m.cliPub, server)) {
     return;
   }
   expectSynced(m, "");
-  writeFile(m.keysFile, m.otherPub);
-  expectKeyRefused(m, "the key of another machine is in the keys file");
-  writeFile(m.keysFile, "# the machine of Alice\n\n" + m.cliCert + "\n# a second key:\n" + m.otherPub);
+  setKeys(m, m.otherPub);
+  expectKeyRefused(m, "the key of another machine is in the keys");
+  setKeys(m, "# the machine of Alice\n\n" + m.cliCert + "\n# a second key:\n" + m.otherPub);
   expectSynced(m, "");
   RunResult result = client(m, {"sync"}, "");
   check(result.exitCode == 0, "a certificate instead of the public key lets the machine in (exit " +
                                   std::to_string(result.exitCode) + ")");
-  writeFile(m.keysFile, "");
-  expectKeyRefused(m, "an empty keys file");
-  removeFile(m.keysFile);
-  expectKeyRefused(m, "a missing keys file");
-  writeFile(m.keysFile, m.otherPub);
-  writeFile(m.keysFile, m.otherPub + m.cliPub); // added while the server runs
+  setKeys(m, ""); // one file per machine: only the other one
+  writeFile(pathJoin(m.clientsDir, "other.pub"), m.otherPub);
+  expectKeyRefused(m, "a file of another machine in the clients directory");
+  writeFile(pathJoin(m.clientsDir, "this-machine.pub"), m.cliPub); // added while the server runs
   result = client(m, {"sync"}, "");
-  check(result.exitCode == 0, "a key added to the keys file while the server runs lets the machine in at once (exit " +
-                                  std::to_string(result.exitCode) + ")");
+  check(result.exitCode == 0, "a file with the key of the machine added to the clients directory while the server "
+                              "runs lets it in at once (exit " + std::to_string(result.exitCode) + ")");
+  setKeys(m, "");
+  expectKeyRefused(m, "an empty clients directory");
+  removeRecursively(m.clientsDir);
+  expectKeyRefused(m, "a missing clients directory");
 }
 
 // ---------------------------------------------------------------------
@@ -348,22 +370,26 @@ std::pair<std::string, std::string> publicKey(const std::string &boHome, const s
 
 // the files of the identities, the mode of the private key, the hash of the public key
 void checkIdentities(
-    const std::string &cliHome, const std::string &srvHome, const std::string &otherHome, const std::string &cliPub,
+    const std::string &cliHome, const std::string &otherHome, const std::string &serverDir, const std::string &cliPub,
     const std::string &cliHash
 ) {
-  for (const std::string &home : {cliHome, srvHome, otherHome}) {
-    std::vector<std::string> identity;
-    for (const std::string &name : listDir(home)) {
-      if (startsWith(name, "id.")) {
-        identity.push_back(name);
+  const std::vector<std::pair<std::string, std::string>> machines = {
+      {cliHome, "id."}, {otherHome, "id."}, {serverDir, "server."}};
+  for (const auto &machine : machines) {
+    std::vector<std::string> found;
+    for (const std::string &name : listDir(machine.first)) {
+      if (startsWith(name, machine.second)) {
+        found.push_back(name);
       }
     }
-    check(identity == std::vector<std::string>({"id.crt", "id.key", "id.pub"}),
-          "the identity of " + baseName(home) + " is id.key, id.crt and id.pub");
+    check(found == std::vector<std::string>({machine.second + "crt", machine.second + "key", machine.second + "pub"}),
+          "the keys of " + baseName(machine.first) + " are " + machine.second + "key, " + machine.second +
+              "crt and " + machine.second + "pub");
+    unsigned int keyMode = 0;
+    check(fileMode(pathJoin(machine.first, machine.second + "key"), keyMode) && keyMode == 0600,
+          "the private key of " + baseName(machine.first) + " is readable by the owner only (mode " +
+              octal(keyMode) + ")");
   }
-  unsigned int keyMode = 0;
-  check(fileMode(pathJoin(cliHome, "id.key"), keyMode) && keyMode == 0600,
-        "the private key is readable by the owner only (mode " + octal(keyMode) + ")");
   std::string openssl = which("openssl");
   if (openssl.empty()) {
     return;
@@ -386,11 +412,15 @@ void checkIdentities(
 
 void casePublicKey(Machines &m) {
   std::cout << "--- 'bo config pubkey' and the identities of the machines ---\n";
-  std::string cwd = m.serverCwd;
+  std::string cwd = m.otherHome;
   std::pair<std::string, std::string> cli = publicKey(m.cliHome, cwd);
-  publicKey(m.srvHome, cwd);
   publicKey(m.otherHome, cwd);
-  checkIdentities(m.cliHome, m.srvHome, m.otherHome, cli.first, cli.second);
+  // the keys of the server are in its config directory, next to its settings
+  // ('bo server init' makes the settings there and keeps the keys)
+  RunResult init = runBo({"server", "init", "--config-dir", m.serverCwd}, m.otherHome);
+  checkIdentities(m.cliHome, m.otherHome, m.serverCwd, cli.first, cli.second);
+  check(init.exitCode == 0 && isFile(pathJoin(m.serverCwd, "bo-server.yml")) && isDir(m.clientsDir),
+        "the config directory of the server: its settings and the clients directory, the keys are kept");
   setEnvVar("BO_HOME", m.cliHome);
 }
 
@@ -402,7 +432,7 @@ void casePublicKey(Machines &m) {
 int main() {
   using namespace bo::test;
   initTests();
-  std::cout << "=== bo security (TLS, the keys file, known_hosts) end-to-end test ===" << std::endl;
+  std::cout << "=== bo security (TLS, the keys of the machines, known_hosts) end-to-end test ===" << std::endl;
   unsetEnvVar("BO_REQUIRE_TLS");
 
   struct Case {
@@ -414,7 +444,7 @@ int main() {
       {"the server pinned by tls_fingerprint", casePinnedFingerprint},
       {"a wrong fingerprint in the config", caseWrongFingerprint},
       {"a server that is not known yet", caseQuestion},
-      {"the keys file of the server", caseKeysFile},
+      {"the keys of the machines", caseKeysFile},
       {"'bo config pubkey'", casePublicKey},
   };
   for (const Case &item : cases) {

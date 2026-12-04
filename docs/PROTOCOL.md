@@ -66,7 +66,7 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 
 | Direction | Message | Meaning |
 |---|---|---|
-| S→C | `Welcome to bo server (vX.Y.Z)\nTARGET_DIR?` | the welcome message, the first message after the TLS handshake (only when the key of the client is in the keys file of the server — section 9); a trailing space at the end |
+| S→C | `Welcome to bo server (vX.Y.Z)\nTARGET_DIR?` | the welcome message, the first message after the TLS handshake (only when the key of the client is in the keys of the server — section 9); a trailing space at the end |
 | C→S | `TARGET_DIR <path>\n` | the root on the server where the files are copied |
 | C→S | `CACHE_MD5 <md5>\n` | md5 of the cache snapshot |
 | C→S | `CACHE_SIZE <n>\n` | the size of the cache snapshot in bytes |
@@ -401,7 +401,7 @@ Reaction of the server to errors:
 | File: the directory or the temporary file could not be created, or the file could not be moved into place after 5 attempts (section 5) | `SKIPPED <reason>`, the connection stays open; the file on the server is not changed |
 | After `RUN_COMMAND` something other than `OUTPUT_REQUEST` was received | `FAILED`, closes the connection |
 | The connection is not TLS, or the client shows no certificate | the handshake fails, the connection is closed (nothing is answered) |
-| The key of the client is not in the keys file (or the file is empty / missing) | `FAILED the public key of this client is not in the keys file of the server` instead of the welcome message, then the connection is closed |
+| The key of the client is in none of the files of `clients` (or there are no keys) | `FAILED the public key of this client is not in the keys file of the server` instead of the welcome message, then the connection is closed |
 | A command longer than 1 MB, invalid JSON, any exception in the handler | `FAILED`, closes the connection |
 | The client is idle for more than 600 s | `FAILED`, closes the connection |
 
@@ -432,7 +432,8 @@ Reaction of the client `bo`:
 
 - **Security by default.** The connection is always TLS with the certificate of the machine,
   and the settings `bo server init` creates let nobody in until the public keys of the
-  machines are added to the keys file. Without the TLS library neither the server nor the
+  machines are put into its `clients` directories. Without the TLS library neither the
+  server nor the
   client starts. Writing and deleting of files is limited to `TARGET_DIR`: the paths are
   checked, `..` and absolute paths are rejected.
 - **No message framing.** Every message is read with one `recv` — see section 2.
@@ -446,15 +447,18 @@ Reaction of the client `bo`:
 
 The connection is TLS from its first byte (TLS 1.2 or newer; the handshake starts as soon as
 the TCP connection is made), and the server accepts a client only when it shows the
-certificate of one of the keys of its keys file. Nothing is sent in the open — not even the
+certificate of one of the keys in its `clients` directories. Nothing is sent in the open —
+not even the
 welcome message. Without the TLS library (`libssl.so.3` on Linux, the OpenSSL 3 DLLs next to
 `bo.exe` on Windows) neither the server nor the client starts.
 
-**Identity of a machine.** Every installation of `bo` has an identity in `BO_HOME`: `id.key`
-(the private key), `id.crt` (a self-signed certificate, valid for 10 years) and `id.pub`
-(the public key, PEM `PUBLIC KEY`). It is created on the first use — by the server at start,
-by the client at its first connection; `bo config pubkey` creates it and prints the public
-key. The fingerprint of the public key is SHA-256 of its DER form (SubjectPublicKeyInfo),
+**Keys of a machine.** Every installation of `bo` has a key pair with a self-signed
+certificate (valid for 10 years) and a public key (PEM `PUBLIC KEY`). The client keeps them
+as its identity — `id.key`, `id.crt`, `id.pub` — in `BO_HOME`; the server as `server.key`,
+`server.crt`, `server.pub` in its config directory next to `bo-server.yml` (the server does
+not use `BO_HOME`). They are created on the first use: by `bo server init` or at the start
+of the server, by the client at its first connection; `bo config pubkey` creates the
+identity of the client and prints the public key. The fingerprint of the public key is SHA-256 of its DER form (SubjectPublicKeyInfo),
 64 hex characters, the same as `openssl pkey -pubin -outform DER | sha256sum`.
 
 **Server.** The settings are in `bo-server.yml` in the directory of the server (the current
@@ -464,28 +468,45 @@ does not start, `bo server init` creates the default one:
 | Key | Meaning |
 |---|---|
 | `port` | the port to listen on (the default 4319) |
-| `clients` | the keys file: the public keys of the machines that may connect — see below; a relative path is relative to the directory of the settings |
+| `clients` | the list of the directories with the public keys of the machines that may connect — see below; a relative path is relative to the directory of the settings. Without the key one directory is used: `clients` next to the settings |
+| `server-key-private` | the private key of the server (PEM) in a file of your own instead of `server.key` — see below |
+| `server-key-public` | the public key of the server (PEM) — see below; goes only together with `server-key-private` |
 
-`require_tls` of the settings before v0.2.0 is accepted and ignored (the server warns about
-it in the log): TLS is always used.
+`require_tls` of the settings before v0.2.0 is accepted and ignored (with a warning): TLS
+is always used. `clients: <path>` without a list is the same as a list with one path (the
+server prints a note about it in the log).
 
-The certificate of the server comes from its identity (`id.crt`). The fingerprint of the
-certificate — SHA-256 of the certificate in DER — is printed by the client after every
+**The keys of the server** are `server.key` (the private key), `server.crt` (the
+certificate) and `server.pub` (the public key) in the config directory, made by
+`bo server init` and by the server at its start when they are missing. With
+`server-key-private` the server uses the private key of that file instead (it has to
+exist): the certificate for TLS is
+the same path with the extension `.crt` — when there is none, a self-signed one is made
+from the key; when there is one, it has to belong to the key, otherwise the server does not
+start (exit code 31). `server-key-public` is where the public key of the server goes: the
+file is made from the private key when it is missing and has to belong to the key when it
+exists; without the key the public key is taken from the certificate. The fingerprint of
+the certificate — SHA-256 of the certificate in DER — is printed by the client after every
 handshake and can be pinned with `tls_fingerprint`.
 
-**The keys file** (`clients` of `bo-server.yml`, by default `auth_keys` next to it; like
-`authorized_keys` in ssh): the public keys of the machines that are allowed to connect. The
-format is PEM blocks `PUBLIC KEY` (or `CERTIFICATE` — the key is taken from the certificate),
-one per machine; the lines outside the blocks are ignored, `#` comments are allowed. An
-empty file and a missing file mean "nobody is allowed". The file is read on every connection
-— keys can be added without restarting the server.
+**The keys of the machines** (`clients` of `bo-server.yml`, a list of directories; without
+the key one directory — `clients` next to the settings): the public keys of the machines
+that are allowed to connect, like `authorized_keys` in ssh — but one file per machine, with
+any file name. The content of a file is PEM blocks `PUBLIC KEY` (or `CERTIFICATE` — the key
+is taken from the certificate); the lines outside the blocks are ignored, `#` comments are
+allowed. An entry of the list that is a file (not a directory) is read as one such file,
+with as many keys as it has. A machine whose key is in none of the files is not allowed;
+empty and missing directories contribute nothing — when there are no keys at all, nobody is
+allowed. The files are read on every connection — keys can be added without restarting the
+server.
 
 **Client.** The servers it trusts are in `BO_HOME/known_hosts`:
 - `<host>:<port> <sha-256 of the public key>` — a server the user has trusted. When a server
   is not known, the client asks `Trust this server and add its key to known_hosts? [y/N]`:
   `y` adds the line (the file is made when there is none), anything else — no answer
   included, like under a script — refuses the session (code 12).
-- a PEM block of a public key (the same format as the keys file of the server) — this key is
+- a PEM block of a public key (the same format as the files of `clients` of the server) —
+  this key is
   trusted on any server.
 
 A known server that shows another key is rejected without a question (code 12). A server
@@ -504,7 +525,7 @@ C->S  <TCP connection>
 C->S  <TLS handshake: started by the client, which shows the certificate of its identity;
        the server asks every client for its certificate>
 S->C  Welcome to bo server (vX.Y.Z)
-      TARGET_DIR?                     when the key of the client is in the keys file
+      TARGET_DIR?                     when the key of the client is in 'clients'
       FAILED the public key of this client is not in the keys file of the server
                                       otherwise; then the connection is closed
 C->S  TARGET_DIR <path>          then a normal session (sections 4 and 6)
@@ -517,7 +538,8 @@ S->C  ACCEPTED <path>
 - The refusal of a key is polite on purpose: the client prints its public key and where to
   add it (the same key that `bo config pubkey` shows) and exits with code 12.
 - Certificate chains are not validated: the server checks the key of the client against
-  the keys file, the client checks the key of the server against `known_hosts`, like
+  the files of its `clients`, the client checks the key of the server against `known_hosts`,
+  like
   `known_hosts` in ssh: without a certificate authority, trust is distributed by hand.
 - Without the TLS library the server does not start (exit code 31) and the client does not
   connect (exit code 12). A client and a server of different versions do not understand each

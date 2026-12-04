@@ -119,12 +119,12 @@ public:
   TestServer &operator=(const TestServer &) = delete;
 
   // The port the server has to listen on (the default: SERVER_PORT). When workDir has no
-  // bo-server.yml yet, the default one is written there: this port and the keys file
-  // 'auth_keys' in workDir (the default 'clients' of the server too). The keys file is made
-  // when there is none — with the public keys of the client of this test (BO_HOME/id.pub —
-  // the identity is made when there is none) and of the raw clients of the tests
-  // (testIdentity()) — before the server starts. A test that needs other keys (or none)
-  // writes auth_keys (it may be empty) before start()
+  // bo-server.yml yet, the default one is written there: this port and the directory
+  // 'clients' in workDir. The directory is made when there is none — with one file per key:
+  // the public key of the client of this test (BO_HOME/id.pub — the identity is made when
+  // there is none) and of the raw clients of the tests (testIdentity()) — before the server
+  // starts. A test that needs other keys (or none) makes the directory itself (it may be
+  // empty) before start()
   void setPort(int port);
 
   // extra arguments of 'bo server' (for example --config-dir <dir>)

@@ -146,7 +146,8 @@ void printHelp() {
                "    'bo remote run <cmd> <arg1> <arg2> ... <argN>' - call command on remote host\n"
                "    'bo server' - start server: the settings are read from bo-server.yml in the current directory\n"
                "    'bo server --config-dir <dir>' - the directory with bo-server.yml\n"
-               "    'bo server init [--config-dir <dir>]' - create the default bo-server.yml and auth_keys\n"
+               "    'bo server init [--config-dir <dir>]' - create bo-server.yml, the directory clients and the keys\n"
+               "        of the server (server.key, server.crt, server.pub) in <dir>\n"
                "    'bo win-service install --user system|<name> --config-dir <dir> [--name <name>] [--startup "
                "auto|manual]' - the server as a windows service (as administrator)\n"
                "    'bo win-service uninstall|start|stop|restart|status' - the windows service\n"
@@ -172,7 +173,7 @@ std::string lastLines(const std::string &path, int count) {
 }
 
 // 'bo win-service': the server as a windows service
-int runWinServiceCommand(const std::string &homeDir, const ArgsParser &args) {
+int runWinServiceCommand(const ArgsParser &args) {
   std::string action = args.getArg(1);
   bo::WinServiceOptions options;
   options.name = args.optionValue("--name");
@@ -180,10 +181,6 @@ int runWinServiceCommand(const std::string &homeDir, const ArgsParser &args) {
     options.name = "bo-server";
   }
   options.configDir = args.optionValue("--config-dir");
-  options.homeDir = args.optionValue("--bo-home");
-  if (options.homeDir.empty()) {
-    options.homeDir = homeDir; // the identity of the machine that installs the service
-  }
   options.startup = args.optionValue("--startup");
   if (options.startup.empty()) {
     options.startup = "auto";
@@ -225,7 +222,8 @@ int runWinServiceCommand(const std::string &homeDir, const ArgsParser &args) {
               << (bo::toLower(bo::trim(options.user)) == "system" ? std::string("LocalSystem") : bo::trim(options.user))
               << "\n"
               << "  Settings: " << settings.configPath << "\n"
-              << "  Identity: " << options.homeDir << "\n"
+              << "  Keys:     " << bo::serverKeysOf(settings).keyPath << " (the certificate: "
+              << bo::serverKeysOf(settings).certPath << ")\n"
               << "  Log:      " << settings.configDir << "\\bo-server.log\n"
               << "Start it: bo win-service start --name " << options.name << "   (or: net start " << options.name
               << ")\n";
@@ -312,25 +310,41 @@ int runWinServiceCommand(const std::string &homeDir, const ArgsParser &args) {
   }
   std::cout << "Usage:\n"
                "    'bo win-service install --user system|<name> --config-dir <dir> [--name <name>] [--startup "
-               "auto|manual] [--bo-home <dir>]'\n"
+               "auto|manual]'\n"
                "    'bo win-service uninstall|start|stop|restart|status'\n"
                "    'bo win-service log [-n <lines>]'\n";
   return action.empty() ? 1 : 3;
 }
 
 // 'bo server': init (the default settings) and the start of the server
-int runServerCommand(const std::string &homeDir, const ArgsParser &args) {
+int runServerCommand(const ArgsParser &args) {
   std::string configDir = args.optionValue("--config-dir");
   bo::ServerSettings settings;
   std::string error;
   if (args.hasArg({"init"})) {
-    if (!bo::initServerSettings(configDir, settings, error)) {
+    bo::InitResult init;
+    if (!bo::initServerSettings(configDir, init, error)) {
       bo::fatal(24, error);
     }
-    std::cout << "Created " << settings.configPath << "\n"
-              << "Created an empty " << settings.clientsPath << ": add the public keys of the machines that may\n"
-                 "connect ('bo config pubkey' on a machine prints its key)\n";
-    return 0;
+    const std::string &configPath = init.settings.configPath;
+    std::string clientsDir = (fs::u8path(init.settings.configDir) / "clients").u8string();
+    std::cout << (init.settingsCreated ? "Created " + configPath : configPath + " already exists and is not changed")
+              << "\n";
+    if (init.clientsDirCreated) {
+      std::cout << "Created an empty directory " << clientsDir << ": put a file with the public key\n"
+                   "of every machine that may connect there ('bo config pubkey' on a machine prints its key)\n";
+    }
+    if (!init.keysMade.empty()) {
+      std::cout << "Created the keys of the server: ";
+      for (size_t i = 0; i < init.keysMade.size(); i++) {
+        std::cout << (i == 0 ? "" : ", ") << init.keysMade[i];
+      }
+      std::cout << "\n";
+    }
+    if (!init.note.empty()) {
+      std::cout << init.note << "\n";
+    }
+    return init.settingsCreated ? 0 : 24; // an existing bo-server.yml: kept, told above
   }
   std::string where = configDir.empty() ? "the current directory" : configDir;
   std::string configFile = (fs::u8path(configDir.empty() ? "." : configDir) / "bo-server.yml").u8string();
@@ -344,7 +358,7 @@ int runServerCommand(const std::string &homeDir, const ArgsParser &args) {
   if (!bo::loadServerSettings(configDir, settings, error)) {
     bo::fatal(23, error);
   }
-  bo::BoServer server("0.0.0.0", settings, homeDir);
+  bo::BoServer server("0.0.0.0", settings);
   // Ctrl+C and 'kill' stop the server: the connections get time to finish
   std::signal(SIGTERM, bo::BoServer::requestStop);
   std::signal(SIGINT, bo::BoServer::requestStop);
@@ -507,9 +521,9 @@ int runConfigCommand(
       bo::fatal(12, "Could not create the identity: " + error);
     }
     std::cout << report
-              << "\nAdd this public key to the keys file of the server that must accept this machine ('clients'\n"
-                 "in its bo-server.yml, auth_keys by default), or to 'known_hosts' in BO_HOME of a client\n"
-                 "that must trust this machine as a server.\n";
+              << "\nSave this public key as a file in a directory listed under 'clients' in bo-server.yml of\n"
+                 "the server that must accept this machine (by default ./clients), or to 'known_hosts' in\n"
+                 "BO_HOME of a client that must trust this machine as a server.\n";
   } else if (sub == "info") {
     if (!hasWorkdir) {
       bo::fatal(4, "Not initialized current directory: " + cur);
@@ -645,11 +659,11 @@ int main(int argc, char **argv) {
   }
 
   if (command == "server") {
-    return runServerCommand(config.homeDir(), args);
+    return runServerCommand(args);
   }
 
   if (command == "win-service") {
-    return runWinServiceCommand(config.homeDir(), args);
+    return runWinServiceCommand(args);
   }
 
   if (command == "remote") {
