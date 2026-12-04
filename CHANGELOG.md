@@ -2,45 +2,23 @@
 
 ## [v0.2.0] - (2026 ?? ??)
 
-- `STARTTLS` is removed from the protocol: the connection is TLS from its first byte, nothing
-  is sent in the open (not even the welcome message). Not compatible with v0.1.2 — the client
-  and the server have to be updated together
-- The server only accepts a machine whose public key is in one of its keys: `clients` of
-  `bo-server.yml` is the list of directories with one file per machine (by default `./clients`
-  next to the settings; `bo server init` creates it empty; an entry that is a file is read as
-  one keys file with all its keys): the certificate of the machine is asked for in the
-  handshake, no keys at all lets nobody in. A refused machine gets `FAILED ...` with the
-  reason and the client prints its public key and where to put it. `require_tls`,
-  `BO_REQUIRE_TLS` and `tls: off` of the client are gone (the first two are ignored with a
-  warning)
-- The keys of the server are `server.key`, `server.crt` and `server.pub` in its config
-  directory. `bo server init` makes them together with `bo-server.yml` and the directory
-  `clients`; run again in a directory with the settings already, it keeps the file (exit
-  code 24, as before) and makes only what is missing — the directory and the keys. The
-  server makes the keys at its start too when they are missing
-- `server-key-private` of `bo-server.yml` is a private key of your own instead of
-  `server.key`: the certificate for TLS (the same path with `.crt`) and the public key
-  (`server-key-public`) are made from it when they are missing and have to belong to it when
-  they exist, otherwise the server does not start (exit code 31)
-- Without the TLS library neither the server (exit code 31) nor the client (exit code 12) starts
-- The test of the corrupted upload uses a scripted server of the test: inside TLS an upload can
-  not be corrupted on the way
-- The server does not use BO_HOME any more: its keys live in the config directory next to
-  `bo-server.yml`; `--bo-home` of `bo win-service` is gone. When a server is updated from
-  v0.1.2, copy `id.key`, `id.crt` and `id.pub` from its BO_HOME into the config directory
-  as `server.key`, `server.crt` and `server.pub`, so that the clients keep trusting its key.
-  A config directory of the first v0.2.0 builds (the keys were `id.*` there) is not enough:
-  the server does not use them, warns about it and makes a new key — rename the files
-- `bo win-service install --user system|<name>` is mandatory: `system` is LocalSystem, an
-  account (`DOMAIN\name`, `.\name`, `name@domain`) makes the service run with the environment
-  of that user; the password of the account is asked for in the console when the service is
-  installed (not echoed), the service manager keeps it. `status` shows the account
-- The server starts the thread of a connection again when it has not started in 5 seconds:
-  under Wine about once in 50 process starts the first created thread never ran, and the
-  client waited for the handshake until its timeout. On Linux and Windows threads start at
-  once, so it never comes to that
-
-
+- TLS from the first byte: `STARTTLS` is removed, nothing goes in the open any more. Not
+  compatible with v0.1.2 — update the client and the server together
+- Only the machines whose public keys are in the `clients` directories of `bo-server.yml` may
+  connect (one file per machine, by default `./clients`); the client proves its key with a
+  certificate. A refused client is told why and prints its key
+- The keys of the server are `server.key`, `server.crt`, `server.pub` in the directory of
+  `bo-server.yml`; `bo server init` makes them together with the settings and `clients/`.
+  A key of your own: `server-key-private`, `server-key-public` in `bo-server.yml`
+- The server does not use BO_HOME any more. Update from v0.1.2: copy `id.key`, `id.crt`,
+  `id.pub` from the BO_HOME of the server into its config directory as `server.key`,
+  `server.crt`, `server.pub` — then the clients keep trusting it
+- `require_tls`, `BO_REQUIRE_TLS` and `tls: off` are gone, TLS is always on. Without the TLS
+  library the server (exit code 31) and the client (exit code 12) do not start
+- `bo win-service install --user system|<name>` is mandatory: the account the service runs
+  under, its password is asked in the console
+- Fixed: under Wine a connection thread sometimes never started — the server restarts it
+  after 5 seconds
 
 ## [v0.1.2] - (2026 Dec 03)
 
