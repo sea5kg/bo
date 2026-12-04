@@ -371,16 +371,22 @@ void testWinServiceOnOtherSystem() {
   RunResult result = runBo({"win-service", "install"}, dir);
   check(result.exitCode == 80 && contains(result.output, "--config-dir"),
         "'bo win-service install' without --config-dir: exit code 80 with the hint");
-  result = runBo({"win-service", "install", "--config-dir", dir, "--startup", "never"}, dir);
+  result = runBo({"win-service", "install", "--config-dir", dir}, dir);
+  check(result.exitCode == 80 && contains(result.output, "--user system|<name>"),
+        "'bo win-service install' without --user: exit code 80 with the hint");
+  result = runBo({"win-service", "install", "--user", "system", "--config-dir", dir, "--startup", "never"}, dir);
   check(result.exitCode == 80 && contains(result.output, "--startup must be auto or manual"),
         "'bo win-service install': --startup has to be auto or manual");
-  result = runBo({"win-service", "install", "--config-dir", dir}, dir);
+  result = runBo({"win-service", "install", "--user", "system", "--config-dir", dir}, dir);
   check(result.exitCode == 80 && contains(result.output, "bo-server.yml is not found"),
         "'bo win-service install': the settings are checked before anything is registered");
   runBo({"server", "init", "--config-dir", dir}, dir);
-  result = runBo({"win-service", "install", "--config-dir", dir}, dir);
+  result = runBo({"win-service", "install", "--user", "system", "--config-dir", dir}, dir);
   check(result.exitCode == 80 && contains(result.output, "for windows only"),
         "'bo win-service install' with good settings: on another system it says that it is for windows");
+  result = runBo({"win-service", "install", "--user", "DOMAIN\\alice", "--config-dir", dir}, dir);
+  check(result.exitCode == 80 && contains(result.output, "for windows only"),
+        "'bo win-service install --user <name>': an account is taken as it is (for windows only here)");
   result = runBo({"win-service", "status"}, dir);
   check(result.exitCode == 80 && contains(result.output, "for windows only"),
         "'bo win-service status': for windows only");
