@@ -120,7 +120,11 @@ public:
 
   // The port the server has to listen on (the default: SERVER_PORT). When workDir has no
   // bo-server.yml yet, the default one is written there: this port and the keys file
-  // 'authorized_keys' of BO_HOME (when BO_HOME is set)
+  // 'auth_keys' in workDir (the default 'clients' of the server too). The keys file is made
+  // when there is none — with the public keys of the client of this test (BO_HOME/id.pub —
+  // the identity is made when there is none) and of the raw clients of the tests
+  // (testIdentity()) — before the server starts. A test that needs other keys (or none)
+  // writes auth_keys (it may be empty) before start()
   void setPort(int port);
 
   // extra arguments of 'bo server' (for example --config-dir <dir>)
@@ -159,54 +163,27 @@ private:
 // server. Returns the exit code of the test: 0 when every check passed
 int finish(TestServer &server);
 
-// ---------------------------------------------------------------------
-// a TCP proxy between the client and the server
-
-// The clients connect to listenPort, everything is forwarded to the port of the server.
-// The proxy can corrupt the first byte of the data the client sends right after the server
-// asked for the given file: an upload with a wrong md5
-class TcpTap {
-public:
-  TcpTap(int listenPort, int targetPort);
-  ~TcpTap(); // stops the proxy
-
-  TcpTap(const TcpTap &) = delete;
-  TcpTap &operator=(const TcpTap &) = delete;
-
-  // the name of the file whose upload must be corrupted ("" disables it)
-  void setCorruptFile(const std::string &name);
-
-  void stop();
-
-private:
-  struct Connection {
-    std::shared_ptr<Socket> client;
-    std::shared_ptr<Socket> server;
-  };
-
-  void acceptLoop();
-  void forward(std::shared_ptr<Socket> from, std::shared_ptr<Socket> to, bool fromClient);
-
-  BoSocketHandle m_listen;
-  int m_targetPort;
-  std::mutex m_mutex;
-  std::string m_corruptFile;
-  bool m_armed;
-  std::vector<Connection> m_connections;
-  std::vector<std::thread> m_threads;
-  std::thread m_acceptor;
-};
+// The identity of the raw clients of the tests (made once, in bo-tests/test_identity)
+const Identity &testIdentity();
 
 // ---------------------------------------------------------------------
 // a raw client of the protocol
 
-// A minimal client over a socket, like the raw client of the python conformance test:
-// one recv() is one answer of the server
+// with no certificate at all: RawClient(port, NO_CERTIFICATE)
+constexpr const char *NO_CERTIFICATE = "-";
+
+// A minimal client over a TLS connection: the handshake at once with an identity (the
+// identity of the raw clients of the tests, or the one of a directory), then one recv()
+// is one answer of the server
 class RawClient {
 public:
-  explicit RawClient(int port = SERVER_PORT); // connects and reads the welcome message
+  // identityDir: "" — the identity of the raw clients of the tests; NO_CERTIFICATE — no
+  // certificate is shown (the server has to refuse the handshake); otherwise a directory
+  // with an identity (id.crt, id.key)
+  explicit RawClient(int port = SERVER_PORT, const std::string &identityDir = "");
 
-  std::string welcome;
+  bool tlsEstablished = false; // the handshake was made (the first message is in welcome)
+  std::string welcome;         // the first message of the server inside TLS: the welcome or FAILED ...
 
   // sends one command line, returns the reply (one recv, up to 1024 bytes)
   std::string cmd(const std::string &name, const std::string &value = "");

@@ -2,8 +2,9 @@
 // 'bo server --config-dir <dir>' tells where it is). Covered:
 //   - without bo-server.yml the server does not start and says where to get it
 //   - 'bo server init': the default file with an empty keys file; an existing one is kept
-//   - port, require_tls and clients of the file; a relative path of the keys file
-//   - the keys file decides who may connect (mTLS); BO_REQUIRE_TLS over require_tls
+//   - port and clients of the file; a relative path of the keys file
+//   - the keys file decides who may connect (the connection is TLS, the client has to be
+//     one of its machines); 'require_tls' of the old settings is ignored with a warning
 //   - an invalid file: the server does not start and says what is wrong
 //   - the server stops on SIGTERM properly (what the windows service asks for too)
 //   - 'bo win-service': the log, and on other systems the answers that need no service manager
@@ -72,10 +73,9 @@ void testInit() {
                     ")");
   ServerSettings settings;
   std::string error;
-  bool loaded = loadServerSettings(dir, settings, error) && settings.port == 4319 && settings.requireTls &&
-                settings.clientsPath == keysPath;
-  check(loaded, "the default settings: port 4319, require_tls true, clients ./auth_keys" +
-                    (loaded ? "" : ": " + error));
+  bool loaded =
+      loadServerSettings(dir, settings, error) && settings.port == 4319 && settings.clientsPath == keysPath;
+  check(loaded, "the default settings: port 4319, clients ./auth_keys" + (loaded ? "" : ": " + error));
   std::string keys;
   check(readFile(keysPath, keys) && keys.empty(), "the default keys file is empty: nobody may connect yet");
   std::string config;
@@ -111,17 +111,15 @@ void testInitOtherDir() {
 void testDefaultSettings() {
   std::string dir = scenarioDir("default_settings");
   makeDirs(dir);
-  runBo({"server", "init"}, dir);
+  runBo({"server", "init"}, dir); // the keys file is empty until the keys are added by hand
   TestServer server;
-  std::string error;
   if (!checkStarted(server, dir, "the server starts with the default settings")) {
     return;
   }
   {
     RawClient client;
-    check(contains(client.welcome, "TLS ") && contains(client.welcome, "MTLS\n"),
-          "with the default settings the server offers TLS and asks for a client certificate");
-    checkReply(client.cmd("TARGET_DIR", "/tmp"), "FAILED", "require_tls: a plain connection is not served");
+    check(startsWith(client.welcome, "FAILED the public key of this client is not in the keys file"),
+          "with the default settings nobody may connect: the keys file is empty, the client is refused");
   }
   std::string output;
   for (const std::string &line : server.outputTail(50)) {
@@ -134,6 +132,12 @@ void testDefaultSettings() {
   }
   check(contains(output, "nobody is accepted") && contains(output, pathJoin(dir, "auth_keys")),
         "the log of the server tells that the keys file is empty and where it is");
+  std::string publicKey;
+  readFile(testIdentity().pubPath, publicKey);
+  writeFile(pathJoin(dir, "auth_keys"), publicKey);
+  RawClient accepted;
+  check(accepted.tlsEstablished && startsWith(accepted.welcome, "Welcome to bo server"),
+        "a key added to the keys file while the server runs lets the machine in at once");
 }
 
 // ---------------------------------------------------------------------
@@ -177,30 +181,36 @@ void testConfigDir() {
 void testClientsFile() {
   std::string dir = scenarioDir("clients_file");
   makeDirs(dir);
-  std::string config = "port: " + std::to_string(SERVER_PORT) + "\nclients: keys/clients.txt\n";
-  writeFile(pathJoin(dir, "bo-server.yml"), config);
-  writeFile(pathJoin(dir, "keys/clients.txt"), "# the keys come here\n");
+  std::string keysFile = pathJoin(dir, "keys/clients.txt");
+  writeFile(pathJoin(dir, "bo-server.yml"), "port: " + std::to_string(SERVER_PORT) + "\nclients: keys/clients.txt\n");
+  writeFile(keysFile, "# the keys come here\n");
   {
-    // a relative path is relative to the directory of the settings
+    // a relative path is relative to the directory of the settings: the file is found there
     TestServer server;
-    std::string error;
     if (!checkStarted(server, dir, "a relative 'clients' path: the server starts")) {
       return;
     }
     RawClient client;
-    check(contains(client.welcome, "MTLS\n"), "a relative 'clients' path: the keys file is found next to the settings");
+    check(startsWith(client.welcome, "FAILED the public key of this client"),
+          "a relative 'clients' path: the keys file next to the settings is used (it is empty: nobody may connect)");
+    std::string publicKey;
+    readFile(testIdentity().pubPath, publicKey);
+    writeFile(keysFile, publicKey);
+    RawClient accepted;
+    check(accepted.tlsEstablished && startsWith(accepted.welcome, "Welcome to bo server"),
+          "a relative 'clients' path: a key put into the file lets the machine in at once");
   }
   writeFile(pathJoin(dir, "bo-server.yml"),
-            config + "require_tls: false\nclients: " + yamlQuote(pathJoin(dir, "no-such-file")) + "\n");
+            "port: " + std::to_string(SERVER_PORT) + "\nclients: " + yamlQuote(pathJoin(dir, "no-such-file")) + "\n");
   {
-    // a missing keys file: any client
+    // a missing keys file: nobody
     TestServer server;
-    std::string error;
     if (!checkStarted(server, dir, "a missing keys file: the server starts")) {
       return;
     }
     RawClient client;
-    check(!contains(client.welcome, "MTLS"), "a missing keys file: any client may connect (no client certificate)");
+    check(startsWith(client.welcome, "FAILED the public key of this client"),
+          "a missing keys file: nobody may connect");
   }
 }
 
@@ -225,21 +235,18 @@ void testClientsKey() {
   if (!checkStarted(server, dir, "the server starts with a key in auth_keys")) {
     return;
   }
-  for (const std::string &identityDir : {knownDir, unknownDir}) {
-    Identity identity = Identity::inDirectory(identityDir);
-    std::string tlsError;
-    TlsContext context = TlsContext::createClient(identity.certPath, identity.keyPath, tlsError);
-    RawClient client;
-    client.cmd("STARTTLS");
-    std::string reply;
-    if (context.isValid() && client.socket().startTls(context, false, tlsError)) {
-      reply = client.cmd("TARGET_DIR", "/tmp");
-    }
-    if (identityDir == knownDir) {
-      checkReply(reply, "ACCEPTED /tmp", "a machine whose key is in the keys file works inside TLS");
-    } else {
-      check(startsWith(reply, "FAILED"), withGot("a machine with another key is refused", reply));
-    }
+  {
+    RawClient client(SERVER_PORT, knownDir);
+    checkReply(client.welcome, "Welcome to bo server (" WSJCPP_APP_VERSION ")\nTARGET_DIR? ",
+               "a machine whose key is in the keys file is let in");
+    checkReply(client.cmd("TARGET_DIR", "/tmp"), "ACCEPTED /tmp", "... and the session goes on");
+  }
+  {
+    RawClient client(SERVER_PORT, unknownDir);
+    check(startsWith(client.welcome, "FAILED the public key of this client is not in the keys file"),
+          "a machine with another key is refused with the reason");
+    std::string data;
+    check(client.readAll(data) && data.empty(), "... nothing else is answered, the connection is closed");
   }
 }
 
@@ -252,7 +259,6 @@ void testInvalidSettings() {
   std::string configPath = pathJoin(dir, "bo-server.yml");
   std::vector<std::pair<std::string, std::string>> cases = {
       {"must be a number from 1 to 65535", "port: abc\n"},
-      {"must be true or false", "require_tls: maybe\n"},
       {"Unknown key 'prot'", "prot: 1\n"},
       {"is not a YAML mapping", "{[not yaml"},
   };
@@ -267,21 +273,21 @@ void testInvalidSettings() {
 // ---------------------------------------------------------------------
 // BO_REQUIRE_TLS over require_tls
 
-void testEnvOverSettings() {
-  std::string dir = scenarioDir("env_over_settings");
+void testOldRequireTls() {
+  // 'require_tls' of the settings before v0.2.0 is no mistake: TLS is always used now
+  std::string dir = scenarioDir("old_require_tls");
   makeDirs(dir);
   writeFile(pathJoin(dir, "bo-server.yml"), "port: " + std::to_string(SERVER_PORT) + "\nrequire_tls: false\n");
-  setEnvVar("BO_REQUIRE_TLS", "1");
   TestServer server;
   std::string error;
   bool started = server.start(dir, error);
-  unsetEnvVar("BO_REQUIRE_TLS");
-  if (!check(started, error.empty() ? "BO_REQUIRE_TLS with require_tls off: the server starts"
-                                    : "BO_REQUIRE_TLS with require_tls off: the server starts: " + error)) {
-    return;
+  std::string output;
+  for (const std::string &line : server.outputTail(50)) {
+    output += line;
   }
-  RawClient client;
-  checkReply(client.cmd("TARGET_DIR", "/tmp"), "FAILED", "BO_REQUIRE_TLS switches TLS on even when require_tls is off");
+  check(started && contains(output, "require_tls") && contains(output, "ignored"),
+        "'require_tls' of the old settings: the server starts and warns that TLS is always used now" +
+            (error.empty() ? "" : ": " + error));
 }
 
 // ---------------------------------------------------------------------
@@ -408,7 +414,7 @@ int main() {
   testClientsFile();
   testClientsKey();
   testInvalidSettings();
-  testEnvOverSettings();
+  testOldRequireTls();
   testGracefulStop();
   testWinServiceLog();
 #ifndef _WIN32

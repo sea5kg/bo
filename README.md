@@ -131,14 +131,15 @@ Wine — see [docs/TESTS.md](docs/TESTS.md).
 
 ## Security
 
-The settings `bo server init` creates are the safe ones: TLS only, and only the machines of
-the keys file. A server started by hand without `require_tls` is plain and open: it is fine
-on a trusted network only.
+The connection between the client and the server is always TLS, from its first byte: nothing
+travels in the open, not even the version of the server. And the server accepts a machine
+only when it shows the certificate of one of the keys of its keys file — so both sides always
+know who they talk to. Without the TLS library neither the server nor the client starts.
 
 Every machine gets an identity on the first use (`BO_HOME/id.key`, `id.crt`, `id.pub`): the
-server shows the SHA-256 fingerprint of its certificate in the log and in the welcome
-message. The client switches to TLS (`STARTTLS`) automatically when the server offers it.
-To pin the server, put the fingerprint into `config.yml` (or use `known_hosts` below):
+server logs the SHA-256 fingerprint of its certificate at start, the client prints it after
+every connection. To pin the server, put the fingerprint into `config.yml` (or use
+`known_hosts` below):
 
 ```yaml
 servers:
@@ -153,11 +154,10 @@ creates the default one, see "Run bo server" below):
 | Key | Meaning |
 |---|---|
 | `port` | the port to listen on |
-| `require_tls` | plain connections are not served (the certificate of the client is not shown in the open) |
 | `clients` | the file with the public keys of the machines that may connect, see below |
 
-One environment variable of the server still works and takes precedence over the file:
-`BO_REQUIRE_TLS` — the same as `require_tls: true`.
+`require_tls` of the settings before v0.2.0 is ignored (the server warns about it): TLS is
+always used now.
 
 ### Mutual authentication by public keys (like authorized_keys in ssh)
 
@@ -169,10 +169,11 @@ prints the public key of this machine (`BO_HOME/id.pub`) and its sha-256.
 
 - **Server**: put the public keys of the allowed clients into the keys file of the server
   (`clients` in `bo-server.yml`, by default `auth_keys` next to it; one PEM block per key,
-  `#` comments are allowed). While the file exists, every client has to prove one of these
-  keys; an empty file means "nobody"; the file is re-read on every connection.
+  `#` comments are allowed). Every client has to prove one of these keys; an empty or a
+  missing file means "nobody"; the file is re-read on every connection, and a client whose
+  key is not there is refused — the client prints its public key and where to add it.
 - **Client**: the trusted servers are in `BO_HOME/known_hosts`, like in ssh. When a server
-  offers TLS and is not known yet, the client asks:
+  is not known yet, the client asks:
 
   ```text
   The server 192.168.88.252:4319 is not in known_hosts: its public key is sha256 5777ea…
@@ -184,11 +185,12 @@ prints the public key of this machine (`BO_HOME/id.pub`) and its sha-256.
   — the client refuses (code 12). A known server that shows another key is refused without
   a question. A PEM block of a public key in the file trusts that key on any server.
 
-`tls: off` in the client config keeps the plain connection. The C++ version loads OpenSSL
-at run time and only in version 3: on Linux it needs `libssl.so.3` installed; on Windows put
-`libssl-3-x64.dll` and `libcrypto-3-x64.dll` (or `libssl-3.dll` and `libcrypto-3.dll`) next
-to `bo.exe`. OpenSSL 1.1 is not supported. Without the library TLS
-is not available, everything else keeps working.
+`bo` loads OpenSSL at run time and only in version 3: on Linux it needs `libssl.so.3`
+installed; on Windows put `libssl-3-x64.dll` and `libcrypto-3-x64.dll` (or `libssl-3.dll`
+and `libcrypto-3.dll`) next to `bo.exe`. OpenSSL 1.1 is not supported. Without the library
+the server does not start (exit code 31) and the client does not connect (exit code 12).
+`tls: off` in the client config is ignored with a warning. A client and a server of different
+versions do not understand each other: before v0.2.0 the connection began in the open.
 
 ## How to use
 
@@ -211,11 +213,10 @@ connect ('bo config pubkey' on a machine prints its key)
 # the port to listen on
 port: 4319
 
-# plain connections are not served: every client has to switch to TLS
-require_tls: true
-
 # the file with the public keys of the machines that may connect. A relative path is
-# relative to the directory of this file. An empty file: nobody may connect.
+# relative to the directory of this file. The connection is always TLS with the
+# certificate of the machine: a machine whose key is not in this file is refused.
+# An empty file: nobody may connect.
 clients: ./auth_keys
 ```
 
@@ -228,9 +229,8 @@ $ bo server                           # or from anywhere: bo server --config-dir
 ```
 
 Without `bo-server.yml` the server does not start. The default settings are the safe ones:
-TLS only, and nobody may connect until the keys are added. An open server is made on purpose
-(`require_tls: false` and no keys file): then it has no authentication and runs any command
-it receives, so keep it to a trusted network (see Security).
+TLS with the certificate of the machine, and nobody may connect until the keys are added.
+An open server can not be made any more (see Security).
 
 In a console the server is stopped with Ctrl+C or `kill`: the open connections get up to
 5 seconds to finish, then the server exits with the code 0.

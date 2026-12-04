@@ -5,12 +5,12 @@ The tests of bo are written in C++ (`src/tests/`); after the build the binaries 
 socket, against it:
 
 ```text
-test_bo_protocol   the conformance test of the protocol (docs/PROTOCOL.md): 126 checks
+test_bo_protocol   the conformance test of the protocol (docs/PROTOCOL.md): 120 checks
 test_bo_sync       the end-to-end test of 'bo sync': the file trees have to match
-test_bo_remote     remote commands, error handling and the CLI: 41 checks
-test_bo_tls        TLS, the fingerprint pinning, the trust question and mutual authentication: 53 checks
+test_bo_remote     remote commands, error handling and the CLI: 40 checks
+test_bo_tls        TLS, the keys file, the fingerprint pinning and the trust question: 57 checks
 test_bo_server     the settings of the server (bo-server.yml, 'bo server init', --config-dir), the
-                   stop on SIGTERM, 'bo win-service' without the service manager: 47 checks
+                   stop on SIGTERM, 'bo win-service' without the service manager: 48 checks
 ```
 
 ## Running

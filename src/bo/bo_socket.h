@@ -70,7 +70,7 @@ public:
   // and the reset can discard the peer's not yet read data
   void closeGraceful(int drainTimeoutSec);
 
-  // Upgrades the connection to TLS (after the STARTTLS agreement of the protocol).
+  // Makes the connection TLS (the handshake at once: the protocol of bo has no plaintext).
   // serverSide: the peer starts the handshake. The context may be shared by connections.
   // Returns false and fills the error (a timeout included) if the upgrade failed
   bool startTls(TlsContext &context, bool serverSide, std::string &error);

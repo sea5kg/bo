@@ -1,7 +1,11 @@
-// The scenarios of the conformance test with TLS (see test_bo_protocol.cpp):
-//   - TLS: the fingerprint announced in the welcome, STARTTLS, the session inside TLS
-//   - MTLS: with authorized_keys every connection has to show a certificate of one of its keys
-//     (the identities of the clients are made with Tls::ensureIdentity)
+// The scenarios of the conformance test about TLS (see test_bo_protocol.cpp). The connection
+// is TLS from its first byte and the client has to be one of the machines of the keys file
+// of the server. Covered:
+//   - nothing is said in the open: a plaintext client gets no welcome
+//   - a client without a certificate: the handshake is refused
+//   - a client with a key that is not in the keys file: FAILED with the reason, then closed
+//   - the keys file is read on every connection: a key added or removed is in force at once;
+//     an empty file and a missing file let nobody in
 
 #include <iostream>
 
@@ -12,128 +16,85 @@ namespace test {
 
 namespace {
 
-// STARTTLS on the raw client and the TLS handshake with the identity ("" for none).
-// Returns false when the handshake failed (the server refused the client): the client does
-// not talk any more then, its answers are ""
-bool startTls(RawClient &client, const std::string &certPath, const std::string &keyPath) {
-  if (client.cmd("STARTTLS") != "OK") {
-    return false; // the connection stays plain: the caller sees the answer of the server
-  }
-  std::string error;
-  TlsContext context = TlsContext::createClient(certPath, keyPath, error);
-  if (!context.isValid() || !client.socket().startTls(context, false, error)) {
-    client.close();
-    return false;
-  }
-  return true;
-}
-
-// a client with an authorized key works inside TLS; with another key it is refused
-void testMtlsWithCertificate(ProtocolState &state, const Identity &identity, bool authorized) {
-  RawClient client;
-  startTls(client, identity.certPath, identity.keyPath);
-  std::string first = client.cmd("TARGET_DIR", state.targetDir);
-  if (!authorized) {
-    std::string data;
-    bool closed = client.readAll(data);
-    bool refused = startsWith(first, "FAILED") && closed && data.empty();
-    check(refused, refused ? "MTLS: a client whose key is not in the keys file is refused"
-                           : withGot("MTLS: a client whose key is not in the keys file is refused", first));
-    return;
-  }
-  checkStartsWith(first, "ACCEPTED", "MTLS: a client with an authorized key works inside TLS");
-  sendSnapshot(client, state.targetDir, snapshot({{"secret.txt", updateEntry("mtls")}}));
-  checkReply(client.recv(), "ACCEPTED", "MTLS: the snapshot is accepted inside TLS");
-  client.send(ACTION_REQUEST);
-  client.recv();
-  client.send("mtls");
-  checkReply(client.recv(), "ACCEPTED", "MTLS: the file is accepted inside TLS");
-  client.send(ACTION_REQUEST);
-  checkReply(client.recv(), "ACTIONS_COMPLETED", "MTLS: the sync completes inside TLS");
-}
-
-// a client without a certificate is refused
-void testMtlsWithoutCertificate(ProtocolState &state) {
-  RawClient client;
-  bool announced = false;
-  for (const std::string &line : split(client.welcome, '\n')) {
-    announced = announced || line == "MTLS";
-  }
-  check(announced, "MTLS is announced in the welcome when authorized_keys exists");
-  bool handshakeOk = startTls(client, "", "");
-  std::string reply = handshakeOk ? client.cmd("TARGET_DIR", state.targetDir) : "";
-  bool refused = !startsWith(reply, "ACCEPTED");
-  check(refused, "MTLS: a client without a certificate is refused");
-}
+// the identity of a machine that is not in the keys file (made by testTls)
+std::string g_stranger;
 
 } // namespace
 
-// ---------------------------------------------------------------------
-// STARTTLS
-
-void testStartTls(ProtocolState &state) {
-  if (state.fingerprint.empty()) {
-    std::cout << "SKIP: the server does not offer TLS" << std::endl;
-    return;
+void testTls(ProtocolState &state) {
+  {
+    // a client of the old protocol: it sends a command in the open and waits for the welcome
+    std::string error;
+    Socket plain = Socket::connect(SERVER_HOST, SERVER_PORT, 5, error);
+    plain.sendAll("TARGET_DIR /tmp\n");
+    std::string answer;
+    int r = plain.recv(answer, 256);
+    plain.close();
+    check(r <= 0 || !startsWith(answer, "Welcome to bo server"),
+          "nothing is said in the open: a plaintext client gets no welcome");
   }
-  RawClient client;
-  bool accepted = startsWith(client.cmd("TARGET_DIR", state.targetDir), "ACCEPTED");
-  check(accepted, "TLS: a plain command before STARTTLS");
-  checkReply(client.cmd("STARTTLS"), "OK", "TLS: STARTTLS answered with OK");
+  {
+    // with TLS 1.3 the client does not notice the refusal in its handshake: it sees it when
+    // the server sends nothing (the handshake fails on the side of the server)
+    RawClient client(SERVER_PORT, NO_CERTIFICATE);
+    check(!startsWith(client.welcome, "Welcome to bo server"),
+          "a client without a certificate: the server refuses it, there is no welcome");
+  }
+  g_stranger = pathJoin(state.testDir, "stranger");
   std::string error;
-  TlsContext context = TlsContext::createClient("", "", error);
-  if (!context.isValid() || !client.socket().startTls(context, false, error)) {
-    check(false, "TLS: the handshake failed: " + error);
+  makeDirs(g_stranger);
+  if (!Tls::ensureIdentity(g_stranger, error)) {
+    check(false, "the identity of a stranger: " + error);
     return;
   }
-  std::string got;
-  client.socket().peerFingerprint(got);
-  check(got == state.fingerprint, "TLS: the certificate matches the announced fingerprint (got " + got + ")");
-  sendSnapshot(client, state.targetDir, snapshot({{"secret.txt", updateEntry("via tls")}}));
-  checkReply(client.recv(), "ACCEPTED", "TLS: the snapshot is accepted inside TLS");
-  client.send(ACTION_REQUEST);
-  checkReply(client.recv(), "ACTION_SEND_ME_FILE secret.txt", "TLS: the file is requested inside TLS");
-  client.send("via tls");
-  checkReply(client.recv(), "ACCEPTED", "TLS: the file is accepted inside TLS");
-  client.send(ACTION_REQUEST);
-  checkReply(client.recv(), "ACTIONS_COMPLETED", "TLS: the sync completes inside TLS");
-  std::string secretFile = pathJoin(state.targetDir, "secret.txt");
-  std::string content;
-  check(readFile(secretFile, content) && content == "via tls", "TLS: the file content is intact");
-  std::string reply = client.cmd("STARTTLS");
+  RawClient client(SERVER_PORT, g_stranger);
   std::string data;
-  bool closed = client.readAll(data);
-  check(reply == "FAILED" && closed && data.empty(),
-        "TLS: a second STARTTLS is rejected and the connection is closed (got " + repr(reply) + ")");
+  bool closed = client.tlsEstablished && client.readAll(data);
+  check(
+    client.tlsEstablished &&
+        startsWith(client.welcome, "FAILED the public key of this client is not in the keys file of the server"),
+    withGot("a client with a key that is not in the keys file: FAILED with the reason", client.welcome)
+  );
+  check(closed && data.empty(), "... then the connection is closed and nothing else is answered");
 }
 
-// ---------------------------------------------------------------------
-// MTLS
-
-// Must be the last scenario: it switches the server to client certificates
-void testMtls(ProtocolState &state) {
-  std::string knownDir = pathJoin(pathJoin(state.testDir, "mtls"), "known-client");
-  std::string unknownDir = pathJoin(pathJoin(state.testDir, "mtls"), "unknown-client");
-  makeDirs(knownDir);
-  makeDirs(unknownDir);
-  std::string error;
-  if (!Tls::ensureIdentity(knownDir, error) || !Tls::ensureIdentity(unknownDir, error)) {
-    std::cout << "SKIP: the TLS libraries are needed for the identities of the clients: " << error << std::endl;
+void testClients(ProtocolState &state) {
+  std::string keysPath = pathJoin(state.serverWorkDir, "auth_keys");
+  std::string keys;
+  std::string strangerPub;
+  if (!readFile(keysPath, keys) || !readFile(pathJoin(g_stranger, "id.pub"), strangerPub)) {
+    check(false, "the keys file of the test server and the key of the stranger are read");
     return;
   }
-  Identity known = Identity::inDirectory(knownDir);
-  Identity unknown = Identity::inDirectory(unknownDir);
-  std::string publicKey;
-  if (!readFile(known.pubPath, publicKey)) {
-    check(false, "MTLS: the public key of the client identity could not be read");
-    return;
+  writeFile(keysPath, keys + "# the stranger\n" + strangerPub + "\n");
+  {
+    RawClient client(SERVER_PORT, g_stranger);
+    check(client.tlsEstablished && startsWith(client.welcome, "Welcome to bo server"),
+          "a key added to the keys file while the server runs lets the machine in at once");
   }
-  std::string authorizedKeys = pathJoin(state.serverHome, "authorized_keys");
-  writeFile(authorizedKeys, "# a raw client of the test\n" + publicKey);
-  testMtlsWithoutCertificate(state);
-  testMtlsWithCertificate(state, known, true);
-  testMtlsWithCertificate(state, unknown, false);
-  removeFile(authorizedKeys);
+  writeFile(keysPath, keys);
+  {
+    RawClient client(SERVER_PORT, g_stranger);
+    check(startsWith(client.welcome, "FAILED the public key of this client"),
+          "a key removed from the keys file is refused at once");
+  }
+  writeFile(keysPath, "");
+  {
+    RawClient client;
+    check(startsWith(client.welcome, "FAILED the public key of this client"), "an empty keys file: nobody may connect");
+  }
+  removeFile(keysPath);
+  {
+    RawClient client;
+    check(startsWith(client.welcome, "FAILED the public key of this client"),
+          "a missing keys file: nobody may connect");
+  }
+  writeFile(keysPath, keys);
+  {
+    RawClient client;
+    check(client.tlsEstablished && startsWith(client.welcome, "Welcome to bo server"),
+          "the keys file back: the machine is let in again");
+  }
 }
 
 } // namespace test

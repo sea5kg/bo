@@ -47,13 +47,14 @@ enum class FileReply { Accepted, Skipped };
 
 // The client side of the protocol of bo (see docs/PROTOCOL.md).
 // Connection problems are fatal: fatal() is called.
-// The constructor connects, reads the welcome message and, when the server offers it,
-// switches the connection to TLS (checking the pinned fingerprint and the key of the server)
+// The constructor connects and makes the connection TLS at once (checking the pinned
+// fingerprint and the key of the server, asking about a server that is not known yet),
+// then reads the welcome message
 class BoClientSocketProtocol {
 public:
-  // homeDir: BO_HOME, for the identity of this machine (id.crt / id.key, shown to a server
-  // that asks for a client certificate) and for known_hosts. timeoutSec: the send/receive
-  // inactivity timeout (<= 0: no timeout)
+  // homeDir: BO_HOME, for the identity of this machine (id.crt / id.key: the server only
+  // accepts a machine whose key is in its keys file) and for known_hosts.
+  // timeoutSec: the send/receive inactivity timeout (<= 0: no timeout)
   BoClientSocketProtocol(const ServerConfig &server, const std::string &homeDir, int timeoutSec);
   ~BoClientSocketProtocol();
   BoClientSocketProtocol(const BoClientSocketProtocol &) = delete;
@@ -89,17 +90,17 @@ public:
 
 private:
   std::string readReply(size_t maxSize);
-  void startTls(const ServerConfig &server);
+  // the TLS handshake with the certificate of this machine, then the checks of the server
+  void establishTls(const ServerConfig &server);
   // the server does not accept the key of this machine: show the key and where to add it
   void explainRefusedKey();
-  // after startTls(): is the key of the server trusted, or does the user trust it now?
+  // is the key of the server trusted, or does the user trust it now?
   void checkServerKey(const ServerConfig &server, const std::string &hash);
 
   Socket m_socket;
   std::string m_welcome;
   std::string m_homeDir;
   std::string m_skipReason;
-  bool m_clientCertificateAnnounced;
   int m_lastExitStatus;
 };
 

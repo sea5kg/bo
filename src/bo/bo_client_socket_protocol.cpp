@@ -159,66 +159,49 @@ bool askYesNo(const std::string &question, bool &answered) {
 // construction
 
 BoClientSocketProtocol::BoClientSocketProtocol(const ServerConfig &server, const std::string &homeDir, int timeoutSec)
-    : m_homeDir(homeDir), m_clientCertificateAnnounced(false), m_lastExitStatus(-1) {
+    : m_homeDir(homeDir), m_lastExitStatus(-1) {
   std::string error;
   m_socket = Socket::connect(server.host, server.port, timeoutSec, error);
   if (!m_socket.isValid()) {
     fatal(error == "Connection refused" ? 9 : 10, error);
   }
+  if (toLower(trim(server.tls)) == "off") {
+    std::cout << "WARNING: tls 'off' in the config is ignored: the connection is always TLS now\n";
+  }
+  establishTls(server);
+  // the first message of the server comes inside TLS: the welcome, or the refusal of this machine
   m_welcome = readReply(1024);
+  if (startsWith(m_welcome, "FAILED")) {
+    if (m_welcome.find("public key of this client is not in") != std::string::npos) {
+      explainRefusedKey();
+    }
+    fatal(12, "The server refused this machine: " + m_welcome);
+  }
   std::cout << "WELCOME " << trim(m_welcome) << "\n";
   if (!startsWith(trim(m_welcome), "Welcome to bo server")) {
     std::cout << "WARNING: are you sure that is bo server?\n";
   }
-  bool tlsOffered = false;
-  for (const std::string &line : split(m_welcome, '\n')) {
-    tlsOffered = tlsOffered || startsWith(line, "TLS ");
-    m_clientCertificateAnnounced = m_clientCertificateAnnounced || line == "MTLS";
-  }
-  bool tlsDisabled = toLower(trim(server.tls)) == "off";
-  bool tlsPinned = !server.tls_fingerprint.empty();
-  if (tlsDisabled) {
-    if (tlsPinned) {
-      fatal(12, "tls is 'off' in the config, but tls_fingerprint is set");
-    }
-  } else if (tlsOffered) {
-    startTls(server);
-  } else if (tlsPinned) {
-    fatal(12, "The server does not support TLS, but tls_fingerprint is set in the config");
-  }
 }
 
-void BoClientSocketProtocol::startTls(const ServerConfig &server) {
-  if (!m_socket.sendAll("STARTTLS\n")) {
-    fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
-  }
-  std::string reply = readReply(1024);
-  if (!startsWith(reply, "OK")) {
-    fatal(12, "The server refused STARTTLS: [" + reply + "]");
-  }
+// The connection is TLS from its first byte. The server only accepts a machine whose key is
+// in its keys file, so the certificate of this machine is shown in the handshake
+void BoClientSocketProtocol::establishTls(const ServerConfig &server) {
   std::string error;
   Identity identity = Identity::inDirectory(m_homeDir);
-  std::string certPath;
-  std::string keyPath;
-  if (Tls::ensureIdentity(m_homeDir, error)) {
-    certPath = identity.certPath; // shown to a server that asks for a client certificate
-    keyPath = identity.keyPath;
-  } else {
-    std::cout << "WARNING: the identity of this machine could not be created (" << error
-              << "): a server with authorized_keys will not accept this client\n";
+  if (!Tls::ensureIdentity(m_homeDir, error)) {
+    fatal(12, "TLS is required, but the identity of this machine could not be created: " + error);
   }
-  TlsContext context = TlsContext::createClient(certPath, keyPath, error);
-  if (!context.isValid() && !certPath.empty()) {
-    std::cout << "WARNING: the identity could not be loaded (" << error
-              << "): connecting without a client certificate\n";
-    context = TlsContext::createClient("", "", error);
+  TlsContext context = TlsContext::createClient(identity.certPath, identity.keyPath, error);
+  if (!context.isValid()) {
+    fatal(12, "The identity of this machine could not be loaded (" + identity.certPath + "): " + error);
   }
   if (!m_socket.startTls(context, false, error)) {
-    if (m_clientCertificateAnnounced) {
-      error += " (the server requires a client certificate: the public key of this machine, 'bo config pubkey',"
-               " must be in its authorized_keys)";
-    }
-    fatal(12, error);
+    fatal(
+      12,
+      error + " (the server only accepts a machine whose key is in its keys file: is the public key of this "
+              "machine, 'bo config pubkey', there? A server of bo before v0.2.0 speaks the old protocol with "
+              "STARTTLS and has to be updated together with the client)"
+    );
   }
   std::string fingerprint;
   if (!m_socket.peerFingerprint(fingerprint)) {

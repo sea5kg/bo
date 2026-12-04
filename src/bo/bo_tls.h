@@ -144,6 +144,10 @@ public:
   // Closes the TLS session ("close_notify") and frees it; the socket itself stays open
   void shutdown();
 
+  // Says "no more data from me" ("close_notify") and keeps the session for reading.
+  // Returns false when the notice could not be sent
+  bool closeNotify();
+
   bool timedOut() const {
     return m_timedOut;
   }

@@ -299,19 +299,29 @@ void TestServer::setExtraArgs(const std::vector<std::string> &args) {
   m_extraArgs = args;
 }
 
-// the settings of the server for a test that does not care: the port, and the keys file
-// 'authorized_keys' of BO_HOME like the server used to read it from there
+// The settings of the server for a test that does not care: the port and the keys file
+// 'auth_keys' in workDir. The keys file is made with the public keys of the client of this
+// test (BO_HOME) and of the raw clients of the tests — unless the test made its own
 void TestServer::writeDefaultSettings(const std::string &workDir) {
   std::string configPath = pathJoin(workDir, "bo-server.yml");
-  if (isFile(configPath)) {
-    return;
+  std::string keysPath = pathJoin(workDir, "auth_keys");
+  if (!isFile(configPath)) { // the test made its own settings: it is kept
+    writeFile(configPath, "port: " + std::to_string(m_port) + "\nclients: " + yamlQuote(keysPath) + "\n");
   }
-  std::string settings = "port: " + std::to_string(m_port) + "\n";
+  if (isFile(keysPath)) {
+    return; // the test manages the keys itself (an empty file too)
+  }
+  std::string keys;
   std::string boHome = trim(envVar("BO_HOME"));
-  if (!boHome.empty()) {
-    settings += "clients: " + yamlQuote(pathJoin(boHome, "authorized_keys")) + "\n";
+  std::string publicKey;
+  std::string error;
+  if (!boHome.empty() && Tls::ensureIdentity(boHome, error) && readFile(pathJoin(boHome, "id.pub"), publicKey)) {
+    keys += "# the client of this test\n" + publicKey + "\n";
   }
-  writeFile(configPath, settings);
+  if (readFile(testIdentity().pubPath, publicKey)) {
+    keys += "# the raw clients of the tests\n" + publicKey + "\n";
+  }
+  writeFile(keysPath, keys);
 }
 
 bool TestServer::start(const std::string &workDir, std::string &error) {
@@ -442,130 +452,46 @@ int finish(TestServer &server) {
 }
 
 // ---------------------------------------------------------------------
-// a TCP proxy between the client and the server
+// the identity of the raw clients of the tests
 
-TcpTap::TcpTap(int listenPort, int targetPort)
-    : m_listen(BO_INVALID_SOCKET), m_targetPort(targetPort), m_armed(false) {
-  m_listen = ::socket(AF_INET, SOCK_STREAM, 0);
-  if (m_listen == BO_INVALID_SOCKET) {
-    check(false, "the tap: socket() failed");
-    return;
-  }
-  int reuse = 1;
-  ::setsockopt(m_listen, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&reuse), sizeof(reuse));
-  sockaddr_in address;
-  std::memset(&address, 0, sizeof(address));
-  address.sin_family = AF_INET;
-  address.sin_port = htons(static_cast<unsigned short>(listenPort));
-  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  bool listening =
-      ::bind(m_listen, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0 && ::listen(m_listen, 8) == 0;
-  if (!listening) {
-    check(false, "the tap can not listen on the port " + std::to_string(listenPort) + ": errno " +
-                     std::to_string(errno));
-    CLOSE_SOCKET(m_listen);
-    m_listen = BO_INVALID_SOCKET;
-    return;
-  }
-  m_acceptor = std::thread(&TcpTap::acceptLoop, this);
-}
-
-TcpTap::~TcpTap() {
-  stop();
-}
-
-void TcpTap::setCorruptFile(const std::string &name) {
-  std::lock_guard<std::mutex> lock(m_mutex);
-  m_corruptFile = name;
-  m_armed = false;
-}
-
-void TcpTap::acceptLoop() {
-  for (;;) {
-    BoSocketHandle handle = ::accept(m_listen, nullptr, nullptr);
-    if (handle == BO_INVALID_SOCKET) {
-      break; // the proxy is stopped
-    }
-    auto client = std::make_shared<Socket>(Socket::fromHandle(handle));
-    client->setTimeouts(0); // the connection lives as long as the client wants
+const Identity &testIdentity() {
+  static Identity identity;
+  static bool ready = false;
+  if (!ready) {
+    std::string dir = pathJoin(pathJoin(BO_TEST_BINARY_DIR, "bo-tests"), "test_identity");
     std::string error;
-    auto server = std::make_shared<Socket>(Socket::connect(SERVER_HOST, m_targetPort, 0, error));
-    if (!server->isValid()) {
-      continue; // the client socket is closed with the shared pointer
+    if (!makeDirs(dir) || !Tls::ensureIdentity(dir, error)) {
+      check(false, "the identity of the raw clients of the tests: " + error);
     }
-    std::lock_guard<std::mutex> lock(m_mutex);
-    m_connections.push_back(Connection{client, server});
-    m_threads.emplace_back(&TcpTap::forward, this, client, server, true);
-    m_threads.emplace_back(&TcpTap::forward, this, server, client, false);
+    identity = Identity::inDirectory(dir);
+    ready = true;
   }
-}
-
-void TcpTap::forward(std::shared_ptr<Socket> from, std::shared_ptr<Socket> to, bool fromClient) {
-  for (;;) {
-    std::string data;
-    if (from->recv(data, 65536) <= 0) {
-      break;
-    }
-    {
-      std::lock_guard<std::mutex> lock(m_mutex);
-      if (!fromClient && !m_corruptFile.empty() && contains(data, "ACTION_SEND_ME_FILE " + m_corruptFile)) {
-        m_armed = true;
-      }
-      if (fromClient && m_armed) {
-        m_armed = false;
-        data[0] = static_cast<char>(data[0] ^ 0xFF);
-      }
-    }
-    if (!to->sendAll(data)) {
-      break;
-    }
-  }
-  to->shutdownWrite(); // the end of the data in this direction
-}
-
-void TcpTap::stop() {
-  if (m_listen == BO_INVALID_SOCKET && !m_acceptor.joinable()) {
-    return;
-  }
-  if (m_listen != BO_INVALID_SOCKET) {
-    // the shutdown wakes up the blocked accept() of the acceptor thread (a close alone
-    // does not do it on linux)
-#ifdef _WIN32
-    ::shutdown(m_listen, SD_BOTH);
-#else
-    ::shutdown(m_listen, SHUT_RDWR);
-#endif
-    CLOSE_SOCKET(m_listen);
-    m_listen = BO_INVALID_SOCKET;
-  }
-  if (m_acceptor.joinable()) {
-    m_acceptor.join();
-  }
-  std::vector<std::thread> threads;
-  {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    for (Connection &connection : m_connections) {
-      connection.client->shutdownBoth(); // the blocked recv() of the forwarding threads returns
-      connection.server->shutdownBoth();
-    }
-    m_connections.clear();
-    threads.swap(m_threads);
-  }
-  for (std::thread &thread : threads) {
-    thread.join();
-  }
+  return identity;
 }
 
 // ---------------------------------------------------------------------
 // a raw client of the protocol
 
-RawClient::RawClient(int port) {
+RawClient::RawClient(int port, const std::string &identityDir) {
   std::string error;
-  m_socket = Socket::connect(SERVER_HOST, port, 10, error);
+  m_socket = Socket::connect(SERVER_HOST, port, 30, error); // the handshake may be slow under wine
   if (!m_socket.isValid()) {
-    check(false, "the connection to the server: " + error);
+    return; // the server does not listen: the checks of the test fail with empty answers
+  }
+  std::string certPath;
+  std::string keyPath;
+  if (identityDir != NO_CERTIFICATE) {
+    Identity identity = identityDir.empty() ? testIdentity() : Identity::inDirectory(identityDir);
+    certPath = identity.certPath;
+    keyPath = identity.keyPath;
+  }
+  TlsContext context = TlsContext::createClient(certPath, keyPath, error);
+  if (!context.isValid() || !m_socket.startTls(context, false, error)) {
+    m_socket.close(); // a refused handshake is what some tests look for: tlsEstablished stays false
     return;
   }
+  tlsEstablished = true;
+  m_socket.setTimeouts(10); // the session itself: the usual timeout of the raw client
   welcome = recv();
 }
 
