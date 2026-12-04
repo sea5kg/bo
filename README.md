@@ -291,11 +291,15 @@ $ bo win-service uninstall
 - `--user system|<name>` is mandatory: the account the service runs under.
   - `system` is LocalSystem: the service has no user environment (mapped network drives,
     the user's profile and `BO_HOME` of a user are not there).
-  - An account — `DOMAIN\name`, `.\name` or `name@domain` — makes the service run with the
-    environment and the profile of that user; to register the current user give their own
-    name. The password of the account is asked for in the console when the service is
-    installed (not echoed). The service manager keeps the password, `bo` does not; when the
-    password changes, register the service again (`uninstall`, then `install`).
+  - An account — `.\name`, `DOMAIN\name` (also `name@domain`, or just `name`) — makes the
+    service run with the environment and the profile of that user; to register the current
+    user give their own account. It has to be a local or a domain account: Windows does not
+    let a service run under a Microsoft account. The password of the account is asked for in
+    the console when the service is installed (shown as `*`). The account and the password
+    are checked before the service is registered, and the account gets the right
+    "Log on as a service".
+    The service manager keeps the password, `bo` does not; when the password changes,
+    register the service again (`uninstall`, then `install`).
 - `--config-dir <dir>` is mandatory: the directory with `bo-server.yml`; the settings are
   checked before anything is registered.
 - `--name` (default `bo-server`), `--startup auto|manual` (default `auto`).

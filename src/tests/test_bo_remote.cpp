@@ -19,7 +19,7 @@
 #include <cstring>
 #include <iostream>
 
-#include "bo/bo_yaml.h"
+#include "bo/utils/bo_yaml.h"
 #include "bo_global.h"
 #include "bo_test_protocol.h"
 #include "bo_test_utils.h"

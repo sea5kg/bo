@@ -41,7 +41,7 @@
 
 #include "bo_client_socket_protocol.h"
 #include "bo_global.h"
-#include "bo_utils.h"
+#include "bo/utils/bo_utils.h"
 
 namespace fs = std::filesystem;
 

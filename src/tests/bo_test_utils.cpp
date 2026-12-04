@@ -10,7 +10,7 @@
 #include <filesystem>
 #include <iostream>
 
-#include "bo/bo_yaml.h"
+#include "bo/utils/bo_yaml.h"
 
 #ifndef _WIN32
 #include <unistd.h>

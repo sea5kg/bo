@@ -53,8 +53,8 @@
 #include "bo_process.h"
 #include "bo_socket.h"
 #include "bo_tls.h"
-#include "bo_utils.h"
-#include "bo_yaml.h"
+#include "bo/utils/bo_utils.h"
+#include "bo/utils/bo_yaml.h"
 
 namespace fs = std::filesystem;
 

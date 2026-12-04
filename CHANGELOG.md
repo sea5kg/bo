@@ -16,7 +16,8 @@
 - `require_tls`, `BO_REQUIRE_TLS` and `tls: off` are gone, TLS is always on. Without the TLS
   library the server (exit code 31) and the client (exit code 12) do not start
 - `bo win-service install --user system|<name>` is mandatory: the account the service runs
-  under, its password is asked in the console
+  under (`.\name`, `DOMAIN\name`), its password is asked in the console (as `*`); the
+  account and the password are checked first, the account gets the right to run a service
 - Fixed: under Wine a connection thread sometimes never started — the server restarts it
   after 5 seconds
 
