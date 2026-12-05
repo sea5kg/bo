@@ -1,6 +1,6 @@
 # bo
 
-IN-PROGRESS
+[![bo Verison](https://img.shields.io/badge/bo-v0.2.0-yellow.svg)](https://github.com/sea5kg/bo) [![bo ProgrammingLanguage](https://img.shields.io/badge/ProgrammingLanguage-c++-yellow.svg)](https://github.com/sea5kg/bo) [![Github Stars](https://img.shields.io/github/stars/sea5kg/bo.svg?label=github%20%E2%98%85)](https://github.com/sea5kg/bo/) [![Github Stars](https://img.shields.io/github/contributors/sea5kg/bo.svg)](https://github.com/sea5kg/bo/) [![Github Forks](https://img.shields.io/github/forks/sea5kg/bo.svg?label=github%20forks)](https://github.com/sea5kg/bo/)
 
 Utility for sync files (like rsync) and run build on remote server (or Virtual Machine in local network)
 
