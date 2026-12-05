@@ -11,6 +11,8 @@
 //     path with '..', non-YAML cache
 //   - a command stack runs all its commands (remote-run + local)
 //   - CLI from a subdirectory and without an initialized directory
+//   - 'bo diff': what 'bo sync' would do now, without the server
+//   - 'bo remote ls' against the server
 //   - the server does not leave a 'test' file in its working directory
 //
 // The exit code is 0 when every check passed.
@@ -453,6 +455,75 @@ void testCliNotInitialized(const std::string &tmp) {
         "remote run without init -> error 6");
 }
 
+// ---------------------------------------------------------------------
+// 'bo diff'
+
+void testDiff(const std::string &workdir, const std::string &targetDir) {
+  writeFile(pathJoin(workdir, "difftest/keep.txt"), "keep\n");
+  writeFile(pathJoin(workdir, "difftest/other.txt"), "other\n");
+  RunResult result = runBo({"sync"}, workdir);
+  result = runBo({"diff"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "Nothing to synchronize"),
+        "'bo diff' after a sync: nothing to do, exit code 0");
+  sleepSeconds(1.1);
+  writeFile(pathJoin(workdir, "hello.txt"), "hello v3\n");
+  writeFile(pathJoin(workdir, "difftest/added.txt"), "added\n");
+  removeFile(pathJoin(workdir, "difftest/keep.txt"));
+  result = runBo({"diff"}, workdir);
+  bool listed = contains(result.output, "        new: difftest/added.txt\n") &&
+                contains(result.output, "modified:    hello.txt\n") &&
+                contains(result.output, "removed:     difftest/keep.txt\n") && !contains(result.output, "other.txt");
+  check(result.exitCode == 1 && listed, "'bo diff' lists the new, the changed and the deleted files, exit code 1" +
+                                              (listed ? "" : ": " + repr(result.output)));
+  std::string summary = "2 file(s) to send (15 bytes), 1 to delete on the server";
+  check(contains(result.output, summary),
+        "'bo diff' has the summary" + (contains(result.output, summary) ? "" : ": " + repr(result.output)));
+  check(isFile(pathJoin(targetDir, "difftest/keep.txt")) && !exists(pathJoin(targetDir, "difftest/added.txt")),
+        "'bo diff' does not touch the server");
+  result = runBo({"diff"}, pathJoin(workdir, "difftest"));
+  check(result.exitCode == 1 && contains(result.output, "        new: added.txt\n") &&
+            !contains(result.output, "hello.txt") &&
+            !contains(result.output, "sub/"),
+        "'bo diff' in a subdirectory shows that directory only");
+  result = runBo({"sync"}, workdir);
+  std::string content;
+  check(result.exitCode == 0 && !exists(pathJoin(targetDir, "difftest/keep.txt")) &&
+            readFile(pathJoin(targetDir, "hello.txt"), content) && content == "hello v3\n",
+        "'bo diff' does not change the cache: the next sync sends everything");
+  result = runBo({"diff"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "Nothing to synchronize"),
+        "'bo diff' after that sync: nothing to do");
+}
+
+// ---------------------------------------------------------------------
+// 'bo remote ls'
+
+void testRemoteLs(const std::string &workdir, const std::string &targetDir) {
+  writeFile(pathJoin(workdir, "lstest/a.txt"), "abc\n");
+  writeFile(pathJoin(workdir, "lstest/deep/b.txt"), "hello\n");
+  RunResult result = runBo({"sync"}, workdir);
+  check(result.exitCode == 0, "the files for 'bo remote ls' are synchronized");
+  result = runBo({"remote", "ls"}, workdir);
+  bool oneLevel = contains(result.output, "\nhello.txt\n") && contains(result.output, "\nlstest/\n") &&
+                  contains(result.output, "\ndifftest/\n") && !contains(result.output, "lstest/a.txt");
+  check(result.exitCode == 0 && oneLevel, "'bo remote ls': the files and the directories of one level");
+  result = runBo({"remote", "ls", "-R"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "\nlstest/a.txt\n") &&
+            contains(result.output, "\nlstest/deep/\n") && contains(result.output, "\nlstest/deep/b.txt\n"),
+        "'bo remote ls -R': all the levels");
+  result = runBo({"remote", "ls", "-l", "lstest"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "\n4 a.txt\n") && contains(result.output, "\ndeep/\n") &&
+            !contains(result.output, "hello.txt"),
+        "'bo remote ls -l <path>': the sizes, and the path of the project");
+  result = runBo({"remote", "ls"}, pathJoin(workdir, "lstest"));
+  check(result.exitCode == 0 && contains(result.output, "\na.txt\n") && contains(result.output, "\ndeep/\n") &&
+            !contains(result.output, "b.txt"),
+        "'bo remote ls' in a subdirectory of the project: that directory");
+  result = runBo({"remote", "ls", "no-such-dir"}, workdir);
+  check(result.exitCode == 1 && contains(result.output, "not found directory"),
+        "'bo remote ls' of a missing directory: exit code 1 with the reason");
+}
+
 } // namespace
 
 } // namespace test
@@ -500,6 +571,8 @@ int main() {
       testCommandStack(workdir, boHome);
       testCliSubdir(workdir, boHome);
       testCliNotInitialized(tmp);
+      testDiff(workdir, targetDir);
+      testRemoteLs(workdir, targetDir);
       check(!exists(pathJoin(serverCwd, "test")), "server does not leave a 'test' file in its working directory");
     }
     server.stop();

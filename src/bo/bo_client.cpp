@@ -153,4 +153,15 @@ bool BoClientSocketHandler::runCommand(
   return exitStatus >= 0;
 }
 
+// ---------------------------------------------------------------------
+// the files of the server
+
+bool BoClientSocketHandler::listFiles(
+    const std::string &path, bool withMd5, std::vector<RemoteFile> &files, std::string &error
+) {
+  BoClientSocketProtocol proto(m_server, m_homeDir, 60);
+  proto.sendParam("TARGET_DIR", m_server.target_dir);
+  return proto.listFiles(path, withMd5, files, error);
+}
+
 } // namespace bo

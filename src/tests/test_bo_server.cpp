@@ -21,6 +21,7 @@
 #include <iostream>
 
 #include "bo/bo_server.h"
+#include "bo/server/bo_server_config.h"
 #include "bo/utils/bo_yaml.h"
 #include "bo_test_utils.h"
 
@@ -109,10 +110,10 @@ void testInit() {
   check(created, "'bo server init': creates bo-server.yml and the directory clients (exit " +
                     std::to_string(result.exitCode) + ")");
   check(hasServerKeys(dir), "'bo server init': creates the keys of the server (server.key, server.crt, server.pub)");
-  ServerSettings settings;
+  BoServerConfig serverConfig(dir);
   std::string error;
-  bool loaded = loadServerSettings(dir, settings, error) && settings.port == 4319 &&
-                settings.clients == std::vector<std::string>{clientsDir};
+  bool loaded = serverConfig.load(error) && serverConfig.port() == 4319 &&
+                serverConfig.clients() == std::vector<std::string>{clientsDir};
   check(loaded, "the default settings: port 4319, clients: ./clients" + (loaded ? "" : ": " + error));
   check(listDir(clientsDir).empty(), "the default clients directory is empty: nobody may connect yet");
   unsigned int mode = 0;

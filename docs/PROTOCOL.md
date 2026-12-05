@@ -16,10 +16,10 @@ code involved): `tmp/release/tests/test_bo_protocol` after the build, or
 |---|---|
 | Transport | TCP, IPv4 |
 | Port | `4319`, all interfaces are listened on |
-| Session | one TCP connection — one task: a file synchronization **or** one remote command |
+| Session | one TCP connection — one task: a file synchronization **or** one remote command **or** one list of the files |
 | Closing the connection | initiated by the client; the server closes it by itself only on an error |
 | Timeouts | client: 60 s during synchronization, none for a command; server: 600 s of connection inactivity |
-| Authentication and encryption | always: the connection is TLS from its first byte and the client has to show the certificate of its key — section 9 |
+| Authentication and encryption | always: the connection is TLS from its first byte and the client has to show the certificate of its key — section 10 |
 
 The server handles every connection in its own thread. Everything the client has sent
 during a session — `TARGET_DIR`, `SUB_DIR`, the receive settings, the cache snapshot — is
@@ -30,7 +30,7 @@ for the answer. The only data that is not a text line is the content of files (s
 
 ## 2. Framing
 
-Everything below travels inside TLS (section 9): the connection starts with the TLS
+Everything below travels inside TLS (section 10): the connection starts with the TLS
 handshake, the first message is the welcome message of the server.
 
 A **command** (client → server) is one line in UTF-8 terminated by `\n`:
@@ -53,7 +53,7 @@ the lines of a command's output.
 escaping. The boundary of a message is what a single `recv` returns: both sides rely on
 one message arriving in one read. This holds thanks to the strict request–response scheme —
 neither side sends two messages in a row without waiting for the answer. The exceptions are
-described where they occur: sections 4.3, 5 and 7.
+described where they occur: sections 4.3, 5 and 8.
 
 The client reads an answer in one call: up to 1024 bytes for commands and actions, up to
 1 MB for the output of a command. An answer longer than 8192 bytes arrives in several parts
@@ -76,6 +76,12 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 | C→S | `SUB_DIR <path>\n` | a subdirectory of `TARGET_DIR` where the command is executed; without a value or not sent — `TARGET_DIR` itself |
 | C→S | `RUN_COMMAND <json>\n` | a JSON array of strings: the command and its arguments |
 | C→S | `OUTPUT_REQUEST\n` | a request for the next portion of the output |
+| C→S | `LIST_FILES <path>` | the files and the directories of the directory of `TARGET_DIR`, without md5 — section 7 |
+| C→S | `LIST_FILES_MD5 <path>` | the same with the md5 of every file — section 7 |
+| C→S | `FILE_REQUEST\n` | a request for the next entry of the list |
+| S→C | `FILE <size> <md5> <path>` | one file of the list: its size, its md5 or `-`, its path relative to the listed directory |
+| S→C | `DIR <path>` | one directory of the list |
+| S→C | `FILES_COMPLETED` | the list is over |
 | S→C | `ACCEPTED` or `ACCEPTED <echo>` | an acknowledgement |
 | S→C | `ACTION_SEND_ME_FILE <path>` | the server is waiting for the file |
 | S→C | `ACTION_DELETED <path>` | the file is deleted on the server |
@@ -95,13 +101,14 @@ The echo in `ACCEPTED` is informational: the client checks only the first 8 byte
 | `TARGET_DIR`, `SUB_DIR`, `CACHE_MD5`, `CACHE_SIZE`, `SEND_BUFFER_SIZE` | the received value |
 | `CACHE_SEND` | none |
 | `RUN_COMMAND` | the parsed array in Python notation, cut to 200 characters: `ACCEPTED ['echo hello']` |
+| `LIST_FILES`, `LIST_FILES_MD5` | the received value |
 
 The version in the welcome message is informational: the client checks only the beginning
 of the line `Welcome to bo server` and logs a warning when it differs.
 
 The server does not check the order of commands.
 Access to a value that has not been sent yet is answered with `FAILED` and the connection
-is closed (section 7).
+is closed (section 8).
 
 ## 4. Synchronization session
 
@@ -190,7 +197,7 @@ new.txt:
   alternate in the order of the paths.
 - Only `required_sync: UPDATE` and `DELETE` are allowed; for `UPDATE` the fields `md5` and
   `size` are mandatory. A snapshot that is not a mapping of such entries gets the answer
-  `FAILED` and the connection is closed (section 7).
+  `FAILED` and the connection is closed (section 8).
 - The path in the key must be relative and must not contain `..`: otherwise on the first
   `ACTION_REQUEST` the server answers `FAILED` and closes the connection.
 
@@ -383,10 +390,42 @@ C->S  OUTPUT_REQUEST\n
 S->C  OUTPUT_FINISHED 0
 ```
 
-## 7. Errors and closing of the connection
+## 7. Session of the list of the files
 
-A normal end: the client receives `ACTIONS_COMPLETED`, `OUTPUT_FINISHED` or
-`OUTPUT_FAILED` and closes the connection. The server sees the closing as an empty read and
+The client asks for the files and the directories of `TARGET_DIR` (or of one of its
+subdirectories): what `bo remote ls` is built on. Implementation:
+`BoServerSocketHandler::onListFiles` (`src/bo/bo_server.cpp`), the client side is
+`BoClientSocketProtocol::listFiles` (`src/bo/bo_client_socket_protocol.cpp`).
+
+```
+S->C  Welcome to bo server (v0.2.0)\nTARGET_DIR?
+C->S  TARGET_DIR <path>\n
+S->C  ACCEPTED <path>
+C->S  LIST_FILES <subdir>\n
+S->C  ACCEPTED <subdir>
+C->S  FILE_REQUEST\n
+S->C  FILE <size> - <relpath>       or  DIR <relpath>
+    ... one answer per FILE_REQUEST ...
+C->S  FILE_REQUEST\n
+S->C  FILES_COMPLETED
+```
+
+1. The value of `LIST_FILES` is a directory relative to `TARGET_DIR`; without a value it is
+   `TARGET_DIR` itself. `LIST_FILES_MD5` gives the same list with the md5 of every file
+   instead of `-` (the server reads all its files then).
+2. A directory that does not exist, or a path outside `TARGET_DIR` (`..`, an absolute path):
+   the answer to `LIST_FILES` is `FAILED <reason>` and the connection is closed.
+3. Every `FILE_REQUEST` gets exactly one entry, sorted by the path, until `FILES_COMPLETED`.
+   The paths are relative to the listed directory, `/` as the separator on any OS. The list
+   has everything inside, at all levels; the directories are the `DIR` entries, the empty
+   ones too. `.git` is not listed: the client never sends it.
+4. After `LIST_FILES` anything but `FILE_REQUEST` gets `FAILED` and the connection is closed.
+5. Having received `FILES_COMPLETED`, the client closes the connection.
+
+## 8. Errors and closing of the connection
+
+A normal end: the client receives `ACTIONS_COMPLETED`, `OUTPUT_FINISHED`, `OUTPUT_FAILED`
+or `FILES_COMPLETED` and closes the connection. The server sees the closing as an empty read and
 terminates the handler thread.
 
 Reaction of the server to errors:
@@ -400,6 +439,8 @@ Reaction of the server to errors:
 | File: md5 does not match | `WRONG_MD5`, closes the connection; the file on the server is not changed |
 | File: the directory or the temporary file could not be created, or the file could not be moved into place after 5 attempts (section 5) | `SKIPPED <reason>`, the connection stays open; the file on the server is not changed |
 | After `RUN_COMMAND` something other than `OUTPUT_REQUEST` was received | `FAILED`, closes the connection |
+| `LIST_FILES` of a directory that does not exist, or of a path outside `TARGET_DIR` | `FAILED <reason>`, closes the connection |
+| After `LIST_FILES` something other than `FILE_REQUEST` was received | `FAILED`, closes the connection |
 | The connection is not TLS, or the client shows no certificate | the handshake fails, the connection is closed (nothing is answered) |
 | The key of the client is in none of the files of `clients` (or there are no keys) | `FAILED the public key of this client is not in the keys file of the server` instead of the welcome message, then the connection is closed |
 | A command longer than 1 MB, invalid JSON, any exception in the handler | `FAILED`, closes the connection |
@@ -422,13 +463,17 @@ Reaction of the client `bo`:
   be sent again in the next session.
 - `bo remote run` exits with the exit code of the remote command, or with code 1 when the
   command could not be started.
+- `bo remote ls` exits with code 1 when the server refused the list (for example a server
+  that does not know `LIST_FILES`).
+- `bo diff` exits with code 1 when there is something to synchronize, with 0 when there is
+  nothing.
 - TLS errors (the handshake failed, the server did not answer after it, the fingerprint does
   not match `tls_fingerprint`, the key of the server is not trusted) and the refusal of the
   key of this machine by the server — code 12.
 - Every client error exits with the code equal to the error number in the message
   `ERROR (<number>)` (on Linux — modulo 256).
 
-## 8. Limitations
+## 9. Limitations
 
 - **Security by default.** The connection is always TLS with the certificate of the machine,
   and the settings `bo server init` creates let nobody in until the public keys of the
@@ -443,7 +488,7 @@ Reaction of the client `bo`:
   - **An output line may be cut.** The client keeps reading the answer while the data arrives
     (a 2 ms window); if there is a longer pause inside one output line, the rest is lost.
 
-## 9. Protection of the connection
+## 10. Protection of the connection
 
 The connection is TLS from its first byte (TLS 1.2 or newer; the handshake starts as soon as
 the TCP connection is made), and the server accepts a client only when it shows the
@@ -528,7 +573,7 @@ S->C  Welcome to bo server (v0.2.0)
       TARGET_DIR?                     when the key of the client is in 'clients'
       FAILED the public key of this client is not in the keys file of the server
                                       otherwise; then the connection is closed
-C->S  TARGET_DIR <path>          then a normal session (sections 4 and 6)
+C->S  TARGET_DIR <path>          then a normal session (sections 4, 6 and 7)
 S->C  ACCEPTED <path>
 ```
 

@@ -51,7 +51,9 @@
 
 #include "bo/bo_client.h"
 #include "bo/bo_config.h"
+#include "bo/bo_diff.h"
 #include "bo/bo_server.h"
+#include "bo/server/bo_server_config.h"
 #include "bo/bo_win_service.h"
 #include "bo/bo_tls.h"
 #include "bo/utils/bo_utils.h"
@@ -61,7 +63,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-const std::vector<std::string> RESERVED_SUBCOMMANDS = {"config", "sync", "server", "remote"};
+const std::vector<std::string> RESERVED_SUBCOMMANDS = {"config", "sync", "server", "remote", "diff"};
 
 // the arguments of the program without its name, as utf-8 strings. On windows argv comes in the
 // code page of the system, so the arguments are taken from the wide command line there
@@ -145,7 +147,9 @@ void printHelp() {
                "the other side)\n"
                "    'bo sync' - partial sync to remote server\n"
                "    'bo sync -f' - force sync all files to remote server\n"
+               "    'bo diff' - what 'bo sync' would send to the server and delete there now\n"
                "    'bo remote run <cmd> <arg1> <arg2> ... <argN>' - call command on remote host\n"
+               "    'bo remote ls [-l] [-R] [<path>]' - the files of the server (with the sizes, all levels)\n"
                "    'bo server' - start server: the settings are read from bo-server.yml in the current directory\n"
                "    'bo server --config-dir <dir>' - the directory with bo-server.yml\n"
                "    'bo server init [--config-dir <dir>]' - create bo-server.yml, the directory clients and the keys\n"
@@ -210,8 +214,8 @@ int runWinServiceCommand(const ArgsParser &args) {
       bo::fatal(80, "--startup must be auto or manual");
     }
     // the settings are checked on any system: a broken bo-server.yml must not get into the registry
-    bo::ServerSettings settings;
-    if (!bo::loadServerSettings(options.configDir, settings, error)) {
+    bo::BoServerConfig config(options.configDir);
+    if (!config.load(error)) {
       bo::fatal(80, "The settings of the server can not be read: " + error);
     }
     if (!bo::winServiceSupported()) {
@@ -228,10 +232,10 @@ int runWinServiceCommand(const ArgsParser &args) {
     }
     std::cout << "The service '" << options.name << "' is registered (startup " << options.startup << ")\n"
               << "  Account:  " << account << "\n"
-              << "  Settings: " << settings.configPath << "\n"
-              << "  Keys:     " << bo::serverKeysOf(settings).keyPath << " (the certificate: "
-              << bo::serverKeysOf(settings).certPath << ")\n"
-              << "  Log:      " << settings.configDir << "\\bo-server.log\n"
+              << "  Settings: " << config.configPath() << "\n"
+              << "  Keys:     " << config.keys().keyPath << " (the certificate: " << config.keys().certPath
+              << ")\n"
+              << "  Log:      " << config.configDir() << "\\bo-server.log\n"
               << "Start it: bo win-service start --name " << options.name << "   (or: net start " << options.name
               << ")\n";
     return 0;
@@ -326,15 +330,15 @@ int runWinServiceCommand(const ArgsParser &args) {
 // 'bo server': init (the default settings) and the start of the server
 int runServerCommand(const ArgsParser &args) {
   std::string configDir = args.optionValue("--config-dir");
-  bo::ServerSettings settings;
+  bo::BoServerConfig config(configDir);
   std::string error;
   if (args.hasArg({"init"})) {
-    bo::InitResult init;
-    if (!bo::initServerSettings(configDir, init, error)) {
+    bo::ServerInitResult init;
+    if (!config.init(init, error)) {
       bo::fatal(24, error);
     }
-    const std::string &configPath = init.settings.configPath;
-    std::string clientsDir = (fs::u8path(init.settings.configDir) / "clients").u8string();
+    const std::string &configPath = config.configPath();
+    std::string clientsDir = (fs::u8path(config.configDir()) / "clients").u8string();
     std::cout << (init.settingsCreated ? "Created " + configPath : configPath + " already exists and is not changed")
               << "\n";
     if (init.clientsDirCreated) {
@@ -354,18 +358,17 @@ int runServerCommand(const ArgsParser &args) {
     return init.settingsCreated ? 0 : 24; // an existing bo-server.yml: kept, told above
   }
   std::string where = configDir.empty() ? "the current directory" : configDir;
-  std::string configFile = (fs::u8path(configDir.empty() ? "." : configDir) / "bo-server.yml").u8string();
-  if (!bo::isFile(configFile)) {
+  if (!bo::isFile(config.configPath())) {
     bo::fatal(
       22,
       "bo-server.yml is not found in " + where + ": create it with 'bo server init' or point to the directory with "
       "'bo server --config-dir <dir>'"
     );
   }
-  if (!bo::loadServerSettings(configDir, settings, error)) {
+  if (!config.load(error)) {
     bo::fatal(23, error);
   }
-  bo::BoServer server("0.0.0.0", settings);
+  bo::BoServer server("0.0.0.0", config);
   // Ctrl+C and 'kill' stop the server: the connections get time to finish
   std::signal(SIGTERM, bo::BoServer::requestStop);
   std::signal(SIGINT, bo::BoServer::requestStop);
@@ -411,6 +414,21 @@ void selectServer(
   if (!config.getServer(workdir, serverName, server)) {
     bo::fatal(6, "Not found server '" + serverName + "' for directory '" + workdir + "'");
   }
+}
+
+// The directory on the server a 'bo remote' command is for: the directory of the project the
+// client is in, and the path given after the command
+std::string remotePath(const std::string &subdir, std::string path) {
+  while (!path.empty() && (path.back() == '/' || path.back() == '\\')) {
+    path.pop_back();
+  }
+  while (!path.empty() && (path[0] == '/' || path[0] == '\\')) {
+    path = path.substr(1);
+  }
+  if (path.empty()) {
+    return subdir;
+  }
+  return subdir.empty() ? path : subdir + "/" + path;
 }
 
 int runConfigCommand(
@@ -665,6 +683,22 @@ int main(int argc, char **argv) {
     return 0;
   }
 
+  if (command == "diff") {
+    if (!hasWorkdir) {
+      bo::fatal(6, "Not found config for directory '" + cur + "'");
+    }
+    bo::ServerConfig server;
+    std::string serverName;
+    selectServer(config, workdir, args, 1, "base", server, serverName);
+    bo::BoFilesCache cache(server.cache_path);
+    cache.load();
+    cache.rescan(workdir, false); // the cache is not saved: the command only shows
+    std::vector<bo::DiffEntry> entries = bo::localDiff(cache, subdirOf(cur, workdir));
+    int changes = bo::printDiff(entries, "What 'bo sync' would do now");
+    std::cout << bo::localDiffSummary(entries) << "\n";
+    return changes == 0 ? 0 : 1;
+  }
+
   if (command == "server") {
     return runServerCommand(args);
   }
@@ -686,6 +720,48 @@ int main(int argc, char **argv) {
       int status = -1;
       client.runCommand(subdirOf(cur, workdir), args.after(2), status);
       return status >= 0 ? status : 1; // the exit code of bo is the exit code of the remote command
+    }
+    if (args.getArg(1) == "ls") {
+      bool withSizes = false;
+      bool recursive = false;
+      std::string path;
+      for (const std::string &arg : args.after(2)) {
+        if (arg == "-l") {
+          withSizes = true;
+        } else if (arg == "-R" || arg == "-r") {
+          recursive = true;
+        } else {
+          path = arg;
+        }
+      }
+      std::string listed = remotePath(subdirOf(cur, workdir), path);
+      std::vector<bo::RemoteFile> entries;
+      std::string error;
+      bo::BoClientSocketHandler client(server, config.homeDir());
+      if (!client.listFiles(listed, false, entries, error)) {
+        bo::fatal(1, error);
+      }
+      std::vector<std::string> shown; // a directory of the first level is shown once
+      for (const bo::RemoteFile &entry : entries) {
+        std::string name = entry.path;
+        bool isDir = entry.isDir;
+        size_t slash = entry.path.find('/');
+        if (slash != std::string::npos && !recursive) {
+          name = entry.path.substr(0, slash);
+          isDir = true;
+        }
+        bool already = false;
+        for (const std::string &previous : shown) {
+          already = already || previous == name;
+        }
+        if (already) {
+          continue;
+        }
+        shown.push_back(name);
+        std::cout << (isDir || !withSizes ? "" : std::to_string(entry.size) + " ") << name << (isDir ? "/" : "")
+                  << "\n";
+      }
+      return 0;
     }
     std::cerr << "Unknown subcommand for remote '" << args.getArg(1) << "'\n";
     return 1;

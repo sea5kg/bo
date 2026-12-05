@@ -41,6 +41,7 @@
 #include <utility>
 #include <vector>
 
+#include "bo_client_socket_protocol.h"
 #include "bo_config.h"
 #include "bo_files_cache.h"
 
@@ -66,6 +67,10 @@ public:
   // Runs the command in the subdir of the target directory.
   // Returns false if the connection was lost; exitStatus is the exit code of the command (-1 if unknown)
   bool runCommand(const std::string &subdir, const std::vector<std::string> &commands, int &exitStatus);
+
+  // The files and the directories of a directory of the server (path: relative to
+  // target_dir, "" is target_dir itself). Returns false with the error when the server refused
+  bool listFiles(const std::string &path, bool withMd5, std::vector<RemoteFile> &files, std::string &error);
 
 private:
   ServerConfig m_server;

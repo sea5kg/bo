@@ -5,6 +5,7 @@
 //   - the full exchange of a remote command and its exit code
 //   - two clients at the same time do not interfere; the server keeps working after all
 //     the error cases
+//   - the list of the files: LIST_FILES and LIST_FILES_MD5, the errors around them
 
 #include <iostream>
 
@@ -149,6 +150,81 @@ void testRemoteCommand(ProtocolState &state) {
   (void)target;
   std::cout << "SKIP: the launch command is linux specific" << std::endl;
 #endif
+}
+
+// ---------------------------------------------------------------------
+// the list of the files of the server
+
+void testListFiles(ProtocolState &state) {
+  const std::string &target = state.targetDir;
+  writeFile(pathJoin(target, "list/b.txt"), "hello\n");
+  writeFile(pathJoin(target, "list/a.txt"), "abc\n");
+  makeDirs(pathJoin(target, "list/empty"));
+  {
+    RawClient client;
+    client.cmd("TARGET_DIR", target);
+    checkReply(client.cmd("LIST_FILES", "list"), "ACCEPTED list", "LIST_FILES: ACCEPTED with the path");
+    checkReply(client.cmd("FILE_REQUEST"), "FILE 4 - a.txt", "LIST_FILES: a file, its md5 is '-'");
+    checkReply(client.cmd("FILE_REQUEST"), "FILE 6 - b.txt", "LIST_FILES: the second file");
+    checkReply(client.cmd("FILE_REQUEST"), "DIR empty", "LIST_FILES: a directory");
+    checkReply(client.cmd("FILE_REQUEST"), "FILES_COMPLETED", "LIST_FILES: the end of the list");
+    client.setTimeout(1);
+    std::string data;
+    bool closed = client.readAll(data);
+    check(!closed, "LIST_FILES: the server waits for the client after the list");
+  }
+  {
+    RawClient client;
+    client.cmd("TARGET_DIR", target);
+    client.cmd("LIST_FILES_MD5", "list");
+    checkReply(client.cmd("FILE_REQUEST"), "FILE 4 " + md5_by_string("abc\n") + " a.txt",
+               "LIST_FILES_MD5: with the md5 of the file");
+    checkReply(client.cmd("FILE_REQUEST"), "FILE 6 " + md5_by_string("hello\n") + " b.txt",
+               "LIST_FILES_MD5: the next file, sorted by the path");
+    checkReply(client.cmd("FILE_REQUEST"), "DIR empty", "LIST_FILES_MD5: a directory");
+    checkReply(client.cmd("FILE_REQUEST"), "FILES_COMPLETED", "LIST_FILES_MD5: the end of the list");
+  }
+  {
+    // the root: TARGET_DIR itself, with everything inside
+    writeFile(pathJoin(target, "listroot.txt"), "root\n");
+    RawClient client;
+    client.cmd("TARGET_DIR", target);
+    checkStartsWith(client.cmd("LIST_FILES", ""), "ACCEPTED", "LIST_FILES without a path: the root of the target");
+    std::string all;
+    for (int i = 0; i < 100; i++) {
+      std::string reply = client.cmd("FILE_REQUEST");
+      if (reply == "FILES_COMPLETED") {
+        break;
+      }
+      all += reply + "\n";
+    }
+    bool root = contains(all, "FILE 5 - listroot.txt\n") && contains(all, "DIR list\n") &&
+                contains(all, "FILE 4 - list/a.txt\n");
+    check(root, "LIST_FILES of the root: everything inside, the paths relative to it" + (root ? "" : ": " + repr(all)));
+    removeFile(pathJoin(target, "listroot.txt"));
+  }
+  {
+    RawClient client;
+    client.cmd("TARGET_DIR", target);
+    std::string missing = pathJoin(target, "no-such-dir");
+    checkReply(client.cmd("LIST_FILES", "no-such-dir"), "FAILED " + missing + " - not found directory",
+               "LIST_FILES of a missing directory: FAILED");
+    checkClosed(client, "LIST_FILES of a missing directory: the connection is closed");
+  }
+  {
+    RawClient client;
+    client.cmd("TARGET_DIR", target);
+    checkStartsWith(client.cmd("LIST_FILES", ".."), "FAILED Path must be relative", "LIST_FILES '..'");
+    checkClosed(client, "LIST_FILES '..': the connection is closed");
+  }
+  {
+    RawClient client;
+    client.cmd("TARGET_DIR", target);
+    client.cmd("LIST_FILES", "list");
+    checkReply(client.cmd("ACTION_REQUEST"), "FAILED", "not FILE_REQUEST after LIST_FILES: FAILED");
+    checkClosed(client, "not FILE_REQUEST after LIST_FILES: the connection is closed");
+  }
+  removeRecursively(pathJoin(target, "list"));
 }
 
 // ---------------------------------------------------------------------

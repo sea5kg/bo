@@ -32,9 +32,9 @@ add_executable(test_bo_protocol
 add_executable(test_bo_sync test_bo_sync.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
 add_executable(test_bo_remote test_bo_remote.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
 add_executable(test_bo_tls test_bo_tls.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
-# the test of the settings uses the loader of the server itself
-add_executable(test_bo_server test_bo_server.cpp "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_server.cpp" ${BO_TEST_HELPERS}
-    ${BO_TEST_BO_SOURCES}
+# the test of the settings uses the configuration of the server itself
+add_executable(test_bo_server test_bo_server.cpp "${CMAKE_CURRENT_SOURCE_DIR}/../bo/server/bo_server_config.cpp"
+    ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES}
 )
 
 foreach(BO_TEST_TARGET test_bo_protocol test_bo_sync test_bo_remote test_bo_tls test_bo_server)

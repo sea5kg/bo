@@ -157,12 +157,11 @@ class CommandBuild:
             sys.exit(0)
         tmp_dir = os.path.join(root_dir, "tmp")
         os.makedirs(tmp_dir, exist_ok=True)
-        version = self.__config.get_version()
         win_res = self.__compile_manifest(root_dir, tmp_dir, win_cxx)
-        self.__compile(root_dir, win_cxx, version, win_res)
+        self.__compile(root_dir, win_cxx, win_res)
         libs_dir = os.path.join(tmp_dir, "win-libs")
         self.__download_tls_libs(libs_dir)
-        self.__pack(root_dir, tmp_dir, libs_dir, version)
+        self.__pack(root_dir, tmp_dir, libs_dir)
 
     def __compile_manifest(self, root_dir, tmp_dir, win_cxx):
         """ the manifest of bo.exe (activeCodePage UTF-8) as a resource object file, '' without it """
@@ -192,15 +191,25 @@ class CommandBuild:
         self.__success("windows manifest (activeCodePage UTF-8)")
         return win_res
 
-    def __compile(self, root_dir, win_cxx, version, win_res):
+    def __compile(self, root_dir, win_cxx, win_res):
         """ bo.exe: the same sources as CMakeLists.txt; -static: only the system DLLs are needed """
         sources = ["src/main.cpp"]
-        sources += sorted(glob.glob(os.path.join("src", "bo", "utils", "*.cpp")))
-        sources += sorted(glob.glob(os.path.join("src", "bo", "*.cpp")))
+        src_dirs = [
+            os.path.join("src", "bo")
+        ]
+        while len(src_dirs) > 0:
+            src_dir = src_dirs[0]
+            src_dirs = src_dirs[1:]
+            for _file in os.listdir(src_dir):
+                _file = os.path.join(src_dir, _file)
+                if os.path.isfile(_file):
+                    if _file.lower().endswith(".cpp"):
+                        sources.append(_file)
+                elif os.path.isdir(_file):
+                    src_dirs.append(_file)
         sources.append("src/third_party/md5/md5.cpp")
         command = [win_cxx, "-std=c++17", "-O2", "-DNDEBUG", "-static", "-pthread"]
-        if version:
-            command.append('-DWSJCPP_APP_VERSION="' + version + '"')
+        command.append('-DWSJCPP_APP_VERSION="' + self.__config.get_version() + '"')
         command += ["-I", "src", "-I", "src/include"] + sources
         if win_res:
             command.append(win_res)
@@ -280,7 +289,7 @@ class CommandBuild:
         os.remove(zip_path)
         self.__success("the TLS libraries for windows -> " + ssl_dll + ", " + crypto_dll)
 
-    def __pack(self, root_dir, tmp_dir, libs_dir, version):
+    def __pack(self, root_dir, tmp_dir, libs_dir):
         """ bo-win-<version>.zip in the root of the repository: bo.exe, the licenses and the
         TLS libraries (always together: see __download_tls_libs) """
         package_dir = os.path.join(tmp_dir, "win-package")
@@ -295,7 +304,7 @@ class CommandBuild:
             shutil.copy(openssl_license, os.path.join(package_dir, "LICENSE-openssl.txt"))
         readme = WIN_README
         for old, new in [
-            ("@VERSION@", version if version else "unknown"),
+            ("@VERSION@", self.__config.get_version()),
             ("@OPENSSL_VERSION@", WIN_OPENSSL_VERSION),
             ("@SSL_DLL@", self.__opt["win_ssl_dll"]),
             ("@CRYPTO_DLL@", self.__opt["win_crypto_dll"]),
@@ -303,7 +312,7 @@ class CommandBuild:
             readme = readme.replace(old, new)
         with open(os.path.join(package_dir, "README.txt"), "w", encoding="utf-8") as file:
             file.write(readme)
-        archive = "bo-win-" + (version if version else "unknown") + ".zip"
+        archive = "bo-win-" + self.__config.get_version() + ".zip"
         archive_path = os.path.join(root_dir, archive)
         if os.path.exists(archive_path):
             os.remove(archive_path)
