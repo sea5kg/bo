@@ -7,6 +7,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
+    - name: Check the sources (the license headers and the version in the files)
+      run: |
+        ./pm.py check
     - name: Configure and build (the application and the tests written in C++)
       run: |
         cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
