@@ -19,7 +19,9 @@ Usage:
     'bo config path' - path to config file
     'bo sync' - partial sync to remote server
     'bo sync -f' - force sync all files to remote server
+    'bo diff' - what 'bo sync' would send to the server and delete there now
     'bo remote run <cmd> <arg1> <arg2> ... <argN>' - call command on remote host
+    'bo remote ls [-l] [-R] [<path>]' - the files of the server (with the sizes, all levels)
     'bo server' - start server (the settings are read from bo-server.yml in the current directory)
     'bo server --config-dir <dir>' - the directory with bo-server.yml
     'bo server init [--config-dir <dir>]' - create bo-server.yml, the directory clients and the keys of
@@ -71,8 +73,8 @@ Build:
 ```sh
 $ (cd src && x86_64-w64-mingw32-windres -i bo-win.rc -O coff -o ../bo-manifest.res)
 $ x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -pthread -I src -I src/include \
-    src/main.cpp src/bo/utils/*.cpp src/bo/*.cpp src/third_party/md5/md5.cpp \
-    bo-manifest.res -o bo.exe -lws2_32
+    src/main.cpp src/bo/utils/*.cpp src/bo/server/*.cpp src/bo/*.cpp \
+    src/third_party/md5/md5.cpp bo-manifest.res -o bo.exe -lws2_32
 ```
 
 `windres` is run from `src/`: the resource script names the manifest without a directory,
@@ -92,7 +94,7 @@ functions of the system, so a project with a directory like `Lüdenscheid, SA` o
 Cyrillic names is synced as is, and `%USERPROFILE%` with non-ASCII letters is fine for
 `BO_HOME`. The output of `bo` is UTF-8 too: `bo` switches the console to UTF-8. One thing is
 left as Windows makes it: the output of remote commands (a build run by `cmd.exe`) comes in
-the code page of the console of that machine, see `misc/PROBLEMS.md`.
+the code page of the console of that machine, see `docs/PROBLEM.md`.
 
 `./pm.py build --win` does this build (`./build_simple.sh` calls it), then downloads
 the TLS libraries (a fixed version of ready-made OpenSSL 3 for windows, checked by sha256)
@@ -107,8 +109,9 @@ bo-win-v0.2.0.zip
   README.txt, LICENSE.txt, LICENSE-openssl.txt
 ```
 
-Without a network the libraries are not downloaded (a message is printed) and the archive
-is created without them: TLS is not available in that `bo.exe`, everything else works.
+The TLS libraries are always in the archive: they are downloaded once and kept in
+`tmp/win-libs/`. When they can not be downloaded (no network) or their sha256 is not the
+expected one, the windows build fails and the archive is not made.
 
 With CMake, use a toolchain file:
 
@@ -126,7 +129,7 @@ $ cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=mingw.cmake && cmake --build build 
 The tests are not registered by CMake for a cross build (the binary can not be run there);
 run them yourself, see [docs/TESTS.md](docs/TESTS.md).
 
-The build was verified with MinGW-w64 GCC 13 and run under Wine 10, see `misc/PROBLEMS.md`.
+The build was verified with MinGW-w64 GCC 13 and run under Wine 10, see `docs/PROBLEM.md`.
 
 ## Tests
 
@@ -364,6 +367,32 @@ $ bo remote run "ls -la"
 ```
 
 The exit code of `bo remote run` is the exit code of the remote command.
+
+### See what would be synchronized
+
+```
+$ cd your-project.git
+$ bo diff
+What 'bo sync' would do now:
+removed:     src/old_file.cpp
+modified:    src/main.cpp
+        new: src/new_file.cpp
+2 file(s) to send (15320 bytes), 1 to delete on the server
+```
+
+`bo diff` does not connect to the server: it shows the changes of the local files since the
+last sync (`new`, `modified`, `removed`: deleted locally, to be deleted on the server).
+The exit code is 0 when there is nothing to do and 1 otherwise.
+
+### The files on the server
+
+```
+$ cd your-project.git
+$ bo remote ls               # the files and the directories of the project on the server
+$ bo remote ls -l -R src     # everything inside src, with the sizes
+```
+
+In a subdirectory of the project `bo diff` and `bo remote ls` work for that directory only.
 
 
 ## Authors and credits

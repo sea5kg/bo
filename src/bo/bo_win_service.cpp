@@ -208,15 +208,15 @@ void WINAPI serviceMain(DWORD argc, LPWSTR *argv) {
     std::cout << "The service " << wideToUtf8(g_serviceName) << " is started by the service manager\n";
   }
 
-  ServerSettings settings;
+  BoServerConfig config(g_configDir);
   std::string error;
-  if (!loadServerSettings(g_configDir, settings, error)) {
+  if (!config.load(error)) {
     std::cout << "The service can not start: " << error << std::endl;
     g_status.dwServiceSpecificExitCode = 1;
     reportStatus(SERVICE_STOPPED, ERROR_SERVICE_SPECIFIC_ERROR, 0);
     return;
   }
-  BoServer server("0.0.0.0", settings);
+  BoServer server("0.0.0.0", config);
   g_server = &server;
   std::thread serverThread([&server]() { server.start(); });
   reportStatus(SERVICE_RUNNING, NO_ERROR, 0);

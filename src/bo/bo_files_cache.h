@@ -76,6 +76,11 @@ public:
   std::string snapshot() const;
   int numberOfFilesToUpdate() const;
 
+  // all the files of the cache: the relative path and what is known about it
+  const std::map<std::string, FileInfo> &files() const {
+    return m_files;
+  }
+
   bool has(const std::string &file) const {
     return m_files.find(file) != m_files.end();
   }

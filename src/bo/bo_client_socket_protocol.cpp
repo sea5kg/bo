@@ -403,6 +403,56 @@ bool BoClientSocketProtocol::outputRequest() {
 }
 
 // ---------------------------------------------------------------------
+// the files of the server
+
+bool BoClientSocketProtocol::listFiles(
+    const std::string &path, bool withMd5, std::vector<RemoteFile> &files, std::string &error
+) {
+  files.clear();
+  std::string command = std::string(withMd5 ? "LIST_FILES_MD5 " : "LIST_FILES ") + trim(path) + "\n";
+  if (!m_socket.sendAll(command)) {
+    fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
+  }
+  std::string reply = readReply(1024);
+  if (!startsWith(reply, "ACCEPTED")) {
+    error = "The server did not list the files: " + trim(reply);
+    if (reply.find("unknown command") != std::string::npos) {
+      error += " (a server of bo that does not know LIST_FILES yet?)";
+    }
+    return false;
+  }
+  for (;;) {
+    if (!m_socket.sendAll("FILE_REQUEST\n")) {
+      fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
+    }
+    reply = readReply(OUTPUT_READ_SIZE);
+    if (reply == "FILES_COMPLETED") {
+      return true;
+    }
+    RemoteFile file;
+    if (startsWith(reply, "DIR ")) {
+      file.isDir = true;
+      file.path = reply.substr(4);
+    } else if (startsWith(reply, "FILE ")) { // FILE <size> <md5> <path>
+      std::string rest = reply.substr(5);
+      size_t sizeEnd = rest.find(' ');
+      size_t md5End = sizeEnd == std::string::npos ? std::string::npos : rest.find(' ', sizeEnd + 1);
+      if (sizeEnd == std::string::npos || md5End == std::string::npos) {
+        error = "The server sent a strange line of the list: " + reply;
+        return false;
+      }
+      file.size = std::atoll(rest.substr(0, sizeEnd).c_str());
+      file.md5 = rest.substr(sizeEnd + 1, md5End - sizeEnd - 1);
+      file.path = rest.substr(md5End + 1);
+    } else {
+      error = "The server did not list the files: " + trim(reply);
+      return false;
+    }
+    files.push_back(file);
+  }
+}
+
+// ---------------------------------------------------------------------
 // files
 
 FileReply BoClientSocketProtocol::sendFile(const std::string &filepath) {

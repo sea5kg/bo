@@ -87,16 +87,7 @@ constexpr int REPLACE_ATTEMPTS = 5;
 constexpr int REPLACE_PAUSE_MS[REPLACE_ATTEMPTS - 1] = {500, 1000, 2000, 4000};
 
 // ---------------------------------------------------------------------
-// the settings of the server (bo-server.yml)
-
-// the path from the settings as the server uses it: relative to the directory of the settings
-std::string absolutePath(const std::string &configDir, const std::string &path) {
-  fs::path full = fs::u8path(path);
-  if (!full.is_absolute()) {
-    full = fs::u8path(configDir) / full;
-  }
-  return full.lexically_normal().u8string();
-}
+// strings
 
 std::string joinPaths(const std::vector<std::string> &paths) {
   std::string out;
@@ -107,250 +98,7 @@ std::string joinPaths(const std::vector<std::string> &paths) {
   return out;
 }
 
-// the regular files of the directory, sorted by name
-std::vector<std::string> filesInDir(const std::string &dir) {
-  std::vector<std::string> files;
-  std::error_code ec;
-  fs::directory_iterator it(fs::u8path(dir), ec);
-  fs::directory_iterator end;
-  while (!ec && it != end) {
-    if (it->is_regular_file(ec)) {
-      files.push_back(it->path().u8string());
-    }
-    it.increment(ec);
-  }
-  std::sort(files.begin(), files.end());
-  return files;
-}
-
-// the certificate that goes with a private key: the same path with the extension .crt
-std::string certificatePathFor(const std::string &keyPath) {
-  fs::path cert = fs::u8path(keyPath);
-  if (cert.has_extension()) {
-    cert.replace_extension(".crt");
-  } else {
-    cert += ".crt";
-  }
-  return cert.u8string();
-}
-
-// The keys of the clients: an entry of the list is a directory (all its files are read, a
-// file without a PEM block gives nothing) or one file. Returns false with the error when a
-// file can not be read; missing counts the entries that are neither a directory nor a file
-bool readKeys(
-    const std::vector<std::string> &clients, std::vector<std::string> &hashes, int &missing, std::string &error
-) {
-  hashes.clear();
-  missing = 0;
-  std::vector<std::string> files;
-  for (const std::string &client : clients) {
-    if (isDir(client)) {
-      std::vector<std::string> ofDir = filesInDir(client);
-      files.insert(files.end(), ofDir.begin(), ofDir.end());
-    } else if (isFile(client)) {
-      files.push_back(client);
-    } else {
-      missing++;
-    }
-  }
-  for (const std::string &file : files) {
-    std::vector<std::string> ofFile;
-    if (!Tls::publicKeyHashesFromFile(file, ofFile, error)) {
-      return false;
-    }
-    hashes.insert(hashes.end(), ofFile.begin(), ofFile.end());
-  }
-  return true;
-}
-
-const char *DEFAULT_SETTINGS_TEXT =
-    "# bo-server.yml: the settings of 'bo server' and of the windows service\n"
-    "\n"
-    "# the port to listen on\n"
-    "port: 4319\n"
-    "\n"
-    "# the directories with the public keys of the machines that may connect: one file per\n"
-    "# machine ('bo config pubkey' on a machine prints its key). A relative path is relative\n"
-    "# to the directory of this file. The connection is always TLS with the certificate of the\n"
-    "# machine: a machine whose key is not there is refused. No keys: nobody may connect.\n"
-    "clients:\n"
-    "  - ./clients\n"
-    "\n"
-    "# The keys of the server itself: by default server.key, server.crt and server.pub are made\n"
-    "# in the directory of this file ('bo server init' makes them too). Your own private key\n"
-    "# (the public key is made from it when it is missing; the certificate for TLS is made from\n"
-    "# it too, the same path with .crt):\n"
-    "# server-key-private: D:/bo/keys/server.key\n"
-    "# server-key-public: D:/bo/keys/server.pub\n";
-
-// the absolute path of the directory ('.' when it is empty)
-std::string absoluteDir(const std::string &dir) {
-  std::error_code ec;
-  fs::path path = fs::absolute(fs::u8path(dir.empty() ? "." : dir), ec);
-  return ec ? dir : path.lexically_normal().u8string();
-}
-
 } // namespace
-
-bool loadServerSettings(const std::string &configDir, ServerSettings &settings, std::string &error) {
-  ServerSettings result;
-  result.configDir = absoluteDir(configDir);
-  result.configPath = (fs::u8path(result.configDir) / "bo-server.yml").u8string();
-  std::string content;
-  if (!readFile(result.configPath, content)) {
-    error = "bo-server.yml is not found in " + result.configDir + " (or can not be read)";
-    return false;
-  }
-  bool clientsListed = false; // 'clients' is in the file: an empty list means "nobody"
-  YamlValue root;
-  std::string yamlError;
-  if (!yamlParse(content, root, yamlError) || !root.isMap()) {
-    error = result.configPath + " is not a YAML mapping: " + yamlError;
-    return false;
-  }
-  for (const auto &item : root.map) {
-    const std::string &key = item.first;
-    const YamlValue &value = item.second;
-    long long number = 0;
-    if (key == "port") {
-      if (!value.isScalar() || !value.toLongLong(number) || number < 1 || number > 65535) {
-        error = "'port' in " + result.configPath + " must be a number from 1 to 65535";
-        return false;
-      }
-      result.port = static_cast<int>(number);
-    } else if (key == "require_tls") {
-      // TLS is always on now: the key of the old settings is taken, but does nothing
-      std::cout << "WARNING: 'require_tls' in " << result.configPath << " is ignored: TLS is always used now\n";
-    } else if (key == "server-key-private" || key == "server-key-public") {
-      if (!value.isScalar() || trim(value.scalar).empty()) {
-        error = "'" + key + "' in " + result.configPath + " must be the path of the key";
-        return false;
-      }
-      std::string path = absolutePath(result.configDir, trim(value.scalar));
-      if (key == "server-key-private") {
-        result.privateKeyPath = path;
-      } else {
-        result.publicKeyPath = path;
-      }
-    } else if (key == "clients") {
-      clientsListed = true;
-      if (value.isSequence()) {
-        for (const YamlValue &item : value.seq) {
-          if (!item.isScalar() || trim(item.scalar).empty()) {
-            error = "'clients' in " + result.configPath + " has an empty path";
-            return false;
-          }
-          result.clients.push_back(absolutePath(result.configDir, trim(item.scalar)));
-        }
-      } else if (value.isScalar() && !trim(value.scalar).empty()) {
-        // one directory without a list: the same as a list with one path
-        std::cout << "NOTE: 'clients' in " << result.configPath << " is one directory; several go as a list:\n"
-                  << "      clients:\n        - " << trim(value.scalar) << "\n        - D:/bo/keys\n";
-        result.clients.push_back(absolutePath(result.configDir, trim(value.scalar)));
-      } else {
-        error = "'clients' in " + result.configPath + " must be the list of the directories with the keys";
-        return false;
-      }
-    } else {
-      error = "Unknown key '" + key + "' in " + result.configPath +
-              " (allowed: port, clients, server-key-private, server-key-public)";
-      return false;
-    }
-  }
-  if (result.privateKeyPath.empty() && !result.publicKeyPath.empty()) {
-    error = "'server-key-public' in " + result.configPath + " goes only together with 'server-key-private'";
-    return false;
-  }
-  if (!clientsListed) {
-    result.clients.push_back(absolutePath(result.configDir, "clients")); // the default of 'bo server init'
-  }
-  settings = result;
-  return true;
-}
-
-ServerKeys serverKeysOf(const ServerSettings &settings) {
-  fs::path dir = fs::u8path(settings.configDir);
-  ServerKeys keys;
-  if (settings.privateKeyPath.empty()) {
-    // the keys of the server next to its settings
-    keys.keyPath = (dir / "server.key").u8string();
-    keys.certPath = (dir / "server.crt").u8string();
-    keys.pubPath = (dir / "server.pub").u8string();
-    return keys;
-  }
-  keys.keyPath = settings.privateKeyPath;
-  keys.certPath = certificatePathFor(keys.keyPath);
-  keys.pubPath = settings.publicKeyPath.empty() ? keys.certPath : settings.publicKeyPath;
-  return keys;
-}
-
-bool ensureServerKeys(const ServerSettings &settings, std::string &error) {
-  ServerKeys keys = serverKeysOf(settings);
-  if (settings.privateKeyPath.empty()) {
-    return Tls::ensureKeyFiles(keys.keyPath, keys.certPath, keys.pubPath, error);
-  }
-  if (!isFile(keys.keyPath)) {
-    error = "The private key of the server is not found: " + keys.keyPath;
-    return false;
-  }
-  bool ok = settings.publicKeyPath.empty() || Tls::ensurePublicKey(keys.keyPath, keys.pubPath, error);
-  return ok && Tls::ensureCertificate(keys.keyPath, keys.certPath, error);
-}
-
-std::string oldIdentityNote(const ServerSettings &settings) {
-  ServerKeys keys = serverKeysOf(settings);
-  Identity old = Identity::inDirectory(settings.configDir);
-  if (!settings.privateKeyPath.empty() || isFile(keys.keyPath) || !isFile(old.keyPath)) {
-    return "";
-  }
-  return "WARNING: " + old.keyPath + " is the key of the server of the first v0.2.0 builds, it is not used any "
-         "more: a new key is made (server.key, server.crt, server.pub). To keep the old one, stop the server, "
-         "remove the made files and rename id.key, id.crt, id.pub to server.key, server.crt, server.pub";
-}
-
-bool initServerSettings(const std::string &configDir, InitResult &result, std::string &error) {
-  std::string dir = absoluteDir(configDir);
-  std::string configPath = (fs::u8path(dir) / "bo-server.yml").u8string();
-  if (!makeDirs(dir)) {
-    error = "Could not create the directory " + dir;
-    return false;
-  }
-  if (!isFile(configPath)) { // an existing one is kept
-    if (!writeFile(configPath, DEFAULT_SETTINGS_TEXT)) {
-      error = "Could not write " + configPath;
-      return false;
-    }
-    result.settingsCreated = true;
-  }
-  std::string keysDir = (fs::u8path(dir) / "clients").u8string();
-  if (!isDir(keysDir)) {
-    if (!makeDirs(keysDir)) {
-      error = "Could not create the directory " + keysDir;
-      return false;
-    }
-    result.clientsDirCreated = true;
-  }
-  if (!loadServerSettings(dir, result.settings, error)) {
-    return false;
-  }
-  // what is made is known by the files that were not there before
-  ServerKeys keys = serverKeysOf(result.settings);
-  result.note = oldIdentityNote(result.settings);
-  std::vector<std::string> files = {keys.keyPath, keys.certPath, keys.pubPath};
-  std::vector<bool> before;
-  for (const std::string &file : files) {
-    before.push_back(isFile(file));
-  }
-  if (!ensureServerKeys(result.settings, error)) {
-    return false;
-  }
-  for (size_t i = 0; i < files.size(); i++) {
-    if (!before[i] && isFile(files[i])) {
-      result.keysMade.push_back(files[i]);
-    }
-  }
-  return true;
-}
 
 // ---------------------------------------------------------------------
 // BoServer
@@ -375,7 +123,8 @@ constexpr int THREAD_START_SECONDS = 5;
 constexpr int THREAD_START_RESTARTS = 3;
 
 // what the log says about the machines that may connect
-std::string clientsSummary(const std::vector<std::string> &clients) {
+std::string clientsSummary(const BoServerConfig &config) {
+  const std::vector<std::string> &clients = config.clients();
   if (clients.empty()) {
     return "Clients: nobody is accepted (no clients in bo-server.yml): list the directories under 'clients'";
   }
@@ -383,7 +132,7 @@ std::string clientsSummary(const std::vector<std::string> &clients) {
   std::string error;
   std::vector<std::string> keys;
   int missing = 0;
-  if (!readKeys(clients, keys, missing, error)) {
+  if (!config.readClientKeys(keys, missing, error)) {
     return "Clients: a file with the keys can not be read: " + error;
   }
   if (keys.empty()) {
@@ -542,6 +291,8 @@ private:
         next = onActionRequest();
       } else if (name == "RUN_COMMAND") {
         next = onRunCommand(value);
+      } else if (name == "LIST_FILES" || name == "LIST_FILES_MD5") {
+        next = onListFiles(value, name == "LIST_FILES_MD5");
       } else {
         log("Unknown command '" + name + "' from " + m_peer);
         m_socket.sendAll("\n '" + name + "' unknown command\n\n");
@@ -587,7 +338,7 @@ private:
     m_socket.setTimeouts(HANDSHAKE_TIMEOUT);
     std::string error;
     if (!m_socket.startTls(*m_security.tls, true, error)) {
-      std::string list = joinPaths(m_security.clients);
+      std::string list = joinPaths(m_security.config.clients());
       log(
         "TLS with " + m_peer + " failed: " + error + " (a client certificate is required: 'bo config pubkey' on the "
         "machine prints the key that has to be in " + list + ")"
@@ -598,12 +349,12 @@ private:
     std::vector<std::string> authorized;
     int missing = 0;
     bool shown = m_socket.peerPublicKeyHash(hash);
-    bool loaded = readKeys(m_security.clients, authorized, missing, error);
+    bool loaded = m_security.config.readClientKeys(authorized, missing, error);
     if (shown && loaded && std::find(authorized.begin(), authorized.end(), hash) != authorized.end()) {
       log("TLS established with " + m_peer + ", the client public key sha256 " + hash);
       return true;
     }
-    std::string list = joinPaths(m_security.clients);
+    std::string list = joinPaths(m_security.config.clients());
     std::string why = !shown             ? "no certificate was shown"
                       : !loaded          ? error
                       : authorized.empty() ? "there are no keys in " + (list.empty() ? "bo-server.yml" : list)
@@ -860,6 +611,102 @@ private:
     return readCommand(name, value) != 0;
   }
 
+  // The files and the directories of TARGET_DIR (or of its subdirectory — the value), with
+  // the md5 of every file for LIST_FILES_MD5: one entry per FILE_REQUEST, then
+  // FILES_COMPLETED. It is what 'bo remote ls' of the client needs
+  bool onListFiles(const std::string &value, bool withMd5) {
+    struct Entry {
+      bool isDir = false;
+      std::string rel;
+      long long size = 0;
+    };
+    std::string dir;
+    std::string error;
+    if (!safeJoin(m_targetDir, value, dir, error)) {
+      log("LIST_FILES '" + value + "' from " + m_peer + ": " + error);
+      reply("FAILED " + error);
+      return false;
+    }
+    if (!isDir(dir)) {
+      log("LIST_FILES '" + value + "' from " + m_peer + ": not found directory");
+      reply("FAILED " + dir + " - not found directory");
+      return false;
+    }
+    if (!reply("ACCEPTED " + value)) {
+      return false;
+    }
+    std::vector<Entry> entries;
+    std::error_code ec;
+    fs::path root = fs::u8path(dir);
+    fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
+    fs::recursive_directory_iterator end;
+    while (!ec && it != end) {
+      std::error_code ec2;
+      bool isDirEntry = it->is_directory(ec2);
+      std::error_code ec3;
+      fs::path rel = fs::relative(it->path(), root, ec3);
+      std::string relPath = ec3 ? "" : rel.generic_u8string();
+      Entry entry;
+      if (!ec2 && !ec3 && !relPath.empty()) {
+        if (isDirEntry) {
+          if (relPath == ".git") {
+            it.disable_recursion_pending(); // the client never sends the project of git
+          } else {
+            entry.isDir = true;
+            entry.rel = relPath;
+          }
+        } else if (it->is_regular_file(ec2) && !ec2) {
+          entry.rel = relPath;
+          fileSize((root / rel).u8string(), entry.size);
+        }
+      }
+      if (!entry.rel.empty()) {
+        entries.push_back(entry);
+      }
+      it.increment(ec);
+    }
+    std::sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) { return a.rel < b.rel; });
+    for (const Entry &entry : entries) {
+      std::string request;
+      std::string value2;
+      if (readCommand(request, value2) == 0) {
+        return false;
+      }
+      if (request != "FILE_REQUEST") {
+        log("Expected FILE_REQUEST from " + m_peer + ", got '" + request + "', close connection");
+        reply("FAILED");
+        return false;
+      }
+      if (entry.isDir) {
+        if (!reply("DIR " + entry.rel)) {
+          return false;
+        }
+        continue;
+      }
+      std::string md5 = "-";
+      if (withMd5) {
+        md5_of_file((root / fs::u8path(entry.rel)).u8string(), md5);
+        if (md5.empty()) {
+          md5 = "-";
+        }
+      }
+      if (!reply("FILE " + std::to_string(entry.size) + " " + md5 + " " + entry.rel)) {
+        return false;
+      }
+    }
+    std::string request;
+    std::string value2;
+    if (readCommand(request, value2) == 0) {
+      return false;
+    }
+    if (request != "FILE_REQUEST") {
+      log("Expected FILE_REQUEST from " + m_peer + ", got '" + request + "', close connection");
+      reply("FAILED");
+      return false;
+    }
+    return reply("FILES_COMPLETED");
+  }
+
   bool onRunCommand(const std::string &value) {
     std::vector<std::string> cmds;
     bool isStringArray = false;
@@ -931,18 +778,18 @@ ServerSecurity BoServer::initSecurity() {
   if (!executable.empty()) {
     log("Executable: " + executable);
   }
-  log("Settings: " + m_settings.configPath);
-  security.clients = m_settings.clients;
+  log("Settings: " + m_config.configPath());
+  security.config = m_config;
   std::string error;
   if (!Tls::load(error)) {
     fatal(31, "TLS is required, but it is not available: " + error);
   }
-  ServerKeys keys = serverKeysOf(m_settings);
-  std::string note = oldIdentityNote(m_settings);
+  ServerKeys keys = m_config.keys();
+  std::string note = m_config.oldKeysNote();
   if (!note.empty()) {
     log(note);
   }
-  if (!ensureServerKeys(m_settings, error)) {
+  if (!m_config.ensureKeys(error)) {
     fatal(31, "The keys of the server: " + error);
   }
   security.keyPath = keys.keyPath;
@@ -963,11 +810,11 @@ ServerSecurity BoServer::initSecurity() {
     " (certificate sha256 " + security.fingerprint + ", public key sha256 " + security.publicKeyHash + ")"
   );
   log("TLS is required: every client has to show the certificate of its key");
-  log(clientsSummary(security.clients));
+  log(clientsSummary(m_config));
   return security;
 }
 
-BoServer::BoServer(const std::string &host, const ServerSettings &settings) : m_host(host), m_settings(settings) {
+BoServer::BoServer(const std::string &host, const BoServerConfig &config) : m_host(host), m_config(config) {
 }
 
 void BoServer::start() {
@@ -983,7 +830,7 @@ void BoServer::start() {
   std::memset(&addr, 0, sizeof(addr));
   addr.sin_family = AF_INET;
   addr.sin_addr.s_addr = INADDR_ANY;
-  addr.sin_port = htons(static_cast<uint16_t>(m_settings.port));
+  addr.sin_port = htons(static_cast<uint16_t>(m_config.port()));
 
   if (::bind(srv, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0) {
     fatal(20, "Bind failed, error " + std::to_string(SOCKET_ERRNO));
@@ -991,7 +838,7 @@ void BoServer::start() {
   if (::listen(srv, 10) < 0) {
     fatal(21, "Listen failed");
   }
-  log("Start service listening " + m_host + ":" + std::to_string(m_settings.port));
+  log("Start service listening " + m_host + ":" + std::to_string(m_config.port()));
 
   // The listening socket is closed when the loop is left (and with an exception too)
   Socket listener = Socket::fromHandle(srv);
@@ -1042,7 +889,7 @@ void BoServer::start() {
     }
     std::thread(&BoServer::serve, connections, pending.started, cliSock, peer, security).detach();
   }
-  log("Stopped listening " + m_host + ":" + std::to_string(m_settings.port));
+  log("Stopped listening " + m_host + ":" + std::to_string(m_config.port()));
   listener.close(); // new connections are refused from now on
   finishConnections();
   log("Server stopped");

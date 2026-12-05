@@ -38,6 +38,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "bo_config.h"
 #include "bo_socket.h"
@@ -46,6 +47,14 @@ namespace bo {
 
 // the answer of the server to a sent file
 enum class FileReply { Accepted, Skipped };
+
+// one entry of the list of the files of the server (the command LIST_FILES)
+struct RemoteFile {
+  std::string path; // relative to the directory that was listed, '/' as the separator
+  bool isDir = false;
+  long long size = 0;
+  std::string md5; // 32 hex characters, or "-" when it was not asked for or could not be read
+};
 
 // The client side of the protocol of bo (see docs/PROTOCOL.md).
 // Connection problems are fatal: fatal() is called.
@@ -81,6 +90,12 @@ public:
   int lastExitStatus() const {
     return m_lastExitStatus;
   }
+
+  // The files and the directories of a directory of the server (path: relative to
+  // target_dir, "" is target_dir itself), sorted by path. withMd5: the md5 of every file is
+  // asked for too (the server reads all the files then). Returns false with the error when
+  // the server refused: a missing directory, or a server that does not know LIST_FILES
+  bool listFiles(const std::string &path, bool withMd5, std::vector<RemoteFile> &files, std::string &error);
 
   // Sends the file. Skipped: the server could not move the file into place (it is locked or
   // not writable) and goes on with the other files; the reason is in lastSkipReason()
