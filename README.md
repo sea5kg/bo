@@ -34,7 +34,8 @@ Environment:
 Documentation:
 
 * [docs/PROTOCOL.md](docs/PROTOCOL.md) - network protocol between client and server
-
+* [docs/PROBLEM.md](docs/PROBLEM.md) - the known problems
+* [docs/BACKLOG.md](docs/BACKLOG.md) - what is planned
 
 ## Build and install
 
