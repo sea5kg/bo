@@ -1,0 +1,30 @@
+# AGENTS.md
+
+Guidance for AI coding agents working in this repository.
+
+## Workflow
+
+- Before every commit: `./pm.py check` has to pass (CI runs it too) — the license header at
+  the top of the sources and scripts, and the version of `VERSION` everywhere a version is
+  named (`README.md`, `src/`, `docs/`, `tests/`, `build_simple.sh`): no other version there,
+  not even in a comment.
+- After a task is completed: commit and push to `origin dev` (explicitly allowed by the maintainer).
+- Before starting a new task and before pushing: `git fetch origin`; if the remote moved,
+  `git rebase origin/dev`. Never force-push.
+
+## Language
+
+- Everything inside the program is in English: the messages, the questions to the user, the
+  logs, the comments in the code. The documentation too: `README.md`, `docs/`, `CHANGELOG.md`,
+  the commit messages.
+
+## Build and test
+
+- `./build_simple.sh` - configure (`tmp/release`), build, the optional windows cross build
+  (`bo.exe`, skipped with a hint when `x86_64-w64-mingw32-g++` is not installed; it also
+  downloads the OpenSSL 3 libraries for windows and packs `bo-win-<version>.zip`) and run ctest.
+- Incremental build: `cmake --build tmp/release -j$(nproc)`, then `cd tmp/release && ctest --output-on-failure`.
+- `./pm.py check` - the license headers and the version in the files (a new file in `src/`,
+  a script or a `CMakeLists.txt` starts with the same license header as its neighbours).
+- CI (`.github/workflows/ci.yml`): `./pm.py check`, then a fresh `cmake` build in `build/`
+  and ctest.
