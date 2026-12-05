@@ -15,6 +15,9 @@
   `server.crt`, `server.pub` — then the clients keep trusting it
 - `require_tls`, `BO_REQUIRE_TLS` and `tls: off` are gone, TLS is always on. Without the TLS
   library the server (exit code 31) and the client (exit code 12) do not start
+- The windows build is `./pm.py build --win` (`libpm/command_build.py`): `bo.exe`, the TLS
+  libraries and `bo-win-<version>.zip` — the libraries are always in the archive, without
+  them the build fails; `./build_simple.sh` calls it after the tests
 - `bo win-service install --user system|<name>` is mandatory: the account the service runs
   under (`.\name`, `DOMAIN\name`), its password is asked in the console (as `*`); the
   account and the password are checked first, the account gets the right to run a service

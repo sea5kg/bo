@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 ##################################################################################
 #
+# bo v0.2.0
+#
 # ______
 # ___  /_______    ____________  _______________
 # __  __ \  __ \   __  ___/_  / / /_  __ \  ___/
@@ -116,8 +118,8 @@ class CommandCheck:
             _source_lines = UtilsFiles.safe_read_file(_filepath)
             if not UtilsFiles.compare_first_lines(_source_lines, _copyright):
                 self.__log.error(
-                    "\nExpected copyright \n%s\n in file %s\n",
-                    "\n".join(_copyright),
+                    "\nExpected copyright %s in file %s\n",
+                    "\n=======\n" + "\n".join(_copyright) + "\n======\n",
                     _filepath
                 )
                 self.__errors.append(_filepath)
@@ -134,14 +136,13 @@ class CommandCheck:
 
     def __check_version(self):
         root_dir = self.__config.get_root_dir()
-        _version = os.path.join(root_dir, "VERSION")
-        _version = UtilsFiles.safe_read_file_no_empty(_version)
-        _version = _version[0].strip()
+        _version = self.__config.get_version()
         self.__log.info("Read version: %s", _version)
         _rules = [{
             're': re.compile(r'.*\b(v\d+\.\d+\.\d+)\b.*'),
             'files': [
                 os.path.join(root_dir, "README.md"),
+                os.path.join(root_dir, "LICENSE"),
                 os.path.join(root_dir, "src"),
                 os.path.join(root_dir, "src.wsjcpp"),
                 os.path.join(root_dir, "wsjcpp.yml"),
@@ -182,7 +183,6 @@ class CommandCheck:
                             _file, str(_line_num)
                         )
                         self.__errors.append(_file)
-
 
     def execute(self, _):
         """ executing """

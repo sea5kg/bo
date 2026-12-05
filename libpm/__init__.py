@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 ##################################################################################
 #
+# bo v0.2.0
+#
 # ______
 # ___  /_______    ____________  _______________
 # __  __ \  __ \   __  ___/_  / / /_  __ \  ___/
@@ -38,6 +40,7 @@
 
 import argparse
 from .pm_config import PmConfig, FolderSwitcher
+from .command_build import CommandBuild
 from .command_check import CommandCheck
 from .command_clean import CommandClean
 from .command_code_stats import CommandCodeStats
@@ -78,6 +81,7 @@ def print_custom_help(parser):
 def make_commands(config):
     """ prepare list of commands """
     return [
+        CommandBuild(config),
         CommandClean(config),
         CommandCodeStats(config),
         CommandPyCheck(config),

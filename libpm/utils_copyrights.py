@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 ##################################################################################
 #
+# bo v0.2.0
+#
 # ______
 # ___  /_______    ____________  _______________
 # __  __ \  __ \   __  ___/_  / / /_  __ \  ___/
@@ -54,18 +56,9 @@ class UtilsCopyrights:
         _current_license_lines = UtilsFiles.safe_read_file(license_filepath)
         _re_years = re.compile(r'Copyright .* (\d{4}[ ]*-[ ]*\d{4}) ')
 
-        source_license_lines = [
-            "",
-            "______",
-            "___  /_______    ____________  _______________",
-            "__  __ \\  __ \\   __  ___/_  / / /_  __ \\  ___/",
-            "_  /_/ / /_/ /   _(__  )_  /_/ /_  / / / /__",
-            "/_.___/\\____/    /____/ _\\__, / /_/ /_/\\___/",
-            "                        /____/",
-            "",
-        ]
+        source_license_lines = [""]
         for _line in _current_license_lines:
-            _line = _line.strip()
+            _line = _line.rstrip()
             source_license_lines.append(_line)
             _m_years = re.match(_re_years, _line)
             if _m_years:
@@ -77,11 +70,7 @@ class UtilsCopyrights:
                         _years
                     )
                     sys.exit(1)
-        source_license_lines.extend([
-            "",
-            "Original repository: https://github.com/sea5kg/bo",
-            "",
-        ])
+        source_license_lines.append("")
         return source_license_lines
 
     def __bash_format_license(self, source_license_lines):

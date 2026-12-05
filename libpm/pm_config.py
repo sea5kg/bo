@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 ##################################################################################
 #
+# bo v0.2.0
+#
 # ______
 # ___  /_______    ____________  _______________
 # __  __ \  __ \   __  ___/_  / / /_  __ \  ___/
@@ -36,7 +38,6 @@
 
 """ Config for a pm """
 
-import re
 import os
 
 
@@ -45,19 +46,21 @@ class PmConfig:
 
     def __init__(self, root_dir):
         self.__root_dir = root_dir
-        self.__re_uuid = re.compile(
-            r'.*\"([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})\".*'
-        )
         self.__base_tag = "sea5kg/bo"
         self.__repo_url = "https://github.com/sea5kg/bo"
+        _version_path = os.path.join(self.__root_dir, "VERSION")
+        self.__version = "nope"
+        with open(_version_path, "rt", encoding="utf-8") as _ver:
+            _lines = _ver.readlines()
+            self.__version = _lines[0].strip()
 
     def get_root_dir(self):
         """ return root dir """
         return self.__root_dir
 
-    def get_re_uuid(self):
-        """ return regular expression for a search uuid in string """
-        return self.__re_uuid
+    def get_version(self):
+        """ return version of project """
+        return self.__version
 
     def docker_image_tag(self):
         """ return docker base tag image """

@@ -45,6 +45,7 @@ it is loaded at run time and only for TLS (see Security).
 $ ./build_simple.sh                 # configures (tmp/release), builds ./bo and runs the tests;
                                     # with the cross compiler installed it also builds bo.exe
                                     # and packs bo-win-<version>.zip (see Windows below)
+$ ./pm.py build --win               # only the windows part: bo.exe and bo-win-<version>.zip
 $ sudo ln -s "$(pwd)/bo" /usr/local/bin/bo
 ```
 
@@ -69,7 +70,8 @@ Build:
 ```sh
 $ (cd src && x86_64-w64-mingw32-windres -i bo-win.rc -O coff -o ../bo-manifest.res)
 $ x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -pthread -I src -I src/include \
-    src/main.cpp src/bo/*.cpp src/third_party/md5/md5.cpp bo-manifest.res -o bo.exe -lws2_32
+    src/main.cpp src/bo/utils/*.cpp src/bo/*.cpp src/third_party/md5/md5.cpp \
+    bo-manifest.res -o bo.exe -lws2_32
 ```
 
 `windres` is run from `src/`: the resource script names the manifest without a directory,
@@ -91,9 +93,10 @@ Cyrillic names is synced as is, and `%USERPROFILE%` with non-ASCII letters is fi
 left as Windows makes it: the output of remote commands (a build run by `cmd.exe`) comes in
 the code page of the console of that machine, see `misc/PROBLEMS.md`.
 
-`./build_simple.sh` does this build when the cross compiler is installed, then downloads
+`./pm.py build --win` does this build (`./build_simple.sh` calls it), then downloads
 the TLS libraries (a fixed version of ready-made OpenSSL 3 for windows, checked by sha256)
-and packs everything into `bo-win-<version>.zip` in the root of the repository:
+and packs everything into `bo-win-<version>.zip` in the root of the repository. Without the
+cross compiler the build is skipped with a hint:
 
 ```text
 bo-win-v0.2.0.zip
