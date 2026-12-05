@@ -21,8 +21,10 @@ Guidance for AI coding agents working in this repository.
 ## Build and test
 
 - `./build_simple.sh` - configure (`tmp/release`), build, the optional windows cross build
-  (`bo.exe`, skipped with a hint when `x86_64-w64-mingw32-g++` is not installed; it also
-  downloads the OpenSSL 3 libraries for windows and packs `bo-win-<version>.zip`) and run ctest.
+  (`./pm.py build --win`: `bo.exe`, skipped with a hint when `x86_64-w64-mingw32-g++` is not
+  installed; it also downloads the OpenSSL 3 libraries for windows and packs
+  `bo-win-<version>.zip`) and run ctest.
+- `./pm.py build --win` - only the windows build (`libpm/command_build.py`).
 - Incremental build: `cmake --build tmp/release -j$(nproc)`, then `cd tmp/release && ctest --output-on-failure`.
 - `./pm.py check` - the license headers and the version in the files (a new file in `src/`,
   a script or a `CMakeLists.txt` starts with the same license header as its neighbours).
