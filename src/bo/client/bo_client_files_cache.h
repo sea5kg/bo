@@ -38,9 +38,24 @@
 #pragma once
 
 #include <map>
+#include <optional>
 #include <string>
 
 namespace bo {
+
+// What a synchronization takes: everything, the files of one directory or one file
+struct SyncPath {
+  std::string path;    // relative to the root of the project, '/' as the separator; "" — everything
+  bool isDir = false;  // the files of a directory (path is not "") or one file
+
+  // Is the file (its path relative to the root of the project) a part of it?
+  bool matches(const std::string &file) const {
+    if (path.empty()) {
+      return true;
+    }
+    return isDir ? file.compare(0, path.size() + 1, path + "/") == 0 : file == path;
+  }
+};
 
 struct FileInfo {
   std::string required_sync = "NONE"; // NONE / UPDATE / DELETE
@@ -69,10 +84,16 @@ public:
   bool save() const;
 
   // Rescans the workdir: new, modified and deleted files are marked.
-  // Returns the number of the changes found in this scan.
-  int rescan(const std::string &workdir, bool forceUpdate);
+  // Returns the number of the changes found in this scan. force: the files of that path are
+  // marked for update even when they did not change (everything, with an empty path)
+  int rescan(const std::string &workdir, const std::optional<SyncPath> &force = std::nullopt);
 
-  // The YAML snapshot (sent to the server) of the entries that need syncing
+  // What goes to the server: only the entries under the path (everything with an empty
+  // path). The other entries stay marked in the cache and go with the next synchronization
+  void setSyncPath(const SyncPath &syncPath);
+
+  // The YAML snapshot (sent to the server) of the entries that need syncing and are under
+  // the sync path
   std::string snapshot() const;
   int numberOfFilesToUpdate() const;
 
@@ -90,6 +111,7 @@ public:
 private:
   std::string m_cachePath;
   std::map<std::string, FileInfo> m_files;
+  SyncPath m_syncPath; // "" — everything
 };
 
 } // namespace bo

@@ -2,6 +2,10 @@
 
 ## [v0.2.1] - (2026 ?? ??)
 
+- `bo sync <file|dir>` and `bo sync -f <file|dir>`: only the files of the path go to
+  the server (with `-f`: again, also the ones that did not change); without a path —
+  everything, as before. The other changes wait in the cache for the next sync. A path that
+  is not in the project: exit code 14
 - `allowed-dirs` of `bo-server.yml`: the list of the directories the clients may work in —
   the target directory of a client has to be one of them or inside one of them (by the real
   path: `..` and symbolic links do not lead out of them). Without the key any directory is
