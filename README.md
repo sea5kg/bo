@@ -74,7 +74,8 @@ Build:
 $ (cd src && x86_64-w64-mingw32-windres -i bo-win.rc -O coff -o ../bo-manifest.res)
 $ x86_64-w64-mingw32-gcc -O2 -c src/third_party/sqlite3/src/sqlite3.c -o sqlite3.o
 $ x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -pthread -I src -I src/include \
-    -I src/third_party/sqlite3/src src/main.cpp src/bo/utils/*.cpp src/bo/server/*.cpp src/bo/*.cpp \
+    -I src/third_party/sqlite3/src src/main.cpp src/bo/utils/*.cpp src/bo/client/*.cpp src/bo/server/*.cpp \
+    src/bo/*.cpp \
     src/third_party/md5/md5.cpp bo-manifest.res sqlite3.o -o bo.exe -lws2_32
 ```
 

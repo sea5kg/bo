@@ -13,7 +13,7 @@
 #include <thread>
 #include <vector>
 
-#include "bo/bo_process.h"
+#include "bo_process.h"
 #include "bo/bo_socket.h"
 
 namespace bo {
@@ -141,7 +141,7 @@ public:
   // when it had to be killed after timeoutSec (a windows process is killed at once)
   int stopGracefully(int timeoutSec);
 
-  bool isRunning();
+  bool is_running();
 
   // the last lines of the output of the server
   std::vector<std::string> outputTail(size_t count);
@@ -150,7 +150,7 @@ private:
   void drain();
   void writeDefaultSettings(const std::string &workDir);
 
-  Process m_process;
+  std::shared_ptr<process> m_process;
   std::thread m_reader;
   std::mutex m_mutex;
   std::vector<std::string> m_lines;

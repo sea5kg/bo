@@ -35,7 +35,7 @@
  *
  ***********************************************************************************/
 
-#include "bo_config.h"
+#include "bo_client_config.h"
 
 #include <filesystem>
 

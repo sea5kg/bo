@@ -35,7 +35,7 @@
  *
  ***********************************************************************************/
 
-#include "bo_diff.h"
+#include "bo_client_diff.h"
 
 #include <algorithm>
 #include <iostream>

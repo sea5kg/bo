@@ -48,7 +48,82 @@
 
 #include "bo/utils/bo_utils.h"
 
+
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <sys/types.h>
+#endif
+
 namespace bo {
+
+// A child process with its stdout and stderr merged into one pipe, read line by line
+class Process : public process {
+public:
+  Process();
+  ~Process();
+  Process(const Process &) = delete;
+  Process &operator=(const Process &) = delete;
+
+  // Returns false and fills the error if the process could not be started
+  virtual bool start(const std::vector<std::string> &args, const std::string &workDir, std::string &error) override;
+
+  // The same, but the process gets stdinText as its standard input (the end of the input
+  // comes right after it). The text has to be small: it is written into the pipe at once
+  virtual bool start_with_stdin(
+      const std::vector<std::string> &args, const std::string &workDir, const std::string &stdinText,
+      std::string &error
+  ) override;
+
+  // Reads one line (with '\n' at the end if it was there). Returns false on EOF or error.
+  virtual bool read_line(std::string &line) override;
+
+  virtual bool is_running() override;
+
+  // Asks the process to end (SIGTERM): a server stops its work properly. kill() is the
+  // hard stop for when it does not
+  virtual void terminate() override;
+
+  virtual void kill() override;
+
+  // Waits for the process and returns its exit code
+  // (128 + the signal number if the process was killed by a signal, -1 on error)
+  virtual int wait() override;
+
+private:
+  bool startImpl(
+      const std::vector<std::string> &args, const std::string &workDir, const std::string *stdinText, std::string &error
+  );
+  void closePipe();
+  bool readChunk(std::string &chunk);
+
+#ifdef _WIN32
+  PROCESS_INFORMATION m_proc;
+  HANDLE m_pipe;
+#else
+  pid_t m_pid;
+  int m_fd;
+#endif
+  bool m_started;
+  bool m_exited;
+  int m_status;
+  std::string m_buffer;
+};
+
+} // namespace bo
+
+namespace bo {
+
+// impl create
+std::shared_ptr<process> process::create() {
+  return std::make_shared<Process>();
+};
 
 namespace {
 constexpr size_t READ_CHUNK = 65536;
@@ -80,7 +155,7 @@ bool Process::start(const std::vector<std::string> &args, const std::string &wor
   return startImpl(args, workDir, nullptr, error);
 }
 
-bool Process::startWithStdin(
+bool Process::start_with_stdin(
     const std::vector<std::string> &args, const std::string &workDir, const std::string &stdinText, std::string &error
 ) {
   return startImpl(args, workDir, &stdinText, error);
@@ -168,7 +243,7 @@ bool Process::readChunk(std::string &chunk) {
   return true;
 }
 
-bool Process::readLine(std::string &line) {
+bool Process::read_line(std::string &line) {
   for (;;) {
     size_t pos = m_buffer.find('\n');
     if (pos != std::string::npos) {
@@ -189,7 +264,7 @@ bool Process::readLine(std::string &line) {
   }
 }
 
-bool Process::isRunning() {
+bool Process::is_running() {
   if (!m_started) {
     return false;
   }
@@ -311,7 +386,7 @@ bool Process::start(const std::vector<std::string> &args, const std::string &wor
   return startImpl(args, workDir, nullptr, error);
 }
 
-bool Process::startWithStdin(
+bool Process::start_with_stdin(
     const std::vector<std::string> &args, const std::string &workDir, const std::string &stdinText, std::string &error
 ) {
   return startImpl(args, workDir, &stdinText, error);
@@ -394,7 +469,7 @@ bool Process::readChunk(std::string &chunk) {
   return true;
 }
 
-bool Process::readLine(std::string &line) {
+bool Process::read_line(std::string &line) {
   for (;;) {
     size_t pos = m_buffer.find('\n');
     if (pos != std::string::npos) {
@@ -415,7 +490,7 @@ bool Process::readLine(std::string &line) {
   }
 }
 
-bool Process::isRunning() {
+bool Process::is_running() {
   if (!m_started) {
     return false;
   }

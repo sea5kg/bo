@@ -242,11 +242,11 @@ RunResult runBo(const std::vector<std::string> &args, const std::string &workDir
   for (const std::string &arg : args) {
     command.push_back(arg);
   }
-  Process process;
+  auto proc = process::create();
   std::string error;
   // the standard input is never inherited: a question of the client ("trust this server?")
   // must not wait for the terminal of the test
-  if (!process.startWithStdin(command, workDir, stdinText, error)) {
+  if (!proc->start_with_stdin(command, workDir, stdinText, error)) {
     result.exitCode = -2;
     result.output = error;
     return result;
@@ -260,11 +260,11 @@ RunResult runBo(const std::vector<std::string> &args, const std::string &workDir
     std::unique_lock<std::mutex> lock(mutex);
     if (!signal.wait_for(lock, std::chrono::seconds(timeoutSec), [&]() { return done; })) {
       timedOut = true;
-      process.kill();
+      proc->kill();
     }
   });
   std::string line;
-  while (process.readLine(line)) {
+  while (proc->read_line(line)) {
     result.output += line;
   }
   {
@@ -273,7 +273,7 @@ RunResult runBo(const std::vector<std::string> &args, const std::string &workDir
   }
   signal.notify_all();
   watchdog.join();
-  result.exitCode = process.wait();
+  result.exitCode = proc->wait();
   if (timedOut) {
     result.exitCode = -1;
     result.output = "<timeout: bo did not finish in " + std::to_string(timeoutSec) + " seconds>";
@@ -285,6 +285,7 @@ RunResult runBo(const std::vector<std::string> &args, const std::string &workDir
 // the server in a subprocess
 
 TestServer::TestServer() : m_port(SERVER_PORT), m_started(false) {
+  m_process = process::create();
 }
 
 TestServer::~TestServer() {
@@ -330,7 +331,7 @@ bool TestServer::start(const std::string &workDir, std::string &error) {
   for (const std::string &arg : m_extraArgs) {
     args.push_back(arg);
   }
-  if (!m_process.start(args, workDir, error)) {
+  if (!m_process->start(args, workDir, error)) {
     return false;
   }
   m_started = true;
@@ -342,14 +343,14 @@ bool TestServer::start(const std::string &workDir, std::string &error) {
     Socket probe = Socket::connect(SERVER_HOST, m_port, 1, connectError);
     if (probe.isValid()) {
       probe.close();
-      if (!m_process.isRunning()) {
+      if (!m_process->is_running()) {
         // the port was answered, but by somebody else: our server exited (bind failed?)
         error = "the server exited at once - is another server listening on the port?";
         return false;
       }
       return true;
     }
-    if (!m_process.isRunning()) {
+    if (!m_process->is_running()) {
       sleepSeconds(0.2); // the last lines of the output are still being read
       error = "the server exited at once:";
       for (const std::string &line : outputTail(3)) {
@@ -365,7 +366,7 @@ bool TestServer::start(const std::string &workDir, std::string &error) {
 
 void TestServer::drain() {
   std::string line;
-  while (m_process.readLine(line)) {
+  while (m_process->read_line(line)) {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_lines.push_back(line);
   }
@@ -375,11 +376,11 @@ void TestServer::stop() {
   if (!m_started) {
     return;
   }
-  m_process.kill(); // the pipe is closed by the dying server: the reader thread ends
+  m_process->kill(); // the pipe is closed by the dying server: the reader thread ends
   if (m_reader.joinable()) {
     m_reader.join();
   }
-  m_process.wait();
+  m_process->wait();
   m_started = false;
 }
 
@@ -392,7 +393,7 @@ int TestServer::stopGracefully(int timeoutSec) {
   stop();
   return 137;
 #else
-  m_process.terminate();
+  m_process->terminate();
   // the watchdog kills the server when it does not stop in time
   std::mutex mutex;
   std::condition_variable signal;
@@ -400,10 +401,10 @@ int TestServer::stopGracefully(int timeoutSec) {
   std::thread watchdog([&]() {
     std::unique_lock<std::mutex> lock(mutex);
     if (!signal.wait_for(lock, std::chrono::seconds(timeoutSec), [&]() { return done; })) {
-      m_process.kill();
+      m_process->kill();
     }
   });
-  int exitCode = m_process.wait();
+  int exitCode = m_process->wait();
   {
     std::lock_guard<std::mutex> lock(mutex); // not at the same time as the kill of the watchdog
     done = true;
@@ -418,8 +419,8 @@ int TestServer::stopGracefully(int timeoutSec) {
 #endif
 }
 
-bool TestServer::isRunning() {
-  return m_started && m_process.isRunning();
+bool TestServer::is_running() {
+  return m_started && m_process->is_running();
 }
 
 std::vector<std::string> TestServer::outputTail(size_t count) {

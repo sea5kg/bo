@@ -24,7 +24,7 @@ The known defects. An item is removed once it is fixed (see `AGENTS.md`).
 ## C++ (src/)
 
 - [ ] **On real windows the server is verified, the client is not.** The windows branches
-  (`bo_socket.cpp`, `bo_process.cpp`, `bo_utils.cpp`, `bo_tls.cpp`, `bo_config.cpp`) are built
+  (`bo_socket.cpp`, `bo_process.cpp`, `bo_utils.cpp`, `bo_tls.cpp`, `bo_client_config.cpp`) are built
   with MinGW-w64 GCC 13 and run under Wine 10 (`tests/wine_check.sh`): all the tests with the
   windows server, the windows client with the windows server on non-ASCII paths (UTF-8), TLS
   and mTLS. Verified on real windows (the maintainer, 2026 Dec 03; the service under a

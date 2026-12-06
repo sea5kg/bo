@@ -114,7 +114,7 @@ is closed (section 8).
 
 The client transfers the changed files of the project directory to the server and deletes
 on the server the files that were deleted in the project. Implementation:
-`BoClientSocketHandler::runSync` (`src/bo/bo_client.cpp`) on the client, `BoServerSocketHandler`
+`BoClientSocketHandler::runSync` (`src/bo/client/bo_client.cpp`) on the client, `BoServerSocketHandler`
 (`src/bo/bo_server.cpp`) on the server.
 
 ### 4.1 Order of the exchange
@@ -312,7 +312,7 @@ S->C  ACCEPTED  or  WRONG_MD5  or  SKIPPED <reason>
 ## 6. Remote command session
 
 The client runs a command on the server in the synchronized directory and prints its output.
-Implementation: `BoClientSocketHandler::runCommand` (`src/bo/bo_client.cpp`) on the client,
+Implementation: `BoClientSocketHandler::runCommand` (`src/bo/client/bo_client.cpp`) on the client,
 `BoServerSocketHandler::onRunCommand` (`src/bo/bo_server.cpp`) on the server.
 
 ```
@@ -400,7 +400,7 @@ S->C  OUTPUT_FINISHED 0
 The client asks for the files and the directories of `TARGET_DIR` (or of one of its
 subdirectories): what `bo remote ls` is built on. Implementation:
 `BoServerSocketHandler::onListFiles` (`src/bo/bo_server.cpp`), the client side is
-`BoClientSocketProtocol::listFiles` (`src/bo/bo_client_socket_protocol.cpp`).
+`BoClientSocketProtocol::listFiles` (`src/bo/client/bo_client_socket_protocol.cpp`).
 
 ```
 S->C  Welcome to bo server (v0.2.1)\nTARGET_DIR?

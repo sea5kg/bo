@@ -38,44 +38,33 @@
 #pragma once
 
 #include <string>
-#include <utility>
 #include <vector>
 
-#include "bo_client_socket_protocol.h"
-#include "bo_config.h"
-#include "bo_files_cache.h"
+#include "bo_client_files_cache.h"
 
 namespace bo {
 
-// a file the server could not write: its path and the reason
-using SkippedFile = std::pair<std::string, std::string>;
-
-// Runs one session: the synchronization of the files or one remote command
-class BoClientSocketHandler {
-public:
-  BoClientSocketHandler(const ServerConfig &server, const std::string &homeDir);
-
-  void setWorkdir(const std::string &workdir) {
-    m_workdir = workdir;
-  }
-
-  // Returns true if the server completed all the actions and no file was skipped.
-  // skipped: the files the server could not write, with the reasons (they stay in the cache
-  // and are sent again by the next sync)
-  bool runSync(BoFilesCache &cache, std::vector<SkippedFile> &skipped);
-
-  // Runs the command in the subdir of the target directory.
-  // Returns false if the connection was lost; exitStatus is the exit code of the command (-1 if unknown)
-  bool runCommand(const std::string &subdir, const std::vector<std::string> &commands, int &exitStatus);
-
-  // The files and the directories of a directory of the server (path: relative to
-  // target_dir, "" is target_dir itself). Returns false with the error when the server refused
-  bool listFiles(const std::string &path, bool withMd5, std::vector<RemoteFile> &files, std::string &error);
-
-private:
-  ServerConfig m_server;
-  std::string m_homeDir;
-  std::string m_workdir;
+// One line of what 'bo diff' shows
+struct DiffEntry {
+  char status = ' ';  // '+': a new file, '~': a changed one, '-': deleted locally
+  std::string path;   // relative to the directory the diff is made for
+  long long size = 0; // of the local file
 };
+
+// What 'bo sync' would do now in the directory of the project ('' is its root): '+' is a new
+// file to be sent to the server, '~' is a changed one, '-' is to be deleted on the server
+// (deleted locally)
+std::vector<DiffEntry> localDiff(const BoFilesCache &cache, const std::string &subdir);
+
+// Prints the title and the lines with a word instead of the symbol, the paths in one column:
+//     removed:     src/old.cpp
+//     modified:    src/main.cpp
+//             new: src/new.cpp
+// The lines go in the order removed, modified, new, by the path inside a group. Returns the
+// number of the lines
+int printDiff(const std::vector<DiffEntry> &entries, const std::string &title);
+
+// the summary of what 'bo sync' would do
+std::string localDiffSummary(const std::vector<DiffEntry> &entries);
 
 } // namespace bo

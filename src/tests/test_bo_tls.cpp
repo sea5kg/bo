@@ -49,18 +49,18 @@ std::string baseName(const std::string &path) {
 // a program with stdinText as its input (it has to be small); stdout + stderr is the output
 RunResult runProgram(const std::vector<std::string> &command, const std::string &stdinText) {
   RunResult result;
-  Process process;
+  auto proc = process::create();
   std::string error;
-  if (!process.startWithStdin(command, "", stdinText, error)) {
+  if (!proc->start_with_stdin(command, "", stdinText, error)) {
     result.exitCode = -2;
     result.output = error;
     return result;
   }
   std::string line;
-  while (process.readLine(line)) {
+  while (proc->read_line(line)) {
     result.output += line; // the lines keep their '\n': binary output stays as it is
   }
-  result.exitCode = process.wait();
+  result.exitCode = proc->wait();
   return result;
 }
 
