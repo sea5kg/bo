@@ -21,6 +21,9 @@
 - The windows build is `./pm.py build --win` (`libpm/command_build.py`): `bo.exe`, the TLS
   libraries and `bo-win-<version>.zip` — the libraries are always in the archive, without
   them the build fails; `./build_simple.sh` calls it after the tests
+- The server keeps the cache of its files — `bo-server-cache-files.db` next to
+  `bo-server.yml` (SQLite): every file of every target directory with its md5, size, the
+  time of the last update and the machine that sent it
 - New commands of the client: `bo diff` — what `bo sync` would send and delete now;
   `bo remote ls` — the files of the server (a new command of the protocol, `LIST_FILES`)
 - `bo win-service install --user system|<name>` is mandatory: the account the service runs

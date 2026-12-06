@@ -177,3 +177,6 @@ cython_debug/
 /bo.pdb
 /.wsjcpp
 /bo-win-*.zip
+
+# the cache of the files of the server: made by bo server in its config directory
+bo-server-cache-files.db

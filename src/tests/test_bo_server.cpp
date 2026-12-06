@@ -11,6 +11,8 @@
 //     when missing; id.key of the first v0.2.0 builds is not used — a warning tells how to keep
 //     it), 'server-key-private' (the certificate and the public key are made from the key),
 //     'server-key-public'
+//   - the cache of the files of the server (BoServerCacheFiles): the files received, deleted,
+//     read from the disk by the scan, kept in the file, written from several threads
 //   - an invalid file: the server does not start and says what is wrong
 //   - the server stops on SIGTERM properly (what the windows service asks for too)
 //   - 'bo win-service': the log, and on other systems the answers that need no service manager
@@ -19,6 +21,7 @@
 
 #include <chrono>
 #include <iostream>
+#include <thread>
 
 #include "bo/bo_server.h"
 #include "bo/server/bo_server_config.h"
@@ -255,6 +258,102 @@ void testOldIdentity() {
     check(client.tlsEstablished && startsWith(client.welcome, "Welcome to bo server"),
           "the server works with the new key");
   }
+}
+
+// ---------------------------------------------------------------------
+// the cache of the files of the server (BoServerCacheFiles)
+
+void testCacheFiles() {
+  std::string dir = scenarioDir("cache_files");
+  std::string target = pathJoin(dir, "target");
+  std::string dbPath = pathJoin(dir, "cache.db");
+  std::string error;
+  BoServerCacheFiles cache;
+  CachedFile file;
+  std::vector<CachedFile> files;
+  int count = 0;
+  int targets = 0;
+  bool read = false;
+  std::vector<std::string> dirs;
+  check(!cache.find(target, "a.txt", file) && !cache.list(target, files) &&
+            !cache.updated(target, "a.txt", "x", 1, "", error) && contains(error, "not opened"),
+        "the cache answers false while it is not opened");
+  check(cache.open(dbPath, error) && isFile(dbPath), "the cache is made by open()");
+  check(cache.updated(target, "src/a.txt", "md5-a", 10, "client-1", error) && cache.find(target, "src/a.txt", file) &&
+            file.md5 == "md5-a" && file.size == 10 && file.client == "client-1" && file.updatedAt.size() == 19,
+        "a received file is remembered with its md5, size, the time and the client");
+  check(cache.updated(target, "src/a.txt", "md5-a2", 12, "client-2", error) && cache.find(target, "src/a.txt", file) &&
+            file.md5 == "md5-a2" && file.size == 12 && file.client == "client-2",
+        "the next update of the file replaces its row");
+  check(cache.updated(target, "b.txt", "md5-b", 2, "client-1", error) && cache.list(target, files) &&
+            files.size() == 2 && files[0].path == "b.txt" && files[1].path == "src/a.txt",
+        "the files of the target directory, sorted by the path");
+  check(!cache.find(target + "/", "b.txt", file),
+        "a target directory is kept as it is given: with a '/' at the end it is another one");
+  check(cache.deleted(target, "b.txt", error) && !cache.find(target, "b.txt", file) && cache.list(target, files) &&
+            files.size() == 1,
+        "a deleted file is forgotten");
+  check(cache.deleted(target, "b.txt", error), "deleting a file that is not in the cache is not an error");
+  std::string target2 = pathJoin(dir, "target2");
+  bool separate = cache.updated(target2, "b.txt", "other", 1, "c", error) && cache.count(count, targets) &&
+                  count == 2 && targets == 0 && cache.targets(dirs) &&
+                  dirs == std::vector<std::string>{target, target2}; // sorted
+  check(separate, "the files of different target directories do not mix; nothing was read from the disk yet");
+
+  // the scan: the files that are on the disk in the directory already
+  writeFile(pathJoin(target, "old/one.txt"), "one\n");
+  writeFile(pathJoin(target, "old/two.txt"), "two\n");
+  makeDirs(pathJoin(target, ".git/objects"));
+  writeFile(pathJoin(target, ".git/config"), "[core]\n");
+  check(cache.scan(target, read, error) && read, "the scan of a target directory");
+  check(cache.find(target, "old/one.txt", file) && file.md5 == md5_by_string("one\n") && file.size == 4 &&
+            file.client.empty() && file.updatedAt.size() == 19,
+        "a file from the disk: its md5, its size, the time of its modification, no client");
+  check(!cache.find(target, ".git/config", file) && cache.find(target, "src/a.txt", file) && file.md5 == "md5-a2",
+        "'.git' is not read; the row written by a client is kept");
+  check(cache.count(count, targets) && count == 4 && targets == 1, // with the file of target2
+        "the count of the files and of the target directories that were read");
+  writeFile(pathJoin(target, "later.txt"), "later\n");
+  check(cache.scan(target, read, error) && !read && !cache.find(target, "later.txt", file),
+        "a target directory is read from the disk once: later on only the clients change its rows");
+  std::string notYet = pathJoin(dir, "not-created-yet");
+  check(cache.scan(notYet, read, error) && read, "the scan of a directory that does not exist yet: no error");
+
+  // the cache is kept in the file
+  cache.close();
+  check(!cache.find(target, "old/one.txt", file) && cache.path().empty(), "the cache is closed: no answers");
+  BoServerCacheFiles again;
+  check(again.open(dbPath, error) && again.find(target, "src/a.txt", file) && file.md5 == "md5-a2" &&
+            again.find(target, "old/two.txt", file) && !again.find(target, "later.txt", file),
+        "the cache is kept in the file: the same when it is opened again");
+  check(again.scan(target, read, error) && !read, "... and the target directory is not read from the disk again");
+
+  // mistakes
+  BoServerCacheFiles bad;
+  check(!bad.open(pathJoin(dir, "no-such-dir/cache.db"), error) && contains(error, "Could not open"),
+        "a database in a directory that does not exist: the error");
+  check(!again.open(dbPath, error) && contains(error, "opened already"), "opening twice: the error");
+
+  // the connections write from their own threads
+  std::vector<std::thread> threads;
+  for (int t = 0; t < 4; t++) {
+    threads.emplace_back([&again, target, t]() {
+      std::string threadError;
+      for (int i = 0; i < 200; i++) {
+        std::string path = "thread-" + std::to_string(t) + "/file-" + std::to_string(i) + ".txt";
+        again.updated(target, path, "md5", i, "thread", threadError);
+        if (i % 2 == 0) {
+          again.deleted(target, path, threadError);
+        }
+      }
+    });
+  }
+  for (std::thread &thread : threads) {
+    thread.join();
+  }
+  check(again.list(target, files) && files.size() == 3 + 4 * 100, // what was there + what every thread left
+        "four threads write and delete at the same time: every file is in the cache exactly once");
+  again.deleted(pathJoin(dir, "target2"), "b.txt", error); // not needed by the other tests
 }
 
 // ---------------------------------------------------------------------
@@ -676,6 +775,7 @@ int main() {
   testInitOtherDir();
   testInitServerKey();
   testOldIdentity();
+  testCacheFiles();
   testDefaultSettings();
   testPort();
   testConfigDir();

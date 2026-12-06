@@ -191,6 +191,23 @@ class CommandBuild:
         self.__success("windows manifest (activeCodePage UTF-8)")
         return win_res
 
+    def __compile_sqlite(self, root_dir, win_cxx):
+        """ SQLite (the cache of the files of the server) is in C: it is made into an object
+        file by the C compiler of the toolchain. Returns the path of the object file """
+        win_prefix = win_cxx[:-len("-g++-posix")] if win_cxx.endswith("-g++-posix") else win_cxx[:-len("-g++")]
+        win_cc = win_prefix + "-gcc"
+        sqlite_object = os.path.join(root_dir, "tmp", "win-sqlite3.o")
+        try:
+            code = subprocess.call(
+                [win_cc, "-O2", "-c", "src/third_party/sqlite3/src/sqlite3.c", "-o", sqlite_object],
+                cwd=root_dir
+            )
+        except OSError as err:
+            self.__fail(1, "windows cross build: could not start " + win_cc + " (SQLite for bo.exe)", [str(err)])
+        if code != 0:
+            self.__fail(code, "windows cross build (" + win_cc + ") -> SQLite for bo.exe")
+        return sqlite_object
+
     def __compile(self, root_dir, win_cxx, win_res):
         """ bo.exe: the same sources as CMakeLists.txt; -static: only the system DLLs are needed """
         sources = ["src/main.cpp"]
@@ -208,11 +225,13 @@ class CommandBuild:
                 elif os.path.isdir(_file):
                     src_dirs.append(_file)
         sources.append("src/third_party/md5/md5.cpp")
+        sqlite_object = self.__compile_sqlite(root_dir, win_cxx)
         command = [win_cxx, "-std=c++17", "-O2", "-DNDEBUG", "-static", "-pthread"]
         command.append('-DWSJCPP_APP_VERSION="' + self.__config.get_version() + '"')
-        command += ["-I", "src", "-I", "src/include"] + sources
+        command += ["-I", "src", "-I", "src/include", "-I", "src/third_party/sqlite3/src"] + sources
         if win_res:
             command.append(win_res)
+        command.append(sqlite_object)
         command += ["-o", "bo.exe", "-lws2_32"]
         code = subprocess.call(command, cwd=root_dir)
         if code != 0:

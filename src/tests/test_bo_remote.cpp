@@ -13,6 +13,8 @@
 //   - CLI from a subdirectory and without an initialized directory
 //   - 'bo diff': what 'bo sync' would do now, without the server
 //   - 'bo remote ls' against the server
+//   - the cache of the files of the server: the files received, changed, deleted and the ones
+//     read from the disk
 //   - the server does not leave a 'test' file in its working directory
 //
 // The exit code is 0 when every check passed.
@@ -25,6 +27,7 @@
 #include "bo_global.h"
 #include "bo_test_protocol.h"
 #include "bo_test_utils.h"
+#include "bo/server/bo_server_cache_files.h"
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -524,6 +527,79 @@ void testRemoteLs(const std::string &workdir, const std::string &targetDir) {
         "'bo remote ls' of a missing directory: exit code 1 with the reason");
 }
 
+// ---------------------------------------------------------------------
+// the cache of the files of the server: what it keeps about the files it has
+
+// Waits until the file is in the cache: the server reads the files of a target directory
+// that it sees the first time from the disk aside from the connection
+bool cacheWaitsFor(BoServerCacheFiles &cache, const std::string &targetDir, const std::string &path, CachedFile &file) {
+  for (int i = 0; i < 50; i++) {
+    if (cache.find(targetDir, path, file)) {
+      return true;
+    }
+    sleepSeconds(0.1);
+  }
+  return false;
+}
+
+void testServerCacheFiles(
+    const std::string &workdir, const std::string &targetDir, const std::string &serverCwd, const std::string &boHome
+) {
+  BoServerCacheFiles cache;
+  std::string error;
+  if (!cache.open(pathJoin(serverCwd, "bo-server-cache-files.db"), error)) {
+    check(false, "the cache of the files of the server is opened by the test: " + error);
+    return;
+  }
+  std::vector<std::string> clientKeys;
+  Tls::publicKeyHashesFromFile(pathJoin(boHome, "id.pub"), clientKeys, error);
+  std::string client = clientKeys.empty() ? "" : clientKeys[0];
+  std::vector<std::string> dirs;
+  bool oneTarget = cache.targets(dirs) && dirs == std::vector<std::string>{targetDir};
+  check(oneTarget, "the cache knows one target directory, the one of this server (as it was given)");
+  if (!oneTarget) {
+    return;
+  }
+  // everything that was synchronized: its md5, size, time and the machine that sent it
+  std::map<std::string, std::string> local = listFiles(workdir);
+  std::vector<CachedFile> cached;
+  cache.list(targetDir, cached);
+  std::map<std::string, CachedFile> byPath;
+  for (const CachedFile &item : cached) {
+    byPath[item.path] = item;
+  }
+  std::string bad;
+  for (const auto &item : local) {
+    long long size = 0;
+    auto found = byPath.find(item.first);
+    bool ok = found != byPath.end() && fileSize(pathJoin(workdir, item.first), size) &&
+              found->second.md5 == item.second && found->second.size == size && found->second.client == client &&
+              found->second.updatedAt.size() == 19;
+    if (!ok) {
+      bad = item.first;
+      break;
+    }
+  }
+  check(bad.empty(), "the cache of the files of the server has every synchronized file with its md5, size, the time" +
+                         (bad.empty() ? "" : " (" + bad + ")"));
+  // the file that was on the server before the first connection: read from the disk
+  CachedFile file;
+  bool found = cacheWaitsFor(cache, targetDir, "made/on/the/server.txt", file);
+  check(found && file.md5 == md5_by_string("not from bo\n") && file.client.empty(),
+        "a file that was on the disk before the first connection is read by the scan, without a client");
+  check(cached.size() == local.size() + 1, "the cache has nothing but the files of the directory");
+  // a changed file and a deleted one
+  std::string before = byPath.count("hello.txt") != 0 ? byPath["hello.txt"].updatedAt : "";
+  sleepSeconds(1.1);
+  writeFile(pathJoin(workdir, "hello.txt"), "hello v5\n");
+  removeFile(pathJoin(workdir, "difftest/other.txt"));
+  RunResult result = runBo({"sync"}, workdir);
+  bool changed = cache.find(targetDir, "hello.txt", file) && file.md5 == md5_by_string("hello v5\n") &&
+                 file.updatedAt > before && file.client == client;
+  check(result.exitCode == 0 && changed, "a changed file: its new md5 and a later time in the cache");
+  check(!cache.find(targetDir, "difftest/other.txt", file), "a deleted file is not in the cache any more");
+}
+
 } // namespace
 
 } // namespace test
@@ -546,6 +622,7 @@ int main() {
   setEnvVar("BO_HOME", boHome);
   writeTestConfig(workdir, targetDir, boHome);
   writeFile(pathJoin(workdir, "hello.txt"), "hello world\n");
+  writeFile(pathJoin(targetDir, "made/on/the/server.txt"), "not from bo\n"); // older than the server's cache
 
   TestServer server;
   std::string error;
@@ -573,6 +650,7 @@ int main() {
       testCliNotInitialized(tmp);
       testDiff(workdir, targetDir);
       testRemoteLs(workdir, targetDir);
+      testServerCacheFiles(workdir, targetDir, serverCwd, boHome);
       check(!exists(pathJoin(serverCwd, "test")), "server does not leave a 'test' file in its working directory");
     }
     server.stop();

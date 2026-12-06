@@ -72,9 +72,10 @@ Build:
 
 ```sh
 $ (cd src && x86_64-w64-mingw32-windres -i bo-win.rc -O coff -o ../bo-manifest.res)
+$ x86_64-w64-mingw32-gcc -O2 -c src/third_party/sqlite3/src/sqlite3.c -o sqlite3.o
 $ x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -pthread -I src -I src/include \
-    src/main.cpp src/bo/utils/*.cpp src/bo/server/*.cpp src/bo/*.cpp \
-    src/third_party/md5/md5.cpp bo-manifest.res -o bo.exe -lws2_32
+    -I src/third_party/sqlite3/src src/main.cpp src/bo/utils/*.cpp src/bo/server/*.cpp src/bo/*.cpp \
+    src/third_party/md5/md5.cpp bo-manifest.res sqlite3.o -o bo.exe -lws2_32
 ```
 
 `windres` is run from `src/`: the resource script names the manifest without a directory,
@@ -264,6 +265,12 @@ the directory when the server moves. To use a private key of your own instead, p
 `.crt`) and the public key (`server-key-public`, by default taken from the certificate) are
 made from the key when they are missing — and have to belong to it when they exist,
 otherwise the server does not start.
+
+The server keeps the cache of its files in `bo-server-cache-files.db` in this directory:
+every file of every target directory with its md5, size, the time of the last update and
+the machine that sent it. The synchronizations fill it in; the files that are on the disk
+in a target directory when the server sees it the first time are read into it once, aside
+from the connections. The server does not start without the database (exit code 32).
 
 Without `bo-server.yml` the server does not start. The default settings are the safe ones:
 TLS with the certificate of the machine, and nobody may connect until the keys are added.

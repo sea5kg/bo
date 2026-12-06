@@ -30,11 +30,15 @@ add_executable(test_bo_protocol
     ${BO_TEST_BO_SOURCES}
 )
 add_executable(test_bo_sync test_bo_sync.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
-add_executable(test_bo_remote test_bo_remote.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
+# the cache of the files of the server is an SQLite database: the tests of it and of the
+# server look into the base with the class itself
+set(BO_TEST_CACHE_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/../bo/server/bo_server_cache_files.cpp")
+add_executable(test_bo_remote test_bo_remote.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES} ${BO_TEST_CACHE_SOURCES})
 add_executable(test_bo_tls test_bo_tls.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
-# the test of the settings uses the configuration of the server itself
+# the test of the settings uses the configuration of the server itself and its cache of the
+# files (that one is an SQLite database)
 add_executable(test_bo_server test_bo_server.cpp "${CMAKE_CURRENT_SOURCE_DIR}/../bo/server/bo_server_config.cpp"
-    ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES}
+    ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES} ${BO_TEST_CACHE_SOURCES}
 )
 
 foreach(BO_TEST_TARGET test_bo_protocol test_bo_sync test_bo_remote test_bo_tls test_bo_server)
@@ -55,4 +59,10 @@ foreach(BO_TEST_TARGET test_bo_protocol test_bo_sync test_bo_remote test_bo_tls 
     set_tests_properties(${BO_TEST_TARGET} PROPERTIES
         ENVIRONMENT "BO_TEST_CLIENT=$<TARGET_FILE:bo>;BO_TEST_SERVER=$<TARGET_FILE:bo>"
     )
+endforeach()
+
+# the base of the cache of the files
+foreach(BO_TEST_TARGET test_bo_server test_bo_remote)
+    target_include_directories(${BO_TEST_TARGET} PRIVATE "${PROJECT_SOURCE_DIR}/src/third_party/sqlite3/src")
+    target_link_libraries(${BO_TEST_TARGET} sqlite3-static ${CMAKE_DL_LIBS})
 endforeach()
