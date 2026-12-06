@@ -1,12 +1,12 @@
 # bo
 
-[![bo Verison](https://img.shields.io/badge/bo-v0.2.0-yellow.svg)](https://github.com/sea5kg/bo) [![bo ProgrammingLanguage](https://img.shields.io/badge/ProgrammingLanguage-c++-yellow.svg)](https://github.com/sea5kg/bo) [![Github Stars](https://img.shields.io/github/stars/sea5kg/bo.svg?label=github%20%E2%98%85)](https://github.com/sea5kg/bo/) [![Github Stars](https://img.shields.io/github/contributors/sea5kg/bo.svg)](https://github.com/sea5kg/bo/) [![Github Forks](https://img.shields.io/github/forks/sea5kg/bo.svg?label=github%20forks)](https://github.com/sea5kg/bo/)
+[![bo Verison](https://img.shields.io/badge/bo-v0.2.1-yellow.svg)](https://github.com/sea5kg/bo) [![bo ProgrammingLanguage](https://img.shields.io/badge/ProgrammingLanguage-c++-yellow.svg)](https://github.com/sea5kg/bo) [![Github Stars](https://img.shields.io/github/stars/sea5kg/bo.svg?label=github%20%E2%98%85)](https://github.com/sea5kg/bo/) [![Github Stars](https://img.shields.io/github/contributors/sea5kg/bo.svg)](https://github.com/sea5kg/bo/) [![Github Forks](https://img.shields.io/github/forks/sea5kg/bo.svg?label=github%20forks)](https://github.com/sea5kg/bo/)
 
 Utility for sync files (like rsync) and run build on remote server (or Virtual Machine in local network)
 
 ```
 $ bo help
-Welcome to bo (v0.2.0)!
+Welcome to bo (v0.2.1)!
 Utility for sync files (like rsync) and run build on remote server (or Virtual Machine in local network)
 
 Usage:
@@ -103,7 +103,7 @@ and packs everything into `bo-win-<version>.zip` in the root of the repository. 
 cross compiler the build is skipped with a hint:
 
 ```text
-bo-win-v0.2.0.zip
+bo-win-v0.2.1.zip
   bo.exe                   needs only the system DLLs of windows
   libssl-3-x64.dll         OpenSSL, needed for TLS only: keep them next to bo.exe
   libcrypto-3-x64.dll
@@ -170,7 +170,7 @@ creates the default one, see "Run bo server" below):
 | `server-key-private` | a private key of the server of your own instead of `server.key` next to the settings, see "Run bo server" |
 | `server-key-public` | where the public key of that key goes (optional) |
 
-`require_tls` of the settings before v0.2.0 is ignored (with a warning): TLS is always used
+`require_tls` of the settings before v0.2.1 is ignored (with a warning): TLS is always used
 now.
 
 ### Mutual authentication by public keys (like authorized_keys in ssh)
@@ -205,7 +205,7 @@ installed; on Windows put `libssl-3-x64.dll` and `libcrypto-3-x64.dll` (or `libs
 and `libcrypto-3.dll`) next to `bo.exe`. OpenSSL 1.1 is not supported. Without the library
 the server does not start (exit code 31) and the client does not connect (exit code 12).
 `tls: off` in the client config is ignored with a warning. A client and a server of different
-versions do not understand each other: before v0.2.0 the connection began in the open.
+versions do not understand each other: before v0.2.1 the connection began in the open.
 
 ## How to use
 
@@ -330,7 +330,7 @@ On host machine init new target for directory:
 ```
 $ cd your-project.git
 $ bo config init
-Welcome to bo (v0.2.0)!
+Welcome to bo (v0.2.1)!
 Utility for sync files (like rsync) and run build on remote server (or Virtual Machine in local network)
 
 Server: 192.168.5.30

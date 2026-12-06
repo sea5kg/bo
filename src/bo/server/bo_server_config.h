@@ -1,6 +1,6 @@
 /**********************************************************************************
  *
- * bo v0.2.0
+ * bo v0.2.1
  *
  * ______
  * ___  /_______    ____________  _______________
@@ -59,7 +59,7 @@ struct ServerInitResult {
   bool settingsCreated = false;      // bo-server.yml was made; an existing one is kept
   bool clientsDirCreated = false;    // the directory 'clients' was made
   std::vector<std::string> keysMade; // the files of the keys of the server that were made
-  // not empty when id.key of the first v0.2.0 builds has to be renamed (oldKeysNote)
+  // not empty when id.key of the first v0.2.1 builds has to be renamed (oldKeysNote)
   std::string note;
 };
 
@@ -122,7 +122,7 @@ public:
   // the private key of the settings (that key has to exist). Returns false with the error
   bool ensureKeys(std::string &error);
 
-  // Not empty when the config directory has id.key of the first v0.2.0 builds and no
+  // Not empty when the config directory has id.key of the first v0.2.1 builds and no
   // server.key: the server does not use id.key any more and will make a new key, so the old
   // one has to be renamed by hand (the text says how)
   std::string oldKeysNote() const;

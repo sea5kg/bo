@@ -1,6 +1,6 @@
 /**********************************************************************************
  *
- * bo v0.2.0
+ * bo v0.2.1
  *
  * ______
  * ___  /_______    ____________  _______________
@@ -201,7 +201,7 @@ void BoClientSocketProtocol::establishTls(const ServerConfig &server) {
     fatal(
       12,
       error + " (the server only accepts a machine whose key is in the keys of the server: is the public key of this "
-              "machine, 'bo config pubkey', there? A server of bo before v0.2.0 speaks the old protocol with "
+              "machine, 'bo config pubkey', there? A server of bo before v0.2.1 speaks the old protocol with "
               "STARTTLS and has to be updated together with the client)"
     );
   }

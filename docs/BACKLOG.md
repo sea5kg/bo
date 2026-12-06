@@ -1,7 +1,7 @@
 # Backlog
 
 
-## [v0.2.0]
+## [v0.2.1]
 
 - Restrict paths on server (allowed-dirs)
 - split unit-tests and smoke-tests
@@ -12,11 +12,14 @@
 - Add new command to client 'bo sync back <file|dir|all>'
 - If the target host is linux: transfer the rights of a file (the mode) too
 
-## Next Releases
+
+## [v0.3.0]
 
 - Redesign protocol to binary.
+
+## Next Releases
+
 - Prepare for ppa
-- On server side make a caches with last updates.
 - Redesign from bo_yaml to wsjcpp-yaml (need fix)
 - Upload to several threads
 - Add new commands ls, rm, sync
