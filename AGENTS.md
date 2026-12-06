@@ -11,6 +11,8 @@ Guidance for AI coding agents working in this repository.
 - After a task is completed: commit and push to `origin dev` (explicitly allowed by the maintainer).
 - Before starting a new task and before pushing: `git fetch origin`; if the remote moved,
   `git rebase origin/dev`. Never force-push.
+- The maintainer pushes commits from another checkout while you work, so expect the
+  remote to be ahead and re-check files before editing them.
 - Keep `docs/PROBLEM.md` in sync: remove an item once it is fixed.
 
 ## Language
