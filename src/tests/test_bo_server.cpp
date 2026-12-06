@@ -8,9 +8,8 @@
 //   - the keys decide who may connect (the connection is TLS, the client has to be one of
 //     the machines); 'require_tls' of the old settings is ignored with a warning
 //   - the keys of the server itself: server.key, server.crt, server.pub in its directory (made
-//     when missing; id.key of the first v0.2.1 builds is not used — a warning tells how to keep
-//     it), 'server-key-private' (the certificate and the public key are made from the key),
-//     'server-key-public'
+//     when missing), 'server-key-private' (the certificate and the public key are made from
+//     the key), 'server-key-public'
 //   - the cache of the files of the server (BoServerCacheFiles): the files received, deleted,
 //     read from the disk by the scan, kept in the file, written from several threads
 //   - an invalid file: the server does not start and says what is wrong
@@ -57,15 +56,6 @@ RunResult serverExitsAtOnce(const std::string &dir, const std::vector<std::strin
 bool hasServerKeys(const std::string &dir) {
   return isFile(pathJoin(dir, "server.key")) && isFile(pathJoin(dir, "server.crt")) &&
          isFile(pathJoin(dir, "server.pub"));
-}
-
-// renames the files of the keys of the server: <prefix>key, <prefix>crt, <prefix>pub — for
-// example "server." into "id."
-void renameServerKeys(const std::string &dir, const std::string &from, const std::string &to) {
-  std::string error;
-  for (const char *ext : {"key", "crt", "pub"}) {
-    replaceFile(pathJoin(dir, from + ext), pathJoin(dir, to + ext), error);
-  }
 }
 
 // the last lines of the output of the server, one string; a windows server prints the
@@ -228,36 +218,6 @@ void testInitServerKey() {
   check(result.exitCode == 24 && contains(result.output, "The private key of the server is not found") &&
             !isFile(pathJoin(keysDir, "id.crt")),
         "'bo server init' with a 'server-key-private' that is not there: exit code 24, no key is made");
-}
-
-// ---------------------------------------------------------------------
-// id.key of the first v0.2.1 builds in the config directory
-
-void testOldIdentity() {
-  std::string dir = scenarioDir("old_identity");
-  runBo({"server", "init"}, dir);
-  std::string publicKey;
-  readFile(testIdentity().pubPath, publicKey);
-  writeFile(pathJoin(pathJoin(dir, "clients"), "test-machine.pub"), publicKey); // the raw client may connect
-  renameServerKeys(dir, "server.", "id.");
-  RunResult init = runBo({"server", "init"}, dir);
-  check(init.exitCode == 24 && contains(init.output, "WARNING") && contains(init.output, "rename id.key") &&
-            hasServerKeys(dir),
-        "'bo server init' with id.key of the old build in the directory: a new key is made, the warning says how to"
-        " keep the old one");
-  // the server tells it in its log and works with the new key
-  for (const char *ext : {"key", "crt", "pub"}) {
-    removeFile(pathJoin(dir, std::string("server.") + ext));
-  }
-  TestServer server;
-  if (checkStarted(server, dir, "the server starts with id.key of the old build in its directory")) {
-    std::string output = joinedTail(server);
-    check(contains(output, "WARNING") && contains(output, "rename id.key") && hasServerKeys(dir),
-          "the log of the server says that id.key is not used any more and a new key is made");
-    RawClient client;
-    check(client.tlsEstablished && startsWith(client.welcome, "Welcome to bo server"),
-          "the server works with the new key");
-  }
 }
 
 // ---------------------------------------------------------------------
@@ -774,7 +734,6 @@ int main() {
   testInitExisting();
   testInitOtherDir();
   testInitServerKey();
-  testOldIdentity();
   testCacheFiles();
   testDefaultSettings();
   testPort();

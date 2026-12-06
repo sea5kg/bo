@@ -259,17 +259,6 @@ bool BoServerConfig::ensureKeys(std::string &error) {
   return ok && Tls::ensureCertificate(keys.keyPath, keys.certPath, error);
 }
 
-std::string BoServerConfig::oldKeysNote() const {
-  ServerKeys keys = this->keys();
-  Identity old = Identity::inDirectory(m_configDir);
-  if (!m_privateKeyPath.empty() || isFile(keys.keyPath) || !isFile(old.keyPath)) {
-    return "";
-  }
-  return "WARNING: " + old.keyPath + " is the key of the server of the first v0.2.1 builds, it is not used any "
-         "more: a new key is made (server.key, server.crt, server.pub). To keep the old one, stop the server, "
-         "remove the made files and rename id.key, id.crt, id.pub to server.key, server.crt, server.pub";
-}
-
 // ---------------------------------------------------------------------
 // 'bo server init'
 
@@ -298,7 +287,6 @@ bool BoServerConfig::init(ServerInitResult &result, std::string &error) {
   }
   // what is made is known by the files that were not there before
   ServerKeys keys = this->keys();
-  result.note = oldKeysNote();
   std::vector<std::string> files = {keys.keyPath, keys.certPath, keys.pubPath};
   std::vector<bool> before;
   for (const std::string &file : files) {

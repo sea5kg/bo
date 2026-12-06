@@ -59,8 +59,6 @@ struct ServerInitResult {
   bool settingsCreated = false;      // bo-server.yml was made; an existing one is kept
   bool clientsDirCreated = false;    // the directory 'clients' was made
   std::vector<std::string> keysMade; // the files of the keys of the server that were made
-  // not empty when id.key of the first v0.2.1 builds has to be renamed (oldKeysNote)
-  std::string note;
 };
 
 // The configuration of the server: the directory with bo-server.yml, the settings of that
@@ -79,8 +77,7 @@ public:
   // Makes the directory of the server complete: bo-server.yml (an existing one is kept, then
   // result.settingsCreated is false), the directory 'clients' with the keys of the machines,
   // and the keys of the server; the settings are read into this object. Returns false with
-  // the error when something can not be made. The message of oldKeysNote() — taken before the
-  // keys were made — is in result.note
+  // the error when something can not be made
   bool init(ServerInitResult &result, std::string &error);
 
   // ---- the settings
@@ -121,11 +118,6 @@ public:
   // server.pub in the config directory (a new key), or the certificate and the public key of
   // the private key of the settings (that key has to exist). Returns false with the error
   bool ensureKeys(std::string &error);
-
-  // Not empty when the config directory has id.key of the first v0.2.1 builds and no
-  // server.key: the server does not use id.key any more and will make a new key, so the old
-  // one has to be renamed by hand (the text says how)
-  std::string oldKeysNote() const;
 
 private:
   std::string m_configDir;

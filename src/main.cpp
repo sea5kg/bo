@@ -352,9 +352,6 @@ int runServerCommand(const ArgsParser &args) {
       }
       std::cout << "\n";
     }
-    if (!init.note.empty()) {
-      std::cout << init.note << "\n";
-    }
     return init.settingsCreated ? 0 : 24; // an existing bo-server.yml: kept, told above
   }
   std::string where = configDir.empty() ? "the current directory" : configDir;
