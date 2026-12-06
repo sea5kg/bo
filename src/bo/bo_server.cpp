@@ -836,10 +836,6 @@ ServerSecurity BoServer::initSecurity() {
     fatal(31, "TLS is required, but it is not available: " + error);
   }
   ServerKeys keys = m_config.keys();
-  std::string note = m_config.oldKeysNote();
-  if (!note.empty()) {
-    log(note);
-  }
   if (!m_config.ensureKeys(error)) {
     fatal(31, "The keys of the server: " + error);
   }
