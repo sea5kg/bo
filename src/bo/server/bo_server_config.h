@@ -102,6 +102,24 @@ public:
     return m_clients;
   }
 
+  // 'allowed-dirs': the directories the clients may work in — the target directory of a
+  // client (TARGET_DIR) has to be one of them or inside one of them: only there the files
+  // are updated and the remote commands run. A relative path is relative to the config
+  // directory. listed: the key is in the file — an empty list lets nobody work anywhere;
+  // without the key any directory of the server is allowed
+  const std::vector<std::string> &allowedDirs() const {
+    return m_allowedDirs;
+  }
+
+  bool allowedDirsListed() const {
+    return m_allowedDirsListed;
+  }
+
+  // May a client work in the directory (its TARGET_DIR)? Without 'allowed-dirs': always.
+  // The paths are compared as they are on the disk — absolute, with the symbolic links
+  // resolved — so neither '..' nor a link to a directory outside the allowed ones helps
+  bool isDirAllowed(const std::string &dir) const;
+
   // The public keys of the machines that may connect: the sha-256 of every key found in the
   // 'clients' directories (an entry of the list that is a file is read as one keys file).
   // missing: how many entries are neither a directory nor a file. The directories are read
@@ -126,6 +144,8 @@ private:
   std::vector<std::string> m_clients;
   std::string m_privateKeyPath; // 'server-key-private': "" — server.key in the config directory
   std::string m_publicKeyPath;  // 'server-key-public': "" — the certificate, or server.pub in the directory
+  std::vector<std::string> m_allowedDirs; // 'allowed-dirs': absolute paths
+  bool m_allowedDirsListed = false;       // the key is in the file
 };
 
 } // namespace bo

@@ -2,6 +2,10 @@
 
 ## [v0.2.1] - (2026 ?? ??)
 
+- `allowed-dirs` of `bo-server.yml`: the list of the directories the clients may work in —
+  the target directory of a client has to be one of them or inside one of them (by the real
+  path: `..` and symbolic links do not lead out of them). Without the key any directory is
+  allowed; a client outside the list exits with code 13
 
 ## [v0.2.0] - (2026 Dec 06)
 

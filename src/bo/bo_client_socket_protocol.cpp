@@ -341,6 +341,14 @@ void BoClientSocketProtocol::sendParam(const std::string &name, const std::strin
     if (reply.find("public key of this client is not in") != std::string::npos) {
       explainRefusedKey();
     }
+    if (reply.find("not in allowed-dirs") != std::string::npos) {
+      fatal(
+          13,
+          "The server refused the target directory " + trim(value) + ": it is not in 'allowed-dirs' of bo-server.yml "
+          "on the server.\n  The administrator of the server has to add the directory (or the directory it is in) "
+          "to the list"
+      );
+    }
     fatal(557, "Expected [ACCEPTED] but got [" + reply + "]");
   }
 }

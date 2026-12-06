@@ -122,6 +122,18 @@ constexpr int HANDSHAKE_TIMEOUT = 30;
 constexpr int THREAD_START_SECONDS = 5;
 constexpr int THREAD_START_RESTARTS = 3;
 
+// what the log says about the directories the clients may work in
+std::string allowedDirsSummary(const BoServerConfig &config) {
+  if (!config.allowedDirsListed()) {
+    return "Allowed directories: any (allowed-dirs is not set in bo-server.yml): a client may name any directory "
+           "of this server";
+  }
+  if (config.allowedDirs().empty()) {
+    return "Allowed directories: none (allowed-dirs is empty): every client is refused";
+  }
+  return "Allowed directories (allowed-dirs): " + joinPaths(config.allowedDirs());
+}
+
 // what the log says about the machines that may connect
 std::string clientsSummary(const BoServerConfig &config) {
   const std::vector<std::string> &clients = config.clients();
@@ -377,6 +389,15 @@ private:
   }
 
   bool onTargetDir(const std::string &value) {
+    if (!m_security.config.isDirAllowed(value)) {
+      // 'allowed-dirs' of the settings: the client may not work in this directory
+      log(
+        "Rejected " + m_peer + ": the target directory " + value + " is not allowed (allowed-dirs of bo-server.yml: " +
+            joinPaths(m_security.config.allowedDirs()) + ")"
+      );
+      reply("FAILED the target directory is not in allowed-dirs of the server");
+      return false; // the connection is closed
+    }
     m_targetDir = value;
     m_hasTargetDir = true;
     if (!reply("ACCEPTED " + value)) {
@@ -414,6 +435,14 @@ private:
     if (!m_security.cacheFiles->updated(m_targetDir, path, md5, size, m_clientKey, error)) {
       log("The cache of the files: " + error);
     }
+  }
+
+  // The file the client wants to write or delete has to be inside the allowed directories
+  // ('allowed-dirs') — by its real path: a symbolic link inside the target directory may
+  // lead out of them, and then the target directory itself being allowed does not help
+  bool pathAllowed(const std::string &fullPath) {
+    std::string parent = parentPath(fullPath);
+    return m_security.config.isDirAllowed(parent.empty() ? "." : parent);
   }
 
   void forgetFile(const std::string &path) {
@@ -616,7 +645,23 @@ private:
       if (!safeJoin(m_targetDir, path, full, error)) {
         throw HandlerError(error);
       }
-      if (requiredSync == "DELETE") {
+      if (!pathAllowed(full)) {
+        if (requiredSync == "DELETE") {
+          log("Rejected " + m_peer + ": " + path + " leads outside allowed-dirs of the settings, it is not deleted");
+          return reply("FAILED the path leads outside allowed-dirs of the server") && false;
+        }
+        // The file is not written: its bytes are read and thrown away, the client gets the
+        // reason (SKIPPED) and goes on with the other files
+        long long size = 0;
+        if (info.find("size") != nullptr) {
+          info.find("size")->toLongLong(size);
+        }
+        if (!reply("ACTION_SEND_ME_FILE " + path)) {
+          return false;
+        }
+        discardData(size);
+        skipFile(path, "the path leads outside allowed-dirs of the server");
+      } else if (requiredSync == "DELETE") {
         if (isFile(full)) {
           std::error_code ec;
           fs::remove(full, ec);
@@ -858,6 +903,7 @@ ServerSecurity BoServer::initSecurity() {
   );
   log("TLS is required: every client has to show the certificate of its key");
   log(clientsSummary(m_config));
+  log(allowedDirsSummary(m_config));
   return security;
 }
 
