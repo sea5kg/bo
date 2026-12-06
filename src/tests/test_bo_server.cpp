@@ -8,7 +8,7 @@
 //   - the keys decide who may connect (the connection is TLS, the client has to be one of
 //     the machines); 'require_tls' of the old settings is ignored with a warning
 //   - the keys of the server itself: server.key, server.crt, server.pub in its directory (made
-//     when missing; id.key of the first v0.2.0 builds is not used — a warning tells how to keep
+//     when missing; id.key of the first v0.2.1 builds is not used — a warning tells how to keep
 //     it), 'server-key-private' (the certificate and the public key are made from the key),
 //     'server-key-public'
 //   - the cache of the files of the server (BoServerCacheFiles): the files received, deleted,
@@ -231,7 +231,7 @@ void testInitServerKey() {
 }
 
 // ---------------------------------------------------------------------
-// id.key of the first v0.2.0 builds in the config directory
+// id.key of the first v0.2.1 builds in the config directory
 
 void testOldIdentity() {
   std::string dir = scenarioDir("old_identity");
@@ -633,7 +633,7 @@ void testServerKeys() {
 // BO_REQUIRE_TLS over require_tls
 
 void testOldRequireTls() {
-  // 'require_tls' of the settings before v0.2.0 is no mistake: TLS is always used now
+  // 'require_tls' of the settings before v0.2.1 is no mistake: TLS is always used now
   std::string dir = scenarioDir("old_require_tls");
   makeDirs(dir);
   writeFile(pathJoin(dir, "bo-server.yml"), "port: " + std::to_string(SERVER_PORT) + "\nrequire_tls: false\n");

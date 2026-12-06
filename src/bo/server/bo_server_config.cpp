@@ -1,6 +1,6 @@
 /**********************************************************************************
  *
- * bo v0.2.0
+ * bo v0.2.1
  *
  * ______
  * ___  /_______    ____________  _______________
@@ -265,7 +265,7 @@ std::string BoServerConfig::oldKeysNote() const {
   if (!m_privateKeyPath.empty() || isFile(keys.keyPath) || !isFile(old.keyPath)) {
     return "";
   }
-  return "WARNING: " + old.keyPath + " is the key of the server of the first v0.2.0 builds, it is not used any "
+  return "WARNING: " + old.keyPath + " is the key of the server of the first v0.2.1 builds, it is not used any "
          "more: a new key is made (server.key, server.crt, server.pub). To keep the old one, stop the server, "
          "remove the made files and rename id.key, id.crt, id.pub to server.key, server.crt, server.pub";
 }

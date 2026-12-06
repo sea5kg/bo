@@ -1,6 +1,6 @@
 /**********************************************************************************
  *
- * bo v0.2.0
+ * bo v0.2.1
  *
  * ______
  * ___  /_______    ____________  _______________
@@ -40,7 +40,7 @@
 namespace bo {
 
 #ifndef WSJCPP_APP_VERSION
-#define WSJCPP_APP_VERSION "v0.2.0"
+#define WSJCPP_APP_VERSION "v0.2.1"
 #endif
 
 constexpr size_t SEND_BUFFER = 512;

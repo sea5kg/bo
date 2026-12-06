@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 ##################################################################################
 #
-# bo v0.2.0
+# bo v0.2.1
 #
 # ______
 # ___  /_______    ____________  _______________
@@ -158,7 +158,9 @@ class CommandCheck:
             _re = _rule['re']
             _files = self.__collect_files(_rule['files'])
             for _file in _files:
-                _lines = UtilsFiles.safe_read_file_no_empty(_file)
+                if "BACKLOG.md" in _file:
+                    continue  # skip check backlog
+                _lines = UtilsFiles.safe_read_file(_file)
                 _line_num = 0
                 for _line in _lines:
                     _line_num += 1
