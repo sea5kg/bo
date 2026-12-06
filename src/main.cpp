@@ -49,9 +49,9 @@
 #include <shellapi.h>
 #endif
 
-#include "bo/bo_client.h"
-#include "bo/bo_config.h"
-#include "bo/bo_diff.h"
+#include "bo/client/bo_client.h"
+#include "bo/client/bo_client_config.h"
+#include "bo/client/bo_client_diff.h"
 #include "bo/bo_server.h"
 #include "bo/server/bo_server_config.h"
 #include "bo/bo_win_service.h"

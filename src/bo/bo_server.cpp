@@ -843,18 +843,18 @@ private:
     ) {
       return false;
     }
-    Process process;
-    if (!process.start(launch, cwd, error)) {
+    auto proc = process::create();
+    if (!proc->start(launch, cwd, error)) {
       return reply("OUTPUT_FAILED " + error) && false;
     }
     bool connected = true;
     std::string line;
-    while (process.readLine(line)) {
+    while (proc->read_line(line)) {
       if (connected && !sendOutputLine(line)) {
         connected = false; // the client is gone: the process is killed below
       }
     }
-    int status = process.wait();
+    int status = proc->wait();
     log("Command finished in " + cwd + " with the status " + std::to_string(status));
     return connected && reply("OUTPUT_FINISHED " + std::to_string(status));
   }

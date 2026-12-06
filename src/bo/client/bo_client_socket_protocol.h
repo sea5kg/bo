@@ -40,8 +40,8 @@
 #include <string>
 #include <vector>
 
-#include "bo_config.h"
-#include "bo_socket.h"
+#include "bo_client_config.h"
+#include "bo/bo_socket.h"
 
 namespace bo {
 
