@@ -252,6 +252,7 @@ private:
   Socket m_socket;
   std::string m_peer;
   ServerSecurity m_security;
+  std::string m_clientKey; // sha-256 of the public key of the client ("" until it is accepted)
   std::string m_targetDir;
   std::string m_subDir;
   std::string m_cacheMd5;
@@ -351,6 +352,7 @@ private:
     bool shown = m_socket.peerPublicKeyHash(hash);
     bool loaded = m_security.config.readClientKeys(authorized, missing, error);
     if (shown && loaded && std::find(authorized.begin(), authorized.end(), hash) != authorized.end()) {
+      m_clientKey = hash;
       log("TLS established with " + m_peer + ", the client public key sha256 " + hash);
       return true;
     }
@@ -377,7 +379,48 @@ private:
   bool onTargetDir(const std::string &value) {
     m_targetDir = value;
     m_hasTargetDir = true;
-    return reply("ACCEPTED " + value);
+    if (!reply("ACCEPTED " + value)) {
+      return false;
+    }
+    // The files that are in the directory on the disk already are read into the cache of the
+    // files — once for a directory, and aside from this connection: reading the md5 of every
+    // file may take a while, the client must not wait for it
+    std::shared_ptr<BoServerCacheFiles> cacheFiles = m_security.cacheFiles;
+    std::string targetDir = value;
+    std::string peer = m_peer;
+    std::thread([cacheFiles, targetDir, peer]() {
+      std::string error;
+      auto started = std::chrono::steady_clock::now();
+      bool read = false;
+      if (!cacheFiles->scan(targetDir, read, error)) {
+        log("The cache of the files: " + error + " (" + peer + ")");
+        return;
+      }
+      std::vector<CachedFile> files;
+      if (read && cacheFiles->list(targetDir, files)) {
+        double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
+        log("The cache of the files: " + std::to_string(files.size()) + " file(s) of " + targetDir +
+            " were read from the disk (" + std::to_string(sec) + " sec)");
+      }
+    }).detach();
+    return true;
+  }
+
+  // The cache of the files of the server: the file that was received is remembered, the one
+  // that was deleted is forgotten. A failure is not a reason to break the synchronization:
+  // it is said in the log
+  void rememberFile(const std::string &path, const std::string &md5, long long size) {
+    std::string error;
+    if (!m_security.cacheFiles->updated(m_targetDir, path, md5, size, m_clientKey, error)) {
+      log("The cache of the files: " + error);
+    }
+  }
+
+  void forgetFile(const std::string &path) {
+    std::string error;
+    if (!m_security.cacheFiles->deleted(m_targetDir, path, error)) {
+      log("The cache of the files: " + error);
+    }
   }
 
   bool onSubDir(const std::string &value) {
@@ -450,8 +493,12 @@ private:
 
   // Receives size bytes, checks md5. The data is written to a temporary file that
   // is moved to finalPath only when the md5 is correct. Replies ACCEPTED or WRONG_MD5,
-  // or SKIPPED with the reason when the file could not be written on this server
-  FileResult receiveFile(const std::string &finalPath, const std::string &expectedMd5, long long size) {
+  // or SKIPPED with the reason when the file could not be written on this server.
+  // relPath: the file of a client — it goes into the cache of the files before ACCEPTED
+  // (so the client, having got ACCEPTED, knows that the server remembers the file);
+  // "" — the cache snapshot of the client
+  FileResult receiveFile(const std::string &finalPath, const std::string &expectedMd5, long long size,
+                         const std::string &relPath = "") {
     std::string dir = parentPath(finalPath);
     std::string error;
     std::string tmp;
@@ -511,6 +558,9 @@ private:
       removeFile(tmp);
       reply("WRONG_MD5");
       return FileResult::WrongMd5;
+    }
+    if (!relPath.empty()) {
+      rememberFile(relPath, expectedMd5, size);
     }
     reply("ACCEPTED");
     return FileResult::Accepted;
@@ -575,6 +625,7 @@ private:
           }
         }
         removeEmptyDirs(parentPath(full), m_targetDir);
+        forgetFile(path);
         log("Deleted " + path);
         if (!reply("ACTION_DELETED " + path)) {
           return false;
@@ -585,7 +636,7 @@ private:
         if (!reply("ACTION_SEND_ME_FILE " + path)) {
           return false;
         }
-        FileResult received = receiveFile(full, info.find("md5")->scalar, size);
+        FileResult received = receiveFile(full, info.find("md5")->scalar, size, path);
         if (received == FileResult::WrongMd5) {
           log("Failed to receive " + path + ", close connection " + m_peer);
           return false;
@@ -817,8 +868,25 @@ ServerSecurity BoServer::initSecurity() {
 BoServer::BoServer(const std::string &host, const BoServerConfig &config) : m_host(host), m_config(config) {
 }
 
+// Opens the cache of the files next to the settings; the server does not start without it
+std::shared_ptr<BoServerCacheFiles> BoServer::openCacheFiles() {
+  std::string cachePath = (fs::u8path(m_config.configDir()) / "bo-server-cache-files.db").u8string();
+  std::string error;
+  if (!m_cacheFiles->open(cachePath, error)) {
+    fatal(32, "The cache of the files of the server could not be opened (" + cachePath + "): " + error);
+  }
+  int files = 0;
+  int targets = 0;
+  if (m_cacheFiles->count(files, targets)) {
+    std::string targetsText = std::to_string(targets) + (targets == 1 ? " target directory" : " target directories");
+    log("The cache of the files: " + cachePath + " (" + std::to_string(files) + " file(s) of " + targetsText + ")");
+  }
+  return m_cacheFiles;
+}
+
 void BoServer::start() {
   ServerSecurity security = initSecurity();
+  security.cacheFiles = openCacheFiles();
   BoSocketHandle srv = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (srv == BO_INVALID_SOCKET) {
     fatal(20, "Socket creation failed");
@@ -892,6 +960,7 @@ void BoServer::start() {
   log("Stopped listening " + m_host + ":" + std::to_string(m_config.port()));
   listener.close(); // new connections are refused from now on
   finishConnections();
+  m_cacheFiles->close();
   log("Server stopped");
 }
 

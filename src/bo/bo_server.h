@@ -48,6 +48,7 @@
 
 #include "bo_global.h"
 #include "bo_tls.h"
+#include "bo/server/bo_server_cache_files.h"
 #include "bo/server/bo_server_config.h"
 
 namespace bo {
@@ -64,6 +65,9 @@ struct ServerSecurity {
   // The configuration of the server. The 'clients' directories of it are read on every
   // connection (readClientKeys), so keys can be added without a restart
   BoServerConfig config;
+
+  // The cache of the files of the server: every file received or deleted goes into it
+  std::shared_ptr<BoServerCacheFiles> cacheFiles;
 
   bool tlsAvailable() const {
     return tls != nullptr && tls->isValid();
@@ -93,6 +97,10 @@ public:
   // Calls fatal() when TLS is not available: without it the server can not work
   ServerSecurity initSecurity();
 
+  // Opens the cache of the files (bo-server-cache-files.db next to the settings); calls
+  // fatal() when it can not be done: the server does not work without the cache
+  std::shared_ptr<BoServerCacheFiles> openCacheFiles();
+
 private:
   // The connections being served: shared with the connection threads, so that a thread that
   // is still running when the server is gone does not touch the server
@@ -120,6 +128,8 @@ private:
 
   std::string m_host;
   BoServerConfig m_config;
+  // the cache of the files: opened in start(), shared with the connections
+  std::shared_ptr<BoServerCacheFiles> m_cacheFiles = std::make_shared<BoServerCacheFiles>();
   std::atomic<bool> m_stopping{false};
   std::shared_ptr<Connections> m_connections = std::make_shared<Connections>();
 };

@@ -7,12 +7,14 @@ socket, against it:
 ```text
 test_bo_protocol   the conformance test of the protocol (docs/PROTOCOL.md): 138 checks
 test_bo_sync       the end-to-end test of 'bo sync': the file trees have to match
-test_bo_remote     remote commands, error handling and the CLI, 'bo diff', 'bo remote ls': 53 checks
+test_bo_remote     remote commands, error handling and the CLI, 'bo diff', 'bo remote ls', the
+                   cache of the files of the server: 59 checks
 test_bo_tls        TLS, the keys of the machines, the fingerprint pinning and the trust question:
                    58 checks
 test_bo_server     the settings of the server (bo-server.yml, 'bo server init', --config-dir), the
                    clients directories and the keys of the server (server.key, server-key-private),
-                   the stop on SIGTERM, 'bo win-service' without the service manager: 81 checks
+                   the cache of the files (the base of the server), the stop on SIGTERM,
+                   'bo win-service' without the service manager: 102 checks
 ```
 
 ## Running

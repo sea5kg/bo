@@ -231,6 +231,11 @@ is not changed, the entry stays `UPDATE` in the cache of the client, the client 
 reason and goes on with the next `ACTION_REQUEST` — the file will be sent again by the next
 `bo sync`, which exits with code 7 when at least one file was skipped.
 
+The server remembers the file in the cache of its files (`bo-server-cache-files.db` next to
+its settings, see README.md) before it answers `ACCEPTED` — having got `ACCEPTED`, the client
+knows that the file is known to the server. A file deleted by an entry `DELETE` is forgotten
+from the cache.
+
 ### 4.4 Example of a session
 
 The second synchronization session: one file is deleted, two are changed or added. The
