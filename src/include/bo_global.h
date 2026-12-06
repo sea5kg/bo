@@ -39,10 +39,6 @@
 
 namespace bo {
 
-#ifndef WSJCPP_APP_VERSION
-#define WSJCPP_APP_VERSION "v0.2.1"
-#endif
-
 constexpr size_t SEND_BUFFER = 512;
 constexpr int DEFAULT_PORT = 4319;
 
