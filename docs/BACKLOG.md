@@ -3,7 +3,6 @@
 
 ## [v0.2.1]
 
-- Restrict paths on server (allowed-dirs)
 - split unit-tests and smoke-tests
 - Add new command to client 'bo ignore' - .bo-ignore (the syntax of .gitignore)
 - Add new command to client 'bo remote diff' (the local files against the server by md5)
