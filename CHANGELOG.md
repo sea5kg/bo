@@ -1,6 +1,9 @@
 # Changelog
 
-## [v0.2.0] - (2026 ?? ??)
+## [v0.2.1] - (2026 ?? ??)
+
+
+## [v0.2.0] - (2026 Dec 06)
 
 - TLS from the first byte: `STARTTLS` is removed, nothing goes in the open any more. Not
   compatible with v0.1.2 — update the client and the server together
