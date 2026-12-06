@@ -167,6 +167,7 @@ creates the default one, see "Run bo server" below):
 |---|---|
 | `port` | the port to listen on |
 | `clients` | the list of the directories with the public keys of the machines that may connect, see below |
+| `allowed-dirs` | the directories the clients may work in: the target directory of a client has to be one of them or inside one of them; without the key any directory is allowed, see "Run bo server" |
 | `server-key-private` | a private key of the server of your own instead of `server.key` next to the settings, see "Run bo server" |
 | `server-key-public` | where the public key of that key goes (optional) |
 
@@ -247,6 +248,15 @@ clients:
 # it too, the same path with .crt):
 # server-key-private: D:/bo/keys/server.key
 # server-key-public: D:/bo/keys/server.pub
+
+# The directories the clients may work in: the target directory of a client has to be one
+# of them or inside one of them — only there the files are updated and the remote commands
+# run. A relative path is relative to the directory of this file. Without 'allowed-dirs' a
+# client may name any directory of this server (the system directories too): better list
+# the directories of your projects. An empty list lets nobody work anywhere.
+# allowed-dirs:
+#   - C:/develop
+#   - D:/projects
 ```
 
 3. Put the public key of every client machine as a file into `clients` (`bo config pubkey`
@@ -271,6 +281,18 @@ every file of every target directory with its md5, size, the time of the last up
 the machine that sent it. The synchronizations fill it in; the files that are on the disk
 in a target directory when the server sees it the first time are read into it once, aside
 from the connections. The server does not start without the database (exit code 32).
+
+The directories the clients may work in are listed in `allowed-dirs`: the target directory
+of a client has to be one of them or inside one of them — only there the files are updated
+and the remote commands run. A relative path is relative to the directory of the settings.
+The real paths are compared, so neither `..` nor a symbolic link leads out of them: a file
+that a client sends through such a link is not written, and the client gets the reason
+(exit code 7). A client whose target directory is not allowed exits with code 13. Without
+`allowed-dirs` any directory of the server is allowed — the system directories too — so it
+is better to list the directories of the projects. An empty list lets nobody work anywhere.
+
+`allowed-dirs` is about the files. `bo remote run` runs the commands of a client in its
+target directory with the rights of the server: what a command does is not restricted.
 
 Without `bo-server.yml` the server does not start. The default settings are the safe ones:
 TLS with the certificate of the machine, and nobody may connect until the keys are added.

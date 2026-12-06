@@ -94,6 +94,47 @@ std::string certificatePathFor(const std::string &keyPath) {
   return cert.u8string();
 }
 
+// The path as the allowed directories are compared: absolute, with the symbolic links
+// resolved where the path exists already (weakly_canonical), '/' as the separator; on
+// windows the letters are not significant
+std::string canonicalPath(const std::string &path) {
+  std::error_code ec;
+  fs::path absolute = fs::absolute(fs::u8path(path), ec);
+  if (ec) {
+    absolute = fs::u8path(path);
+  }
+  std::error_code ec2;
+  fs::path canonical = fs::weakly_canonical(absolute, ec2);
+  fs::path result = ec2 ? absolute.lexically_normal() : canonical;
+  std::string key = result.generic_u8string();
+#ifdef _WIN32
+  key = toLower(key);
+#endif
+  return key;
+}
+
+// the same without a '/' at the end (the root of the filesystem keeps it)
+std::string dirKey(const std::string &path) {
+  std::string key = canonicalPath(path);
+  if (key.size() > 1 && key.back() == '/' && fs::u8path(key).has_relative_path()) {
+    key.pop_back();
+  }
+  return key;
+}
+
+// Is target the directory root itself or inside it?
+bool isInside(const std::string &target, const std::string &root) {
+  if (target == root) {
+    return true;
+  }
+  if (target.compare(0, root.size(), root) != 0 || target.size() <= root.size()) {
+    return false;
+  }
+  // the beginning of target is root: inside only when a component of the path ends there
+  // ("/opt/bo2" is not inside "/opt/bo")
+  return root.back() == '/' || target[root.size()] == '/';
+}
+
 const char *DEFAULT_SETTINGS_TEXT =
     "# bo-server.yml: the settings of 'bo server' and of the windows service\n"
     "\n"
@@ -112,7 +153,16 @@ const char *DEFAULT_SETTINGS_TEXT =
     "# (the public key is made from it when it is missing; the certificate for TLS is made from\n"
     "# it too, the same path with .crt):\n"
     "# server-key-private: D:/bo/keys/server.key\n"
-    "# server-key-public: D:/bo/keys/server.pub\n";
+    "# server-key-public: D:/bo/keys/server.pub\n"
+    "\n"
+    "# The directories the clients may work in: the target directory of a client has to be one\n"
+    "# of them or inside one of them — only there the files are updated and the remote commands\n"
+    "# run. A relative path is relative to the directory of this file. Without 'allowed-dirs' a\n"
+    "# client may name any directory of this server (the system directories too): better list\n"
+    "# the directories of your projects. An empty list lets nobody work anywhere.\n"
+    "# allowed-dirs:\n"
+    "#   - C:/develop\n"
+    "#   - D:/projects\n";
 
 } // namespace
 
@@ -130,6 +180,8 @@ bool BoServerConfig::load(std::string &error) {
     return false;
   }
   bool clientsListed = false; // 'clients' is in the file: an empty list means "nobody"
+  bool allowedDirsListed = false; // 'allowed-dirs' is in the file: an empty list means "nobody"
+  std::vector<std::string> allowedDirs;
   YamlValue root;
   std::string yamlError;
   if (!yamlParse(content, root, yamlError) || !root.isMap()) {
@@ -183,9 +235,30 @@ bool BoServerConfig::load(std::string &error) {
         error = "'clients' in " + m_configPath + " must be the list of the directories with the keys";
         return false;
       }
+    } else if (key == "allowed-dirs") {
+      allowedDirsListed = true;
+      if (value.isSequence()) {
+        for (const YamlValue &item : value.seq) {
+          if (!item.isScalar() || trim(item.scalar).empty()) {
+            error = "'allowed-dirs' in " + m_configPath + " has an empty path";
+            return false;
+          }
+          allowedDirs.push_back(absolutePath(m_configDir, trim(item.scalar)));
+        }
+      } else if (value.isScalar() && (trim(value.scalar).empty() || trim(value.scalar) == "[]")) {
+        // an empty list: nobody may work anywhere
+      } else if (value.isScalar()) {
+        // one directory without a list: the same as a list with one path
+        std::cout << "NOTE: 'allowed-dirs' in " << m_configPath << " is one directory; several go as a list:\n"
+                  << "      allowed-dirs:\n        - " << trim(value.scalar) << "\n        - D:/projects\n";
+        allowedDirs.push_back(absolutePath(m_configDir, trim(value.scalar)));
+      } else {
+        error = "'allowed-dirs' in " + m_configPath + " must be the list of the directories the clients may work in";
+        return false;
+      }
     } else {
       error = "Unknown key '" + key + "' in " + m_configPath +
-              " (allowed: port, clients, server-key-private, server-key-public)";
+              " (allowed: port, clients, server-key-private, server-key-public, allowed-dirs)";
       return false;
     }
   }
@@ -200,7 +273,22 @@ bool BoServerConfig::load(std::string &error) {
   m_clients = clients;
   m_privateKeyPath = privateKeyPath;
   m_publicKeyPath = publicKeyPath;
+  m_allowedDirs = allowedDirs;
+  m_allowedDirsListed = allowedDirsListed;
   return true;
+}
+
+bool BoServerConfig::isDirAllowed(const std::string &dir) const {
+  if (!m_allowedDirsListed) {
+    return true; // the key is not in the file: any directory is allowed
+  }
+  std::string target = dirKey(dir);
+  for (const std::string &allowed : m_allowedDirs) {
+    if (isInside(target, dirKey(allowed))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool BoServerConfig::readClientKeys(std::vector<std::string> &hashes, int &missing, std::string &error) const {

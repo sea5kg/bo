@@ -67,7 +67,7 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 | Direction | Message | Meaning |
 |---|---|---|
 | S→C | `Welcome to bo server (v0.2.1)\nTARGET_DIR?` | the welcome message, the first message after the TLS handshake (only when the key of the client is in the keys of the server — section 10); a trailing space at the end |
-| C→S | `TARGET_DIR <path>\n` | the root on the server where the files are copied |
+| C→S | `TARGET_DIR <path>\n` | the root on the server where the files are copied; it has to be inside one of `allowed-dirs` of the settings (section 10) |
 | C→S | `CACHE_MD5 <md5>\n` | md5 of the cache snapshot |
 | C→S | `CACHE_SIZE <n>\n` | the size of the cache snapshot in bytes |
 | C→S | `SEND_BUFFER_SIZE <n>\n` | the maximum size of a portion when receiving files, at least 1 |
@@ -441,6 +441,8 @@ Reaction of the server to errors:
 | Snapshot: md5 does not match | `WRONG_MD5`, closes the connection |
 | Snapshot: YAML not parsed, not a mapping, an entry without a mandatory field or with a different `required_sync` | sends `FAILED` after `ACCEPTED` and closes the connection |
 | The path of a snapshot entry leads outside `TARGET_DIR`: `..`, an absolute path | answers `FAILED` to `ACTION_REQUEST` and closes the connection |
+| `TARGET_DIR` is not inside one of `allowed-dirs` of the settings (section 10) | `FAILED the target directory is not in allowed-dirs of the server`, closes the connection |
+| A file of the snapshot leads outside `allowed-dirs`: a symbolic link inside `TARGET_DIR` | not written: `SKIPPED <reason>`; a deletion: `FAILED`, closes the connection |
 | File: md5 does not match | `WRONG_MD5`, closes the connection; the file on the server is not changed |
 | File: the directory or the temporary file could not be created, or the file could not be moved into place after 5 attempts (section 5) | `SKIPPED <reason>`, the connection stays open; the file on the server is not changed |
 | After `RUN_COMMAND` something other than `OUTPUT_REQUEST` was received | `FAILED`, closes the connection |
@@ -466,6 +468,7 @@ Reaction of the client `bo`:
   the server:` followed by a line `<path>: <reason>` for every such file and exits with code 7.
 - On an abnormal end the snapshot entries stay in the cache (`UPDATE` or `DELETE`) and will
   be sent again in the next session.
+- `TARGET_DIR` is not in `allowed-dirs` of the server: code 13 with the reason.
 - `bo remote run` exits with the exit code of the remote command, or with code 1 when the
   command could not be started.
 - `bo remote ls` exits with code 1 when the server refused the list (for example a server
@@ -519,12 +522,22 @@ does not start, `bo server init` creates the default one:
 |---|---|
 | `port` | the port to listen on (the default 4319) |
 | `clients` | the list of the directories with the public keys of the machines that may connect — see below; a relative path is relative to the directory of the settings. Without the key one directory is used: `clients` next to the settings |
+| `allowed-dirs` | the directories the clients may work in: `TARGET_DIR` has to be one of them or inside one of them — see below |
 | `server-key-private` | the private key of the server (PEM) in a file of your own instead of `server.key` — see below |
 | `server-key-public` | the public key of the server (PEM) — see below; goes only together with `server-key-private` |
 
 `require_tls` of the settings before v0.2.1 is accepted and ignored (with a warning): TLS
 is always used. `clients: <path>` without a list is the same as a list with one path (the
 server prints a note about it in the log).
+
+**The allowed directories** (`allowed-dirs`, a list; a relative path is relative to the
+directory of the settings): `TARGET_DIR` of a client has to be one of them or inside one of
+them, by the real path of the directory — otherwise the answer to `TARGET_DIR` is `FAILED the
+target directory is not in allowed-dirs of the server` and the connection is closed. The same
+holds for every file of a synchronization: a path that leads out of them (through a symbolic
+link inside `TARGET_DIR`) is not written — the file is `SKIPPED` with the reason — and not
+deleted (`FAILED`, the connection is closed). Without the key any directory is allowed; an
+empty list lets nobody work anywhere.
 
 **The keys of the server** are `server.key` (the private key), `server.crt` (the
 certificate) and `server.pub` (the public key) in the config directory, made by

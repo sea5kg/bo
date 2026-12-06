@@ -7,6 +7,8 @@
 //     settings: relative paths, several directories, one file per machine, a file in the list
 //   - the keys decide who may connect (the connection is TLS, the client has to be one of
 //     the machines); 'require_tls' of the old settings is ignored with a warning
+//   - 'allowed-dirs': the directories the clients may work in (inside them, relative, '..',
+//     a symbolic link, an empty list, mistakes), and what 'bo sync' gets outside them
 //   - the keys of the server itself: server.key, server.crt, server.pub in its directory (made
 //     when missing), 'server-key-private' (the certificate and the public key are made from
 //     the key), 'server-key-public'
@@ -21,10 +23,14 @@
 #include <chrono>
 #include <iostream>
 #include <thread>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 #include "bo/bo_server.h"
 #include "bo/server/bo_server_config.h"
 #include "bo/utils/bo_yaml.h"
+#include "bo_test_protocol.h"
 #include "bo_test_utils.h"
 
 namespace bo {
@@ -610,6 +616,194 @@ void testOldRequireTls() {
 }
 
 // ---------------------------------------------------------------------
+// allowed-dirs: the directories the clients may work in
+
+bool serverIsWindowsBinary(); // is defined below, with the test of the stop
+
+// the answer of the server to TARGET_DIR of a raw client: "ACCEPTED ..." or "FAILED ..."
+std::string targetDirAnswer(const std::string &targetDir) {
+  RawClient client;
+  if (!client.tlsEstablished) {
+    return "no TLS: " + client.welcome;
+  }
+  return client.cmd("TARGET_DIR", targetDir);
+}
+
+void testAllowedDirs() {
+  std::string dir = scenarioDir("allowed_dirs");
+  makeDirs(dir);
+  std::string allowed = pathJoin(dir, "allowed");
+  std::string deep = pathJoin(dir, "allowed/deep/inside");
+  std::string other = pathJoin(dir, "other");
+  std::string sibling = pathJoin(dir, "allowed2"); // begins like the allowed one, but is not inside it
+  makeDirs(allowed);
+  makeDirs(deep);
+  makeDirs(other);
+  makeDirs(sibling);
+  std::string configPath = pathJoin(dir, "bo-server.yml");
+  std::string portLine = "port: " + std::to_string(SERVER_PORT) + "\n";
+
+  // without the key any directory is allowed
+  writeFile(configPath, portLine);
+  {
+    TestServer server;
+    if (!checkStarted(server, dir, "without allowed-dirs: the server starts")) {
+      return;
+    }
+    check(startsWith(targetDirAnswer(other), "ACCEPTED"), "without allowed-dirs: a client may work in any directory");
+    check(contains(joinedTail(server), "Allowed directories: any"), "the log says that any directory is allowed");
+  }
+
+  // the list
+  writeFile(configPath, portLine + "allowed-dirs:\n  - " + allowed + "\n  - " + deep + "\n");
+  {
+    TestServer server;
+    if (!checkStarted(server, dir, "allowed-dirs: the server starts")) {
+      return;
+    }
+    // a windows server under wine prints the paths with its drive letter: the ends are compared
+    std::string log = joinedTail(server);
+    bool named = contains(log, "Allowed directories (allowed-dirs): ") &&
+                 contains(log, "/allowed_dirs/allowed, ") && contains(log, "/allowed/deep/inside");
+    check(named, "the log names the allowed directories" + (named ? "" : ": " + repr(log)));
+    bool inside = startsWith(targetDirAnswer(allowed), "ACCEPTED") &&
+                  startsWith(targetDirAnswer(pathJoin(deep, "not-created-yet")), "ACCEPTED") &&
+                  startsWith(targetDirAnswer(allowed + "/"), "ACCEPTED") &&
+                  startsWith(targetDirAnswer(allowed + "/../allowed/x"), "ACCEPTED");
+    check(inside, "the allowed directory, a directory inside it (also with a '/' at the end, with '..'): allowed");
+    std::string refused = targetDirAnswer(other);
+    check(startsWith(refused, "FAILED the target directory is not in allowed-dirs"),
+          "a directory outside the list: FAILED with the reason");
+    bool outside = startsWith(targetDirAnswer(sibling), "FAILED") && startsWith(targetDirAnswer(dir), "FAILED") &&
+                   startsWith(targetDirAnswer(allowed + "/../other"), "FAILED");
+    check(outside, "a directory that only begins like an allowed one, the one above, '..' out of it: FAILED");
+#ifndef _WIN32
+    std::string link = pathJoin(allowed, "link");
+    if (serverIsWindowsBinary()) {
+      std::cout << "SKIP: a symbolic link to a directory outside the list is not resolved by a windows server under "
+                   "wine"
+                << std::endl;
+    } else if (::symlink(other.c_str(), link.c_str()) != 0) {
+      check(false, "the symbolic link of the test is made");
+    } else {
+      check(startsWith(targetDirAnswer(link), "FAILED"),
+            "a symbolic link to a directory outside the list: FAILED");
+      removeFile(link);
+    }
+#endif
+  }
+
+  // a relative path is relative to the config directory
+  std::string targets = pathJoin(dir, "targets");
+  makeDirs(targets);
+  writeFile(configPath, portLine + "allowed-dirs:\n  - ./targets\n");
+  {
+    TestServer server;
+    if (!checkStarted(server, dir, "a relative allowed-dirs: the server starts")) {
+      return;
+    }
+    bool relative = startsWith(targetDirAnswer(pathJoin(targets, "proj")), "ACCEPTED") &&
+                    startsWith(targetDirAnswer(other), "FAILED");
+    check(relative, "a relative path in allowed-dirs is relative to the config directory");
+  }
+
+  // one directory without a list
+  writeFile(configPath, portLine + "allowed-dirs: " + allowed + "\n");
+  {
+    TestServer server;
+    if (!checkStarted(server, dir, "allowed-dirs with one directory: the server starts")) {
+      return;
+    }
+    bool one = startsWith(targetDirAnswer(allowed), "ACCEPTED") && startsWith(targetDirAnswer(other), "FAILED") &&
+               contains(joinedTail(server), "NOTE: 'allowed-dirs'");
+    check(one, "allowed-dirs with one directory: the same as a list with one path, a note in the log");
+  }
+
+  // an empty list: nobody
+  for (int variant = 0; variant < 2; variant++) {
+    writeFile(configPath, portLine + (variant == 0 ? "allowed-dirs:\n" : "allowed-dirs: []\n"));
+    TestServer server;
+    if (!checkStarted(server, dir, "allowed-dirs with an empty list: the server starts")) {
+      return;
+    }
+    bool nobody = startsWith(targetDirAnswer(allowed), "FAILED") &&
+                  contains(joinedTail(server), "Allowed directories: none");
+    check(nobody, std::string(variant == 0 ? "'allowed-dirs:' without a value" : "'allowed-dirs: []'") +
+                      ": nobody may work anywhere");
+  }
+
+  // mistakes
+  writeFile(configPath, portLine + "allowed-dirs:\n  - \n");
+  RunResult result = serverExitsAtOnce(dir);
+  check(result.exitCode == 23 && contains(result.output, "'allowed-dirs' in " + configPath + " has an empty path"),
+        "allowed-dirs with an empty path: the server does not start, exit code 23");
+  writeFile(configPath, portLine + "allowed-dirs:\n  - " + dir + ": not-a-directory\n");
+  result = serverExitsAtOnce(dir);
+  check(result.exitCode == 23, "allowed-dirs with something that is not a path: the server does not start");
+
+  // the client: a target directory outside the list is refused with the reason
+  std::string workdir = pathJoin(dir, "work");
+  std::string boHome = pathJoin(dir, "bo_home_of_the_client");
+  std::string boHomeBefore = envVar("BO_HOME");
+  makeDirs(boHome);
+  writeFile(pathJoin(workdir, "a.txt"), "a\n");
+  writeFile(configPath, portLine + "allowed-dirs:\n  - " + allowed + "\n");
+  std::string error;
+  std::string clientKey;
+  Tls::ensureIdentity(boHome, error); // its key has to be in the clients of the server
+  readFile(pathJoin(boHome, "id.pub"), clientKey);
+  writeFile(pathJoin(pathJoin(dir, "clients"), "client-of-the-sync.pub"), clientKey);
+  setEnvVar("BO_HOME", boHome);
+  TestServer server;
+  if (checkStarted(server, dir, "the server with allowed-dirs starts for the client")) {
+    writeTestConfig(workdir, pathJoin(allowed, "proj"), boHome);
+    result = runBo({"sync"}, workdir, "y\n");
+    check(result.exitCode == 0 && isFile(pathJoin(allowed, "proj/a.txt")),
+          "bo sync into an allowed directory works (exit " + std::to_string(result.exitCode) + ")");
+#ifndef _WIN32
+    // A symbolic link inside the target directory that leads out of the allowed directories:
+    // neither a file is written through it nor one is deleted through it
+    std::string link = pathJoin(allowed, "proj/link");
+    std::string link2 = pathJoin(allowed, "proj/victim-link");
+    if (serverIsWindowsBinary()) {
+      std::cout << "SKIP: a symbolic link inside the target directory is not resolved by a windows server under wine"
+                << std::endl;
+    } else if (::symlink(other.c_str(), link.c_str()) != 0 || ::symlink(other.c_str(), link2.c_str()) != 0) {
+      check(false, "the symbolic links of the test are made");
+    } else {
+      sleepSeconds(1.1);
+      writeFile(pathJoin(workdir, "link/escaped.txt"), "through the link\n");
+      result = runBo({"sync"}, workdir);
+      check(result.exitCode == 7 && contains(result.output, "leads outside allowed-dirs") &&
+                !exists(pathJoin(other, "escaped.txt")),
+            "a symbolic link inside the target directory: the file is not written through it, the client gets the "
+            "reason (exit code 7)");
+      removeRecursively(pathJoin(workdir, "link"));
+      removeFile(link);
+      result = runBo({"sync"}, workdir);
+      std::string victim = pathJoin(other, "victim.txt");
+      bool cleaned = result.exitCode == 0 && writeFile(victim, "keep me\n");
+      RawClient client;
+      sendSnapshot(client, pathJoin(allowed, "proj"), snapshot({{"victim-link/victim.txt", deleteEntry()}}));
+      client.recv(); // the answer to the snapshot
+      client.send(ACTION_REQUEST);
+      std::string reply = client.recv();
+      check(cleaned && startsWith(reply, "FAILED the path leads outside allowed-dirs") && isFile(victim),
+            "a deletion through a symbolic link outside the allowed directories: FAILED, the file stays");
+      checkClosed(client, "after that the connection is closed");
+      removeFile(link2);
+    }
+#endif
+    writeTestConfig(workdir, pathJoin(other, "proj"), boHome);
+    result = runBo({"sync"}, workdir, "y\n");
+    check(result.exitCode == 13 && contains(result.output, "not in 'allowed-dirs' of bo-server.yml") &&
+              !exists(pathJoin(other, "proj")),
+          "bo sync into a directory outside allowed-dirs: exit code 13 with the reason, nothing is written");
+  }
+  setEnvVar("BO_HOME", boHomeBefore);
+}
+
+// ---------------------------------------------------------------------
 // the server stops on SIGTERM (what the windows service asks for too)
 
 std::string serverOutput(TestServer &server) {
@@ -744,6 +938,7 @@ int main() {
   testInvalidSettings();
   testServerKeys();
   testOldRequireTls();
+  testAllowedDirs();
   testGracefulStop();
   testWinServiceLog();
 #ifndef _WIN32
