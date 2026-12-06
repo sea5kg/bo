@@ -17,8 +17,10 @@ Usage:
     'bo config remove-command <cmd_name>' - remove command for current directory
     'bo config ls' - print configs
     'bo config path' - path to config file
-    'bo sync' - partial sync to remote server
-    'bo sync -f' - force sync all files to remote server
+    'bo sync [-f] [<server>] [<file|dir>]' - synchronize the files to the remote server:
+        everything, the files of one directory or one file; -f sends them even
+        when they did not change. For example: bo sync, bo sync src, bo sync src/main.cpp,
+        bo sync -f src
     'bo diff' - what 'bo sync' would send to the server and delete there now
     'bo remote run <cmd> <arg1> <arg2> ... <argN>' - call command on remote host
     'bo remote ls [-l] [-R] [<path>]' - the files of the server (with the sizes, all levels)
@@ -385,8 +387,19 @@ $ bo build
 
 ```
 $ cd your-project.git
-$ bo sync
+$ bo sync                     # everything that changed
+$ bo sync src                 # the files of one directory
+$ bo sync src/main.cpp        # one file
+$ bo sync .                   # from a subdirectory: the files of it
+$ bo sync -f                  # every file, also the ones that did not change
+$ bo sync -f src              # the files of the directory, also the unchanged ones
 ```
+
+Without a path everything that changed goes to the server. With a path — only the files
+under it (the path is relative to the current directory); the other
+changes stay marked in the cache and go with the next sync. `-f` is for the files that were
+changed or lost on the server: a plain `bo sync` sends only what changed locally. A path
+that is not a file or a directory of the project: exit code 14.
 
 ### Run a command on remote machine
 

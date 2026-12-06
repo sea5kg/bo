@@ -39,6 +39,7 @@
 #include <csignal>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -145,8 +146,10 @@ void printHelp() {
                "    'bo config path' - path to config file\n"
                "    'bo config pubkey' - print the public key of this machine (for authorized_keys / known_hosts on "
                "the other side)\n"
-               "    'bo sync' - partial sync to remote server\n"
-               "    'bo sync -f' - force sync all files to remote server\n"
+               "    'bo sync [-f] [<server>] [<file|dir>]' - synchronize the files to the remote server:\n"
+               "        everything, the files of one directory or one file; -f sends them even\n"
+               "        when they did not change. For example: bo sync, bo sync src, bo sync src/main.cpp,\n"
+               "        bo sync -f src\n"
                "    'bo diff' - what 'bo sync' would send to the server and delete there now\n"
                "    'bo remote run <cmd> <arg1> <arg2> ... <argN>' - call command on remote host\n"
                "    'bo remote ls [-l] [-R] [<path>]' - the files of the server (with the sizes, all levels)\n"
@@ -413,6 +416,33 @@ void selectServer(
   }
 }
 
+// The path given to 'bo sync' — a file, a directory ('.' — the current one) — as it is seen from the
+// root of the project (a path relative to the current directory, which may be inside the
+// project). "" — everything. Calls fatal() when there is no such file or directory
+bo::SyncPath syncPathOf(const std::string &workdir, const std::string &arg) {
+  if (arg.empty()) {
+    return bo::SyncPath();
+  }
+  std::error_code ec;
+  fs::path full = fs::absolute(fs::u8path(arg), ec);
+  fs::path rel = ec ? fs::path() : fs::relative(full, fs::u8path(workdir), ec);
+  if (!ec) {
+    std::string path = rel.lexically_normal().generic_u8string();
+    if (path == ".") {
+      return bo::SyncPath(); // the root of the project: everything
+    }
+    bool outside = path == ".." || bo::startsWith(path, "../");
+    std::string inProject = (fs::u8path(workdir) / fs::u8path(path)).u8string();
+    if (!outside && bo::isFile(inProject)) {
+      return bo::SyncPath{path, false};
+    }
+    if (!outside && bo::isDir(inProject)) {
+      return bo::SyncPath{path, true};
+    }
+  }
+  bo::fatal(14, "'" + arg + "' is not a file or a directory of the project " + workdir);
+}
+
 // The directory on the server a 'bo remote' command is for: the directory of the project the
 // client is in, and the path given after the command
 std::string remotePath(const std::string &subdir, std::string path) {
@@ -650,14 +680,41 @@ int main(int argc, char **argv) {
     if (!hasWorkdir) {
       bo::fatal(6, "Not found config for directory '" + cur + "'");
     }
+    // 'bo sync [-f] [<server>] [<file|dir>]': what is not an option is the name of a
+    // server (when there is one with that name) or the path
+    std::vector<std::string> positional;
+    for (const std::string &arg : args.after(1)) {
+      if (arg != "-f" && arg != "--force") {
+        positional.push_back(arg);
+      }
+    }
+    if (positional.size() > 2) {
+      bo::fatal(3, "Usage: bo sync [-f] [<server>] [<file|dir>]");
+    }
     bo::ServerConfig server;
     std::string serverName;
-    selectServer(config, workdir, args, 1, "base", server, serverName);
+    ArgsParser positionalArgs(positional);
+    selectServer(config, workdir, positionalArgs, 0, "base", server, serverName);
+    std::string pathArg;
+    if (positional.size() == 2) {
+      pathArg = positional[1];
+    } else if (positional.size() == 1 && positional[0] != serverName) {
+      pathArg = positional[0]; // the only word is not a server: it is the path
+    }
+    bo::SyncPath syncPath = syncPathOf(workdir, pathArg);
+    bool force = args.hasArg({"-f", "--force"});
     std::cout << "Start syncing files\n    >from: " << workdir << " \n"
               << "    >to: " << server.host << ":" << server.port << "\n";
+    if (!syncPath.path.empty()) {
+      std::cout << "    >only: " << syncPath.path << (syncPath.isDir ? "/ (the directory)\n" : " (the file)\n");
+    }
+    if (force) {
+      std::cout << "    >forced: the files go to the server even when they did not change\n";
+    }
     bo::BoFilesCache cache(server.cache_path);
     cache.load();
-    cache.rescan(workdir, args.hasArg({"-f", "--force"}));
+    cache.setSyncPath(syncPath);
+    cache.rescan(workdir, force ? std::optional<bo::SyncPath>(syncPath) : std::nullopt);
     if (!cache.save()) {
       bo::fatal(601, "Could not save the cache file " + cache.cachePath());
     }
@@ -689,7 +746,7 @@ int main(int argc, char **argv) {
     selectServer(config, workdir, args, 1, "base", server, serverName);
     bo::BoFilesCache cache(server.cache_path);
     cache.load();
-    cache.rescan(workdir, false); // the cache is not saved: the command only shows
+    cache.rescan(workdir); // the cache is not saved: the command only shows
     std::vector<bo::DiffEntry> entries = bo::localDiff(cache, subdirOf(cur, workdir));
     int changes = bo::printDiff(entries, "What 'bo sync' would do now");
     std::cout << bo::localDiffSummary(entries) << "\n";

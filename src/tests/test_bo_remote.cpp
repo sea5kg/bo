@@ -12,6 +12,8 @@
 //   - a command stack runs all its commands (remote-run + local)
 //   - CLI from a subdirectory and without an initialized directory
 //   - 'bo diff': what 'bo sync' would do now, without the server
+//   - 'bo sync <file|dir>' and 'bo sync -f <file|dir>': only the files of the path go to
+//     the server (again), the other changes wait; the mistakes
 //   - 'bo remote ls' against the server
 //   - the cache of the files of the server: the files received, changed, deleted and the ones
 //     read from the disk
@@ -600,6 +602,112 @@ void testServerCacheFiles(
   check(!cache.find(targetDir, "difftest/other.txt", file), "a deleted file is not in the cache any more");
 }
 
+// ---------------------------------------------------------------------
+// 'bo sync <file|dir>' and 'bo sync -f <file|dir>'
+
+// the content of the file ("" when it can not be read)
+std::string contentOf(const std::string &path) {
+  std::string content;
+  readFile(path, content);
+  return content;
+}
+
+void testSyncPath(const std::string &workdir, const std::string &targetDir) {
+  RunResult result = runBo({"sync"}, workdir);
+  check(result.exitCode == 0, "everything is synchronized before the test of the paths");
+  std::string syncpath = pathJoin(workdir, "syncpath");
+  std::string onServer = pathJoin(targetDir, "syncpath");
+  std::string hello = pathJoin(targetDir, "hello.txt");
+  writeFile(pathJoin(syncpath, "one.txt"), "one\n");
+  writeFile(pathJoin(syncpath, "sub/two.txt"), "two\n");
+  writeFile(pathJoin(workdir, "lonely.txt"), "lonely\n");
+  sleepSeconds(1.1);
+  writeFile(pathJoin(workdir, "hello.txt"), "hello for the paths\n");
+
+  // one file: the other changes wait in the cache
+  result = runBo({"sync", "lonely.txt"}, workdir);
+  bool one = result.exitCode == 0 && contains(result.output, ">only: lonely.txt (the file)") &&
+             contains(result.output, "Updated 1/1") && contentOf(pathJoin(targetDir, "lonely.txt")) == "lonely\n" &&
+             !exists(onServer) && contentOf(hello) == "hello v5\n";
+  check(one, "'bo sync <file>': only that file goes to the server, the other changes wait");
+
+  // the directory
+  result = runBo({"sync", "syncpath"}, workdir);
+  bool dir = result.exitCode == 0 && contains(result.output, ">only: syncpath/ (the directory)") &&
+             contains(result.output, "Updated 2/2") && contentOf(pathJoin(onServer, "one.txt")) == "one\n" &&
+             contentOf(pathJoin(onServer, "sub/two.txt")) == "two\n" && contentOf(hello) == "hello v5\n";
+  check(dir, "'bo sync <dir>': the files of the directory go to the server, the other changes wait");
+
+  // '.' in a subdirectory of the project: the files of that subdirectory
+  writeFile(pathJoin(syncpath, "sub/three.txt"), "three\n");
+  result = runBo({"sync", "."}, pathJoin(workdir, "syncpath/sub"));
+  bool dot = result.exitCode == 0 && contains(result.output, ">only: syncpath/sub/ (the directory)") &&
+             contains(result.output, "Updated 1/1") &&
+             contentOf(pathJoin(onServer, "sub/three.txt")) == "three\n" && contentOf(hello) == "hello v5\n";
+  check(dot, "'bo sync .' in a subdirectory of the project: the files of that subdirectory");
+
+  // there is no key word for "everything": a word that is not a path of the project is a mistake
+  result = runBo({"sync", "all"}, workdir);
+  check(result.exitCode == 14 && contains(result.output, "'all' is not a file or a directory of the project"),
+        "'bo sync all': there is no such key word, it is looked for as a path: exit code 14");
+  result = runBo({"sync"}, workdir);
+  check(result.exitCode == 0 && !contains(result.output, ">only:") && contentOf(hello) == "hello for the paths\n",
+        "'bo sync' without a path: everything that changed");
+  result = runBo({"diff"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "Nothing to synchronize"), "after that nothing is left");
+
+  // -f with a path: only the files of the path go to the server again
+  writeFile(pathJoin(targetDir, "lonely.txt"), "changed on the server\n");
+  writeFile(pathJoin(onServer, "one.txt"), "changed on the server\n");
+  result = runBo({"sync"}, workdir);
+  check(result.exitCode == 0 && contentOf(pathJoin(onServer, "one.txt")) == "changed on the server\n",
+        "a file changed on the server is not sent again by a plain sync: nothing changed locally");
+  result = runBo({"sync", "-f", "syncpath"}, workdir);
+  bool forced = result.exitCode == 0 && contains(result.output, ">forced:") &&
+                contains(result.output, ">only: syncpath/ (the directory)") &&
+                contains(result.output, "Updated 3/3") && contentOf(pathJoin(onServer, "one.txt")) == "one\n" &&
+                contentOf(pathJoin(targetDir, "lonely.txt")) == "changed on the server\n";
+  check(forced, "'bo sync -f <dir>': the files of the directory go to the server again, the others do not");
+  result = runBo({"sync", "--force", "lonely.txt"}, workdir);
+  check(result.exitCode == 0 && contentOf(pathJoin(targetDir, "lonely.txt")) == "lonely\n",
+        "'bo sync --force <file>': the file goes to the server again");
+  writeFile(pathJoin(onServer, "sub/two.txt"), "changed on the server\n");
+  writeFile(hello, "changed on the server\n");
+  result = runBo({"sync", "-f"}, workdir);
+  bool allForced = result.exitCode == 0 && contains(result.output, ">forced:") && !contains(result.output, ">only:") &&
+                   contentOf(pathJoin(onServer, "sub/two.txt")) == "two\n" &&
+                   contentOf(hello) == "hello for the paths\n";
+  check(allForced, "'bo sync -f' without a path: every file goes to the server again");
+
+  // deletions
+  removeFile(pathJoin(workdir, "syncpath/sub/two.txt"));
+  removeFile(pathJoin(workdir, "lonely.txt"));
+  result = runBo({"sync", "syncpath"}, workdir);
+  bool deleted = result.exitCode == 0 && !exists(pathJoin(onServer, "sub/two.txt")) &&
+                 exists(pathJoin(targetDir, "lonely.txt"));
+  check(deleted, "'bo sync <dir>': a file deleted locally in the directory is deleted on the server; "
+                 "outside the directory it stays until the next sync");
+  result = runBo({"sync"}, workdir);
+  check(result.exitCode == 0 && !exists(pathJoin(targetDir, "lonely.txt")), "the next full sync deletes that one too");
+
+  // the first word may be the server
+  result = runBo({"sync", "base", "syncpath"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, ">only: syncpath/ (the directory)"),
+        "'bo sync <server> <path>': the first word is the server");
+  result = runBo({"sync", "base"}, workdir);
+  check(result.exitCode == 0 && !contains(result.output, ">only:"), "'bo sync <server>': the whole project");
+
+  // mistakes
+  result = runBo({"sync", "no-such-file"}, workdir);
+  check(result.exitCode == 14 &&
+            contains(result.output, "'no-such-file' is not a file or a directory of the project"),
+        "a path that is not in the project: exit code 14 with the reason");
+  result = runBo({"sync", "../../../elsewhere"}, pathJoin(workdir, "syncpath/sub"));
+  check(result.exitCode == 14, "a path outside the project: exit code 14");
+  result = runBo({"sync", "a", "b", "c"}, workdir);
+  check(result.exitCode == 3 && contains(result.output, "Usage: bo sync"), "too many words: the usage, exit code 3");
+}
+
 } // namespace
 
 } // namespace test
@@ -651,6 +759,7 @@ int main() {
       testDiff(workdir, targetDir);
       testRemoteLs(workdir, targetDir);
       testServerCacheFiles(workdir, targetDir, serverCwd, boHome);
+      testSyncPath(workdir, targetDir);
       check(!exists(pathJoin(serverCwd, "test")), "server does not leave a 'test' file in its working directory");
     }
     server.stop();

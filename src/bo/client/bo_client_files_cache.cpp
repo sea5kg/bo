@@ -146,7 +146,7 @@ bool BoFilesCache::save() const {
 // ---------------------------------------------------------------------
 // rescan
 
-int BoFilesCache::rescan(const std::string &workdir, bool forceUpdate) {
+int BoFilesCache::rescan(const std::string &workdir, const std::optional<SyncPath> &force) {
   std::cout << "Scanning files...\n" << std::flush;
   std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 
@@ -180,8 +180,8 @@ int BoFilesCache::rescan(const std::string &workdir, bool forceUpdate) {
       it->second.lastModifyNs = ns;
       it->second.version++;
       changes++;
-    } else if (forceUpdate) {
-      it->second.required_sync = "UPDATE";
+    } else if (force && force->matches(rel)) {
+      it->second.required_sync = "UPDATE"; // forced: the file goes to the server again
       it->second.version++;
       changes++;
     }
@@ -205,11 +205,15 @@ int BoFilesCache::rescan(const std::string &workdir, bool forceUpdate) {
 // ---------------------------------------------------------------------
 // snapshot
 
+void BoFilesCache::setSyncPath(const SyncPath &syncPath) {
+  m_syncPath = syncPath;
+}
+
 std::string BoFilesCache::snapshot() const {
   YamlValue root = YamlValue::makeMap();
   for (const auto &item : m_files) {
     const FileInfo &info = item.second;
-    if (info.required_sync == "NONE") {
+    if (info.required_sync == "NONE" || !m_syncPath.matches(item.first)) {
       continue;
     }
     YamlValue node = YamlValue::makeMap();
@@ -229,7 +233,7 @@ std::string BoFilesCache::snapshot() const {
 int BoFilesCache::numberOfFilesToUpdate() const {
   int count = 0;
   for (const auto &item : m_files) {
-    if (item.second.required_sync != "NONE") {
+    if (item.second.required_sync != "NONE" && m_syncPath.matches(item.first)) {
       count++;
     }
   }
