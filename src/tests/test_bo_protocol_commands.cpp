@@ -6,6 +6,7 @@
 //   - two clients at the same time do not interfere; the server keeps working after all
 //     the error cases
 //   - the list of the files: LIST_FILES and LIST_FILES_MD5, the errors around them
+//   - the rights of a file: 'mode' of a snapshot entry
 //   - the cache of the files of the server: LIST_CACHED_FILES (the disk compared by the time of
 //     modification) and GET_FILE (the file from the server to the client)
 
@@ -228,6 +229,65 @@ void testListFiles(ProtocolState &state) {
     checkClosed(client, "not FILE_REQUEST after LIST_FILES: the connection is closed");
   }
   removeRecursively(pathJoin(target, "list"));
+}
+
+// ---------------------------------------------------------------------
+// the rights of a file: 'mode' of a snapshot entry
+
+// sends the snapshot with the entry for "rights.txt" and the bytes of the file.
+// Returns the last reply: ACCEPTED, or FAILED when the entry was refused
+std::string uploadRights(const std::string &target, const std::string &fileEntry) {
+  RawClient client;
+  sendSnapshot(client, target, snapshot({{"rights.txt", fileEntry}}));
+  client.recv(); // the answer to the snapshot
+  client.send(ACTION_REQUEST);
+  std::string reply = client.recv();
+  if (startsWith(reply, "ACTION_SEND_ME_FILE")) {
+    client.send("rights\n");
+    reply = client.recv();
+  }
+  return reply;
+}
+
+// the entry of an update with the rights of the file
+std::string rightsEntry(const std::string &mode) {
+  return entry({
+      {"required_sync", "\"UPDATE\""},
+      {"md5", "\"" + md5_by_string("rights\n") + "\""},
+      {"size", std::to_string(std::string("rights\n").size())},
+      {"mode", mode},
+  });
+}
+
+void testFileMode(ProtocolState &state) {
+  const std::string &target = state.targetDir;
+  if (state.serverIsWindows) {
+    std::cout << "SKIP: the rights of files are a thing of posix systems" << std::endl;
+    return;
+  }
+  std::string path = pathJoin(target, "rights.txt");
+  unsigned int mode = 0;
+  check(uploadRights(target, rightsEntry("489")) == "ACCEPTED" && fileMode(path, mode) && mode == 0751,
+        "'mode' of a snapshot entry: the rights of the file are set on the server (489 = 0751)");
+  check(uploadRights(target, rightsEntry("438")) == "ACCEPTED" && fileMode(path, mode) && mode == 0666,
+        "the next update with other rights: they are set (438 = 0666)");
+  check(uploadRights(target, updateEntry("rights\n")) == "ACCEPTED" && fileMode(path, mode) && mode == 0666,
+        "an entry without 'mode' (a client that does not send the rights): the rights of the existing file are kept");
+  RawClient client;
+  sendSnapshot(client, target, snapshot({{"rights-new.txt", updateEntry("new\n")}}));
+  client.recv();
+  client.send(ACTION_REQUEST);
+  client.recv();
+  client.send("new\n");
+  bool fresh = client.recv() == "ACCEPTED" && fileMode(pathJoin(target, "rights-new.txt"), mode) && mode == 0644;
+  check(fresh, "a new file without 'mode' gets the usual 0644");
+  for (const std::string &wrong : {"999", "-1", "\"abc\""}) {
+    check(uploadRights(target, rightsEntry(wrong)) == "FAILED",
+          "a wrong 'mode' (" + wrong + "): the snapshot is refused with FAILED");
+  }
+  check(uploadRights(target, entry({{"required_sync", "\"DELETE\""}, {"mode", "493"}})) == "ACTION_DELETED rights.txt",
+        "'mode' in an entry of a deletion is allowed and means nothing");
+  removeFile(pathJoin(target, "rights-new.txt"));
 }
 
 // ---------------------------------------------------------------------

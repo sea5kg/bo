@@ -2,6 +2,9 @@
 
 ## [v0.2.1] - (2026 ?? ??)
 
+- The rights of a file go to the server with the file: `mode` of a snapshot entry (the
+  permission bits); the server sets them where file modes exist (linux), and a change of the
+  rights alone (`chmod`) sends the file. A client on windows does not send the rights
 - `bo sync back [-f] [<server>] [<file|dir>]`: takes from the server the files that are
   missing here or differ from those on the server (the results of a build). A file that is
   not on the server stays; a file changed here and not sent yet is left alone — with `-f`

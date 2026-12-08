@@ -16,6 +16,8 @@
 //     the server (again), the other changes wait; the mistakes
 //   - 'bo sync back': the files made on the server are taken, an unsent change of this machine
 //     is left alone (-f: the server wins), the paths, the mistakes
+//   - the rights of a file (chmod, an executable script) go to the server with 'bo sync'; a cache
+//     of an earlier version does not send everything again
 //   - 'bo remote ls' against the server
 //   - the cache of the files of the server: the files received, changed, deleted and the ones
 //     read from the disk
@@ -786,6 +788,73 @@ void testSyncBack(const std::string &workdir, const std::string &targetDir) {
         "'bo sync back' with too many words: the usage, exit code 3");
 }
 
+// ---------------------------------------------------------------------
+// the rights of a file go to the server with the file ('mode' of the snapshot)
+
+// the cache of the client for this project: the .yml file of BO_HOME that is not the config
+std::string cacheFileOf(const std::string &boHome) {
+  for (const std::string &name : listDir(boHome)) {
+    if (endsWith(name, ".yml") && name != "config.yml") {
+      return pathJoin(boHome, name);
+    }
+  }
+  return "";
+}
+
+void testFileMode(const std::string &workdir, const std::string &targetDir, const std::string &boHome) {
+  if (contains(toLower(envVar("BO_TEST_SERVER")), "wine")) {
+    std::cout << "SKIP: the rights of files are a thing of posix systems, not of a windows server" << std::endl;
+    return;
+  }
+  RunResult result = runBo({"sync"}, workdir);
+  check(result.exitCode == 0, "everything is synchronized before the test of the rights");
+  unsigned int mode = 0;
+  std::string hello = pathJoin(workdir, "hello.txt");
+  std::string onServer = pathJoin(targetDir, "hello.txt");
+  setFileMode(hello, 0751); // only the rights changed
+  result = runBo({"sync"}, workdir);
+  bool sent = result.exitCode == 0 && contains(result.output, "Updated 1/1") && fileMode(onServer, mode) &&
+              mode == 0751;
+  check(sent, "the rights of a file changed locally (chmod): 'bo sync' sends the file and the server gets them");
+  result = runBo({"sync"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "Updated 0/0"), "then there is nothing left to send");
+  std::string script = pathJoin(workdir, "mode-script.sh");
+  std::string scriptOnServer = pathJoin(targetDir, "mode-script.sh");
+  writeFile(script, "#!/bin/sh\necho hi\n");
+  setFileMode(script, 0755);
+  result = runBo({"sync"}, workdir);
+  check(result.exitCode == 0 && fileMode(scriptOnServer, mode) && mode == 0755,
+        "a new executable script stays executable on the server");
+  std::string secret = pathJoin(workdir, "mode-secret.txt");
+  std::string secretOnServer = pathJoin(targetDir, "mode-secret.txt");
+  writeFile(secret, "for the owner only\n");
+  setFileMode(secret, 0600);
+  result = runBo({"sync"}, workdir);
+  check(result.exitCode == 0 && fileMode(secretOnServer, mode) && mode == 0600,
+        "a file readable by the owner only stays so");
+
+  // the rights are kept in the cache of the client; one of an earlier version (without them)
+  // does not send everything again
+  std::string cachePath = cacheFileOf(boHome);
+  std::string content;
+  bool hasMode = !cachePath.empty() && readFile(cachePath, content) && contains(content, "\"mode\": 493");
+  if (hasMode) {
+    std::string without;
+    for (const std::string &line : split(content, '\n')) {
+      if (!contains(line, "\"mode\"")) {
+        without += line + "\n";
+      }
+    }
+    hasMode = writeFile(cachePath, without) && !contains(without, "\"mode\"");
+  }
+  result = runBo({"sync"}, workdir);
+  check(hasMode && result.exitCode == 0 && contains(result.output, "Updated 0/0") && readFile(cachePath, content) &&
+                 contains(content, "\"mode\": 493"),
+        "the rights are kept in the cache of the client; a cache of an earlier version (without the rights) does "
+        "not send everything again");
+  check(fileMode(scriptOnServer, mode) && mode == 0755, "... and the script on the server is executable as before");
+}
+
 } // namespace
 
 } // namespace test
@@ -839,6 +908,7 @@ int main() {
       testServerCacheFiles(workdir, targetDir, serverCwd, boHome);
       testSyncPath(workdir, targetDir);
       testSyncBack(workdir, targetDir);
+      testFileMode(workdir, targetDir, boHome);
       check(!exists(pathJoin(serverCwd, "test")), "server does not leave a 'test' file in its working directory");
     }
     server.stop();

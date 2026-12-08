@@ -382,6 +382,7 @@ int main() {
     bo::test::testSkippedFile(state);
     bo::test::testUnicodePaths(state);
     bo::test::testFileErrors(state);
+    bo::test::testFileMode(state);
     bo::test::testCommandErrors(state);
     bo::test::testTooLongCommand(state);
     bo::test::testRemoteCommand(state);

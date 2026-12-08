@@ -182,7 +182,9 @@ bool BoClientSocketHandler::runPullBack(
       long long sec = 0;
       long long ns = 0;
       fileMtime(localPath, sec, ns);
-      cache.markDownloaded(file.path, md5, size, sec, ns);
+      unsigned int rights = 0644;
+      int mode = fileMode(localPath, rights) ? static_cast<int>(rights) : -1;
+      cache.markDownloaded(file.path, md5, size, sec, ns, mode);
     } else {
       skipped.emplace_back(file.path, proto.lastSkipReason());
     }
