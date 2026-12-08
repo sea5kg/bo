@@ -42,6 +42,7 @@
 #include <cstdio>
 #include <ctime>
 #include <filesystem>
+#include <set>
 
 #include "bo/utils/bo_utils.h"
 #include "sqlite3.h"
@@ -54,12 +55,12 @@ namespace {
 
 constexpr int BUSY_TIMEOUT_MS = 5000;
 
-// a row of the table 'files' for one file: the synchronizations replace the row of a file,
-// the scan of the directory keeps the row that is there already (it is newer)
+// a row of the table 'files' for one file (the synchronizations replace the row of a file)
 constexpr const char *INSERT_FILE_SQL =
-    "INSERT OR REPLACE INTO files (target_dir, path, md5, size, updated_at, client) VALUES (?, ?, ?, ?, ?, ?)";
-constexpr const char *INSERT_IGNORE_FILE_SQL =
-    "INSERT OR IGNORE INTO files (target_dir, path, md5, size, updated_at, client) VALUES (?, ?, ?, ?, ?, ?)";
+    "INSERT OR REPLACE INTO files (target_dir, path, md5, size, updated_at, client, mtime_sec, mtime_ns) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+
+constexpr const char *SELECT_FILE_SQL = "SELECT path, md5, size, updated_at, client FROM files";
 
 // "YYYY-MM-DD HH:MM:SS" in UTC
 std::string utcTimeText(std::time_t seconds) {
@@ -127,6 +128,13 @@ public:
     return true;
   }
 
+  // Makes the statement ready for the next run (after run(), or after a row was read)
+  void reset() {
+    if (m_prepared) {
+      sqlite3_reset(m_statement);
+    }
+  }
+
   // Runs the statement of a change (INSERT, DELETE, UPDATE). Returns false with the reason
   bool run(std::string &error) {
     if (sqlite3_step(m_statement) != SQLITE_DONE) {
@@ -151,13 +159,14 @@ private:
   bool m_prepared = false;
 };
 
-// binds the row of a file to the statement of INSERT_FILE_SQL / INSERT_IGNORE_FILE_SQL
+// binds the row of a file to the statement of INSERT_FILE_SQL
 bool bindFile(
     Statement &statement, const std::string &targetDir, const std::string &path, const std::string &md5,
-    long long size, const std::string &updatedAt, const std::string &client
+    long long size, const std::string &updatedAt, const std::string &client, long long mtimeSec, long long mtimeNs
 ) {
   return statement.bindText(1, targetDir) && statement.bindText(2, path) && statement.bindText(3, md5) &&
-         statement.bindNumber(4, size) && statement.bindText(5, updatedAt) && statement.bindText(6, client);
+         statement.bindNumber(4, size) && statement.bindText(5, updatedAt) && statement.bindText(6, client) &&
+         statement.bindNumber(7, mtimeSec) && statement.bindNumber(8, mtimeNs);
 }
 
 // The changes between its creating and its end are one transaction: committed by commit(),
@@ -208,19 +217,37 @@ CachedFile currentFile(sqlite3_stmt *statement) {
   return file;
 }
 
+// reads the rows of SELECT_FILE_SQL (with the parameters bound) into files
+bool readFileRows(Statement &statement, std::vector<CachedFile> &files) {
+  files.clear();
+  if (!statement.prepared()) {
+    return false;
+  }
+  int result = 0;
+  while ((result = sqlite3_step(statement.get())) == SQLITE_ROW) {
+    files.push_back(currentFile(statement.get()));
+  }
+  return result == SQLITE_DONE;
+}
+
 // a file as it is on the disk
 struct OnDisk {
-  std::string path;      // relative to the target directory
-  std::string md5;
-  long long size = 0;
-  std::string updatedAt; // the time of the modification
+  std::string path; // relative to the target directory, '/' as the separator
+  std::string full; // on the disk
+  long long mtimeSec = 0;
+  long long mtimeNs = 0;
 };
 
+// is it a temporary file of the server itself ('.bo-*.tmp': a file being received now)?
+bool isTemporaryFile(const std::string &path) {
+  std::string name = fs::u8path(path).filename().u8string();
+  return startsWith(name, ".bo-") && name.size() > 8 && name.compare(name.size() - 4, 4, ".tmp") == 0;
+}
+
 // The regular files of the directory, recursively ('.git' is skipped like by the client),
-// with their md5, size and time of modification. A file that can not be read while the list
-// is made (it is being written, it disappeared) is left out. Returns false with the error
-// when the directory can not be read
-bool readFilesOnDisk(const std::string &dir, std::vector<OnDisk> &files, std::string &error) {
+// with their time of modification — the content is not read. A file whose time can not be
+// read is left out. Returns false with the error when the directory can not be read
+bool listFilesOnDisk(const std::string &dir, std::vector<OnDisk> &files, std::string &error) {
   std::error_code ec;
   fs::path root = fs::u8path(dir);
   fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
@@ -236,14 +263,11 @@ bool readFilesOnDisk(const std::string &dir, std::vector<OnDisk> &files, std::st
         if (relPath == ".git") {
           it.disable_recursion_pending();
         }
-      } else if (it->is_regular_file(ec2) && !ec2) {
+      } else if (it->is_regular_file(ec2) && !ec2 && !isTemporaryFile(relPath)) {
         OnDisk file;
-        long long mtimeSec = 0;
-        long long mtimeNs = 0;
-        std::string full = it->path().u8string();
         file.path = relPath;
-        if (md5_of_file(full, file.md5) && fileSize(full, file.size) && fileMtime(full, mtimeSec, mtimeNs)) {
-          file.updatedAt = utcTimeText(static_cast<std::time_t>(mtimeSec));
+        file.full = it->path().u8string();
+        if (fileMtime(file.full, file.mtimeSec, file.mtimeNs)) {
           files.push_back(file);
         }
       }
@@ -256,6 +280,19 @@ bool readFilesOnDisk(const std::string &dir, std::vector<OnDisk> &files, std::st
   }
   std::sort(files.begin(), files.end(), [](const OnDisk &a, const OnDisk &b) { return a.path < b.path; });
   return true;
+}
+
+// has the table 'files' the column? (a base of an earlier version may lack it)
+bool hasColumn(sqlite3 *db, const char *column) {
+  Statement statement(db, "SELECT COUNT(*) FROM pragma_table_info('files') WHERE name = ?");
+  return statement.bindText(1, column) && sqlite3_step(statement.get()) == SQLITE_ROW &&
+         sqlite3_column_int(statement.get(), 0) == 1;
+}
+
+// the current row of "SELECT md5, client, mtime_sec, mtime_ns FROM files ...": is the file
+// on the disk the one the row remembers?
+bool rowIsCurrent(sqlite3_stmt *statement, const OnDisk &file) {
+  return sqlite3_column_int64(statement, 2) == file.mtimeSec && sqlite3_column_int64(statement, 3) == file.mtimeNs;
 }
 
 } // namespace
@@ -284,8 +321,9 @@ bool BoServerCacheFiles::open(const std::string &dbPath, std::string &error) {
     return false;
   }
   sqlite3_busy_timeout(db, BUSY_TIMEOUT_MS);
-  // files: one row for every file of every target directory;
-  // targets: the target directories that were read from the disk already, and when
+  // files: one row for every file of every target directory, with the time of its modification
+  // on the disk — so that a file made or changed on the server itself (a build) is noticed;
+  // targets: the target directories and when they were read from the disk the last time
   const char *createTables =
       "CREATE TABLE IF NOT EXISTS files ("
       "target_dir TEXT NOT NULL, "
@@ -294,14 +332,27 @@ bool BoServerCacheFiles::open(const std::string &dbPath, std::string &error) {
       "size INTEGER NOT NULL, "
       "updated_at TEXT NOT NULL, "
       "client TEXT NOT NULL, "
+      "mtime_sec INTEGER NOT NULL DEFAULT 0, "
+      "mtime_ns INTEGER NOT NULL DEFAULT 0, "
       "PRIMARY KEY (target_dir, path));"
       "CREATE TABLE IF NOT EXISTS targets ("
       "target_dir TEXT PRIMARY KEY, "
       "scanned_at TEXT NOT NULL);";
   char *sqliteError = nullptr;
-  if (sqlite3_exec(db, createTables, nullptr, nullptr, &sqliteError) != SQLITE_OK) {
+  bool ok = sqlite3_exec(db, createTables, nullptr, nullptr, &sqliteError) == SQLITE_OK;
+  const char *addColumns[] = {
+      "ALTER TABLE files ADD COLUMN mtime_sec INTEGER NOT NULL DEFAULT 0",
+      "ALTER TABLE files ADD COLUMN mtime_ns INTEGER NOT NULL DEFAULT 0",
+  };
+  const char *columnNames[] = {"mtime_sec", "mtime_ns"};
+  for (int i = 0; ok && i < 2; i++) {
+    if (!hasColumn(db, columnNames[i])) { // a base of an earlier version
+      ok = sqlite3_exec(db, addColumns[i], nullptr, nullptr, &sqliteError) == SQLITE_OK;
+    }
+  }
+  if (!ok) {
     error = "Could not create the tables of " + dbPath + ": " +
-            (sqliteError != nullptr ? sqliteError : "unknown error");
+            (sqliteError != nullptr ? sqliteError : sqlite3_errmsg(db));
     sqlite3_free(sqliteError);
     sqlite3_close(db);
     return false;
@@ -325,7 +376,7 @@ void BoServerCacheFiles::close() {
 
 bool BoServerCacheFiles::updated(
     const std::string &targetDir, const std::string &path, const std::string &md5, long long size,
-    const std::string &client, std::string &error
+    long long mtimeSec, long long mtimeNs, const std::string &client, std::string &error
 ) {
   std::lock_guard<std::mutex> lock(m_mutex);
   if (m_db == nullptr) {
@@ -333,7 +384,7 @@ bool BoServerCacheFiles::updated(
     return false;
   }
   Statement statement(m_db, INSERT_FILE_SQL);
-  if (!bindFile(statement, targetDir, path, md5, size, nowText(), client)) {
+  if (!bindFile(statement, targetDir, path, md5, size, nowText(), client, mtimeSec, mtimeNs)) {
     error = std::string("Could not prepare the writing into the cache: ") + statement.errorText();
     return false;
   }
@@ -363,30 +414,12 @@ bool BoServerCacheFiles::deleted(const std::string &targetDir, const std::string
 }
 
 // ---------------------------------------------------------------------
-// the scan of a target directory
+// the disk
 
-bool BoServerCacheFiles::scan(const std::string &targetDir, bool &read, std::string &error) {
-  read = false;
-  const std::string &key = targetDir;
-  {
-    std::lock_guard<std::mutex> lock(m_mutex);
-    if (m_db == nullptr) {
-      error = "The cache is not opened";
-      return false;
-    }
-    Statement lookup(m_db, "SELECT scanned_at FROM targets WHERE target_dir = ?");
-    if (!lookup.bind({key})) {
-      error = std::string("Could not look the target directory up in the cache: ") + lookup.errorText();
-      return false;
-    }
-    if (sqlite3_step(lookup.get()) == SQLITE_ROW) {
-      return true; // the directory was read already: the synchronizations keep its rows current
-    }
-  }
-  // The disk is read without the lock: it may take a while, and the connections go on
-  // writing their files into the cache meanwhile
+bool BoServerCacheFiles::refresh(const std::string &targetDir, std::string &error) {
+  // The disk is listed without the lock: it may take a while
   std::vector<OnDisk> files;
-  if (isDir(key) && !readFilesOnDisk(key, files, error)) {
+  if (isDir(targetDir) && !listFilesOnDisk(targetDir, files, error)) {
     return false;
   }
   std::lock_guard<std::mutex> lock(m_mutex);
@@ -394,33 +427,77 @@ bool BoServerCacheFiles::scan(const std::string &targetDir, bool &read, std::str
     error = "The cache is not opened";
     return false;
   }
-  // Everything in one transaction: a half of a scan is not written. A row that a connection
-  // has written meanwhile is newer than what was read from the disk: it is kept. A file that
-  // is gone from the disk meanwhile was deleted by a connection: it is not written
+  // Everything in one transaction. A row that a synchronization writes meanwhile waits for
+  // the lock and comes after: it is the newest one. Nothing is forgotten here
   Transaction transaction(m_db);
   if (!transaction.started()) {
-    error = std::string("Could not start writing the scan into the cache: ") + sqlite3_errmsg(m_db);
+    error = std::string("Could not start bringing the cache in line with the disk: ") + sqlite3_errmsg(m_db);
     return false;
   }
-  for (const OnDisk &file : files) {
-    if (!isFile((fs::u8path(key) / fs::u8path(file.path)).u8string())) {
-      continue;
-    }
-    Statement insert(m_db, INSERT_IGNORE_FILE_SQL);
-    if (!bindFile(insert, key, file.path, file.md5, file.size, file.updatedAt, "") || !insert.run(error)) {
-      error = "Could not write the file " + file.path + " of " + key + " into the cache: " +
-              (error.empty() ? insert.errorText() : error);
-      return false; // the transaction is undone by its destructor
-    }
+  Statement known(m_db, "SELECT md5, client, mtime_sec, mtime_ns FROM files WHERE target_dir = ? AND path = ?");
+  Statement write(m_db, INSERT_FILE_SQL);
+  if (!known.prepared() || !write.prepared()) {
+    error = std::string("Could not prepare the statements of the cache: ") + sqlite3_errmsg(m_db);
+    return false; // the transaction is undone by its destructor
   }
-  {
-    Statement mark(m_db, "INSERT OR REPLACE INTO targets (target_dir, scanned_at) VALUES (?, ?)");
-    if (!mark.bind({key, nowText()}) || !mark.run(error)) {
-      error = "Could not mark " + key + " as read: " + (error.empty() ? mark.errorText() : error);
+  std::set<std::string> onDisk;
+  for (const OnDisk &file : files) {
+    onDisk.insert(file.path);
+    known.bind({targetDir, file.path});
+    bool current = false;
+    std::string client;
+    if (sqlite3_step(known.get()) == SQLITE_ROW) {
+      current = rowIsCurrent(known.get(), file);
+      client = columnText(known.get(), 1);
+    }
+    known.reset();
+    if (current) {
+      continue; // the file did not change since it was read or received: nothing to read
+    }
+    std::string md5;
+    long long size = 0;
+    if (!md5_of_file(file.full, md5) || !fileSize(file.full, size)) {
+      continue; // it is being written now, or it is gone: the next refresh sees it
+    }
+    std::string updatedAt = utcTimeText(static_cast<std::time_t>(file.mtimeSec));
+    if (!bindFile(write, targetDir, file.path, md5, size, updatedAt, client, file.mtimeSec, file.mtimeNs) ||
+        !write.run(error)) {
+      error = "Could not remember the file " + file.path + " of " + targetDir + ": " +
+              (error.empty() ? write.errorText() : error);
       return false;
     }
+    write.reset();
+    error.clear();
+  }
+  Statement mark(m_db, "INSERT OR REPLACE INTO targets (target_dir, scanned_at) VALUES (?, ?)");
+  if (!mark.bind({targetDir, nowText()}) || !mark.run(error)) {
+    error = "Could not mark " + targetDir + " as read: " + error;
+    return false;
   }
   transaction.commit();
+  return true;
+}
+
+bool BoServerCacheFiles::scan(const std::string &targetDir, bool &read, std::string &error) {
+  read = false;
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_db == nullptr) {
+      error = "The cache is not opened";
+      return false;
+    }
+    Statement lookup(m_db, "SELECT scanned_at FROM targets WHERE target_dir = ?");
+    if (!lookup.bind({targetDir})) {
+      error = std::string("Could not look the target directory up in the cache: ") + lookup.errorText();
+      return false;
+    }
+    if (sqlite3_step(lookup.get()) == SQLITE_ROW) {
+      return true; // the directory was read already
+    }
+  }
+  if (!refresh(targetDir, error)) {
+    return false;
+  }
   read = true;
   return true;
 }
@@ -429,36 +506,59 @@ bool BoServerCacheFiles::scan(const std::string &targetDir, bool &read, std::str
 // the questions
 
 bool BoServerCacheFiles::find(const std::string &targetDir, const std::string &path, CachedFile &file) const {
-  std::lock_guard<std::mutex> lock(m_mutex);
-  if (m_db == nullptr) {
+  std::vector<CachedFile> files;
+  if (!listUnder(targetDir, path, true, files) || files.empty()) {
     return false;
   }
-  Statement statement(m_db, "SELECT path, md5, size, updated_at, client FROM files "
-                            "WHERE target_dir = ? AND path = ?");
-  bool found = false;
-  if (statement.bind({targetDir, path}) && sqlite3_step(statement.get()) == SQLITE_ROW) {
-    file = currentFile(statement.get());
-    found = true;
-  }
-  return found;
+  file = files[0];
+  return true;
 }
 
 bool BoServerCacheFiles::list(const std::string &targetDir, std::vector<CachedFile> &files) const {
+  return listUnder(targetDir, "", true, files);
+}
+
+bool BoServerCacheFiles::listUnder(
+    const std::string &targetDir, const std::string &path, bool exactFile, std::vector<CachedFile> &files
+) const {
   std::lock_guard<std::mutex> lock(m_mutex);
   files.clear();
   if (m_db == nullptr) {
     return false;
   }
-  Statement statement(m_db, "SELECT path, md5, size, updated_at, client FROM files "
-                            "WHERE target_dir = ? ORDER BY path");
-  if (!statement.bind({targetDir})) {
+  std::vector<CachedFile> all;
+  Statement statement(m_db, "SELECT path, md5, size, updated_at, client FROM files WHERE target_dir = ?");
+  if (!statement.bind({targetDir}) || !readFileRows(statement, all)) {
     return false;
   }
-  int result = 0;
-  while ((result = sqlite3_step(statement.get())) == SQLITE_ROW) {
-    files.push_back(currentFile(statement.get()));
+  for (const CachedFile &file : all) {
+    bool taken = path.empty() || file.path == path ||
+                 (!exactFile && startsWith(file.path, path + "/")); // the files inside the directory
+    if (taken) {
+      files.push_back(file);
+    }
   }
-  return result == SQLITE_DONE;
+  std::sort(files.begin(), files.end(), [](const CachedFile &a, const CachedFile &b) { return a.path < b.path; });
+  return true;
+}
+
+bool BoServerCacheFiles::listOnDisk(
+    const std::string &targetDir, const std::string &path, bool exactFile, std::vector<CachedFile> &files
+) {
+  if (!listUnder(targetDir, path, exactFile, files)) {
+    return false;
+  }
+  std::string error;
+  std::vector<CachedFile> here;
+  for (const CachedFile &file : files) {
+    if (isFile((fs::u8path(targetDir) / fs::u8path(file.path)).u8string())) {
+      here.push_back(file);
+    } else {
+      deleted(targetDir, file.path, error); // it is gone from the disk: a hand, a build cleaning up
+    }
+  }
+  files.swap(here);
+  return true;
 }
 
 bool BoServerCacheFiles::targets(std::vector<std::string> &dirs) const {

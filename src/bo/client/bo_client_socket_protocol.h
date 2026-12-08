@@ -97,6 +97,20 @@ public:
   // the server refused: a missing directory, or a server that does not know LIST_FILES
   bool listFiles(const std::string &path, bool withMd5, std::vector<RemoteFile> &files, std::string &error);
 
+  // The files the server knows in the cache of its files — it brings the cache in line with
+  // its disk first, so the files made on the server itself are there too. path: relative to
+  // target_dir ("" — everything); exactFile — that file only, otherwise that file and
+  // everything inside the directory of that path. Returns false with the error when the
+  // server refused: a missing path, or a server that does not know LIST_CACHED_FILES
+  bool listCachedFiles(const std::string &path, bool exactFile, std::vector<RemoteFile> &files, std::string &error);
+
+  // Takes the file of the server (path: relative to target_dir) into localPath — the
+  // directories that are missing are made. The file is written to a temporary file first and
+  // moved to localPath only when its md5 is the one the server named. md5 and size: what was
+  // received. Skipped: the server could not send the file, it could not be written here, or
+  // what came is not what the server named — the reason is in lastSkipReason()
+  FileReply getFile(const std::string &path, const std::string &localPath, std::string &md5, long long &size);
+
   // Sends the file. Skipped: the server could not move the file into place (it is locked or
   // not writable) and goes on with the other files; the reason is in lastSkipReason()
   FileReply sendFile(const std::string &filepath);
@@ -107,6 +121,11 @@ public:
 
 private:
   std::string readReply(size_t maxSize);
+  // the answers to a command that lists the files: one entry per FILE_REQUEST, until
+  // FILES_COMPLETED (the command is sent by the caller)
+  bool readFileList(std::vector<RemoteFile> &files, std::string &error);
+  // reads size bytes and throws them away (a file the server sends although it is not wanted)
+  void discardBytes(long long size);
   // the TLS handshake with the certificate of this machine, then the checks of the server
   void establishTls(const ServerConfig &server);
   // the server does not accept the key of this machine: show the key and where to add it

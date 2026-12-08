@@ -306,6 +306,10 @@ private:
         next = onRunCommand(value);
       } else if (name == "LIST_FILES" || name == "LIST_FILES_MD5") {
         next = onListFiles(value, name == "LIST_FILES_MD5");
+      } else if (name == "LIST_CACHED_FILES") {
+        next = onListCachedFiles(value);
+      } else if (name == "GET_FILE") {
+        next = onGetFile(value);
       } else {
         log("Unknown command '" + name + "' from " + m_peer);
         m_socket.sendAll("\n '" + name + "' unknown command\n\n");
@@ -338,7 +342,9 @@ private:
     }
     name = line.substr(0, n);
     value = trim(line.substr(n));
-    log("Command from " + m_peer + ": " + line.substr(0, 200));
+    if (name != "FILE_REQUEST") { // one per file of a list: too many to be of use in the log
+      log("Command from " + m_peer + ": " + line.substr(0, 200));
+    }
     return 1;
   }
 
@@ -430,9 +436,12 @@ private:
   // The cache of the files of the server: the file that was received is remembered, the one
   // that was deleted is forgotten. A failure is not a reason to break the synchronization:
   // it is said in the log
-  void rememberFile(const std::string &path, const std::string &md5, long long size) {
+  void rememberFile(const std::string &path, const std::string &fullPath, const std::string &md5, long long size) {
     std::string error;
-    if (!m_security.cacheFiles->updated(m_targetDir, path, md5, size, m_clientKey, error)) {
+    long long mtimeSec = 0;
+    long long mtimeNs = 0;
+    fileMtime(fullPath, mtimeSec, mtimeNs);
+    if (!m_security.cacheFiles->updated(m_targetDir, path, md5, size, mtimeSec, mtimeNs, m_clientKey, error)) {
       log("The cache of the files: " + error);
     }
   }
@@ -589,7 +598,7 @@ private:
       return FileResult::WrongMd5;
     }
     if (!relPath.empty()) {
-      rememberFile(relPath, expectedMd5, size);
+      rememberFile(relPath, finalPath, expectedMd5, size);
     }
     reply("ACCEPTED");
     return FileResult::Accepted;
@@ -710,6 +719,119 @@ private:
   // The files and the directories of TARGET_DIR (or of its subdirectory — the value), with
   // the md5 of every file for LIST_FILES_MD5: one entry per FILE_REQUEST, then
   // FILES_COMPLETED. It is what 'bo remote ls' of the client needs
+  // The files of the cache of the server under the path (relative to TARGET_DIR; without a
+  // value — all of them): the cache is brought in line with the disk first, so the files made
+  // on the server itself (a build) are in the answer too. A path that is a file: that file
+  // only; another path: that file and everything inside the directory of that path.
+  // One entry per FILE_REQUEST, then FILES_COMPLETED — what 'bo sync back' is built on
+  bool onListCachedFiles(const std::string &value) {
+    std::string full;
+    std::string error;
+    if (!safeJoin(m_targetDir, value, full, error)) {
+      log("LIST_CACHED_FILES '" + value + "' from " + m_peer + ": " + error);
+      reply("FAILED " + error);
+      return false;
+    }
+    bool exactFile = !value.empty() && isFile(full);
+    if (!value.empty() && !exactFile && !isDir(full)) {
+      log("LIST_CACHED_FILES '" + value + "' from " + m_peer + ": not found");
+      reply("FAILED " + full + " - not found");
+      return false;
+    }
+    // the disk is read now, in this connection: the answer has to be complete
+    if (!m_security.cacheFiles->refresh(m_targetDir, error)) {
+      log("The cache of the files: " + error + " (" + m_peer + ")");
+      reply("FAILED " + error);
+      return false;
+    }
+    std::vector<CachedFile> files;
+    if (!m_security.cacheFiles->listOnDisk(m_targetDir, value, exactFile, files)) {
+      reply("FAILED could not read the cache of the files");
+      return false;
+    }
+    if (!reply("ACCEPTED " + value)) {
+      return false;
+    }
+    for (const CachedFile &file : files) {
+      std::string request;
+      std::string requestValue;
+      if (readCommand(request, requestValue) == 0) {
+        return false;
+      }
+      if (request != "FILE_REQUEST") {
+        log("Expected FILE_REQUEST from " + m_peer + ", got '" + request + "', close connection");
+        reply("FAILED");
+        return false;
+      }
+      if (!reply("FILE " + std::to_string(file.size) + " " + file.md5 + " " + file.path)) {
+        return false;
+      }
+    }
+    std::string request;
+    std::string requestValue;
+    if (readCommand(request, requestValue) == 0) {
+      return false;
+    }
+    if (request != "FILE_REQUEST") {
+      log("Expected FILE_REQUEST from " + m_peer + ", got '" + request + "', close connection");
+      reply("FAILED");
+      return false;
+    }
+    return reply("FILES_COMPLETED");
+  }
+
+  // The client takes the file from the server ('bo sync back'). The answers of this command
+  // end with a newline, unlike the other answers: the client reads the line first and the
+  // bytes of the file right after it. "ACCEPTED <size> <md5>" — then exactly size bytes;
+  // "SKIPPED <reason>" when the file can not be sent — the session goes on
+  bool onGetFile(const std::string &value) {
+    if (!m_hasTargetDir) {
+      reply("FAILED GET_FILE requires TARGET_DIR before\n");
+      return false;
+    }
+    std::string full;
+    std::string error;
+    if (!safeJoin(m_targetDir, value, full, error) || !pathAllowed(full)) {
+      std::string why = error.empty() ? "the path leads outside allowed-dirs of the server" : error;
+      log("GET_FILE '" + value + "' from " + m_peer + " is refused: " + why);
+      return m_socket.sendAll("SKIPPED " + why + "\n");
+    }
+    if (!isFile(full)) {
+      log("GET_FILE '" + value + "' from " + m_peer + ": not found");
+      return m_socket.sendAll("SKIPPED " + value + " - not found on the server\n");
+    }
+    std::string md5;
+    long long size = 0;
+    if (!md5_of_file(full, md5) || !fileSize(full, size)) {
+      return m_socket.sendAll("SKIPPED could not read " + value + " on the server\n");
+    }
+    std::ifstream f(fs::u8path(full), std::ios::binary);
+    if (!f) {
+      return m_socket.sendAll("SKIPPED could not open " + value + " on the server\n");
+    }
+    if (!m_socket.sendAll("ACCEPTED " + std::to_string(size) + " " + md5 + "\n")) {
+      return false;
+    }
+    // exactly size bytes go out: a file that changes while it is sent (a build writing to
+    // it) is noticed by the client through the md5, the connection stays in step
+    char buffer[64 * 1024];
+    long long sent = 0;
+    while (sent < size) {
+      std::streamsize wanted = static_cast<std::streamsize>(std::min<long long>(sizeof(buffer), size - sent));
+      f.read(buffer, wanted);
+      std::streamsize n = f.gcount();
+      if (n < wanted) {
+        std::memset(buffer + n, 0, static_cast<size_t>(wanted - n));
+      }
+      if (!m_socket.sendAll(std::string(buffer, static_cast<size_t>(wanted)))) {
+        return false;
+      }
+      sent += wanted;
+    }
+    log("Sent " + value + " to " + m_peer + " (" + std::to_string(size) + " bytes)");
+    return true;
+  }
+
   bool onListFiles(const std::string &value, bool withMd5) {
     struct Entry {
       bool isDir = false;

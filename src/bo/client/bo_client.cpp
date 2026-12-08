@@ -40,6 +40,7 @@
 #include <chrono>
 #include <filesystem>
 #include <iostream>
+#include <map>
 
 #include "bo_client_socket_protocol.h"
 #include "bo_global.h"
@@ -54,11 +55,13 @@ namespace {
 const std::string ACTION_DELETED = "ACTION_DELETED ";
 const std::string ACTION_SEND_ME_FILE = "ACTION_SEND_ME_FILE ";
 
-void printStatistics(std::chrono::steady_clock::time_point startTime, int filesSynced, int filesToUpdate) {
+// what is done so far: "<what> <done>/<total> at ... sec. Remaining: ... sec"
+void printStatistics(
+    std::chrono::steady_clock::time_point startTime, int filesDone, int filesTotal, const char *what
+) {
   double sec = std::chrono::duration<double>(std::chrono::steady_clock::now() - startTime).count();
-  double remaining =
-    (filesSynced > 0 && filesToUpdate > filesSynced) ? (filesToUpdate - filesSynced) / (filesSynced / sec) : 0.0;
-  std::cout << "Updated " << filesSynced << "/" << filesToUpdate << " at " << sec << " sec. Remaining: " << remaining
+  double remaining = (filesDone > 0 && filesTotal > filesDone) ? (filesTotal - filesDone) / (filesDone / sec) : 0.0;
+  std::cout << what << " " << filesDone << "/" << filesTotal << " at " << sec << " sec. Remaining: " << remaining
             << " sec\n";
 }
 
@@ -109,7 +112,7 @@ bool BoClientSocketHandler::runSync(BoFilesCache &cache, std::vector<SkippedFile
         cache.remove(file);
       }
       synced++;
-      printStatistics(start, synced, total);
+      printStatistics(start, synced, total, "Updated");
     } else if (startsWith(action, ACTION_SEND_ME_FILE)) {
       std::string file = action.substr(ACTION_SEND_ME_FILE.size());
       if (proto.sendFile((fs::u8path(m_workdir) / fs::u8path(file)).u8string()) == FileReply::Accepted) {
@@ -119,7 +122,7 @@ bool BoClientSocketHandler::runSync(BoFilesCache &cache, std::vector<SkippedFile
         skipped.emplace_back(file, proto.lastSkipReason());
       }
       synced++;
-      printStatistics(start, synced, total);
+      printStatistics(start, synced, total, "Updated");
     } else {
       std::cout << "ERROR UNKNOWN ACTION -> " << action << "\n";
       break;
@@ -129,11 +132,64 @@ bool BoClientSocketHandler::runSync(BoFilesCache &cache, std::vector<SkippedFile
     }
     action = proto.actionRequest();
   }
-  printStatistics(start, synced, total);
+  printStatistics(start, synced, total, "Updated");
   if (!cache.save()) {
     fatal(601, "Could not save the cache file " + cache.cachePath());
   }
   return completed && skipped.empty();
+}
+
+// ---------------------------------------------------------------------
+// 'bo sync back'
+
+bool BoClientSocketHandler::runPullBack(
+    BoFilesCache &cache, const SyncPath &syncPath, bool force, std::vector<SkippedFile> &skipped,
+    std::vector<std::string> &leftAlone
+) {
+  skipped.clear();
+  leftAlone.clear();
+  BoClientSocketProtocol proto(m_server, m_homeDir, 60);
+  proto.sendParam("TARGET_DIR", m_server.target_dir);
+  std::vector<RemoteFile> onServer;
+  std::string error;
+  if (!proto.listCachedFiles(syncPath.path, !syncPath.isDir, onServer, error)) {
+    fatal(8, error);
+  }
+  // what has to be taken: what is missing here or differs; a file changed here and not sent
+  // yet is left alone (it is a change of this machine) unless the server's version is forced
+  std::vector<RemoteFile> toTake;
+  const std::map<std::string, FileInfo> &here = cache.files();
+  for (const RemoteFile &file : onServer) {
+    auto known = here.find(file.path);
+    if (known != here.end()) {
+      if (known->second.required_sync != "DELETE" && known->second.md5 == file.md5) {
+        continue; // the same is here already
+      }
+      if (!force && known->second.required_sync == "UPDATE") {
+        leftAlone.push_back(file.path);
+        continue;
+      }
+    }
+    toTake.push_back(file);
+  }
+  auto start = std::chrono::steady_clock::now();
+  int done = 0;
+  for (const RemoteFile &file : toTake) {
+    std::string localPath = (fs::u8path(m_workdir) / fs::u8path(file.path)).u8string();
+    std::string md5;
+    long long size = 0;
+    if (proto.getFile(file.path, localPath, md5, size) == FileReply::Accepted) {
+      long long sec = 0;
+      long long ns = 0;
+      fileMtime(localPath, sec, ns);
+      cache.markDownloaded(file.path, md5, size, sec, ns);
+    } else {
+      skipped.emplace_back(file.path, proto.lastSkipReason());
+    }
+    done++;
+    printStatistics(start, done, static_cast<int>(toTake.size()), "Downloaded");
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------

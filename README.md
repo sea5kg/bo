@@ -21,6 +21,9 @@ Usage:
         everything, the files of one directory or one file; -f sends them even
         when they did not change. For example: bo sync, bo sync src, bo sync src/main.cpp,
         bo sync -f src
+    'bo sync back [-f] [<server>] [<file|dir>]' - take from the server the files that are missing
+        here or differ from those on the server; -f takes them also over the unsent changes of
+        this machine. A file that is not on the server stays here
     'bo diff' - what 'bo sync' would send to the server and delete there now
     'bo remote run <cmd> <arg1> <arg2> ... <argN>' - call command on remote host
     'bo remote ls [-l] [-R] [<path>]' - the files of the server (with the sizes, all levels)
@@ -393,13 +396,27 @@ $ bo sync src/main.cpp        # one file
 $ bo sync .                   # from a subdirectory: the files of it
 $ bo sync -f                  # every file, also the ones that did not change
 $ bo sync -f src              # the files of the directory, also the unchanged ones
+$ bo sync back                # from the server: the files made there (a build) and the ones
+                              # changed there — the other way around
+$ bo sync back -f src/main.cpp
 ```
 
 Without a path everything that changed goes to the server. With a path — only the files
-under it (the path is relative to the current directory); the other
-changes stay marked in the cache and go with the next sync. `-f` is for the files that were
-changed or lost on the server: a plain `bo sync` sends only what changed locally. A path
+under it (the path is relative to the current directory); the other changes stay marked in
+the cache and go with the next sync. `-f` is for the files that were changed or lost on the
+server: a plain `bo sync` sends only what changed locally. A path
 that is not a file or a directory of the project: exit code 14.
+
+`bo sync back` works the other way around: it takes from the server the files that are
+missing here and those that differ from the ones on the server — the results of a build,
+for example — with the same paths and `-f`. The server compares its cache with its disk
+before the answer, so what was made on the server itself is seen. Three things it does
+not do by default: it does not delete a file that is not on the server any more, it does
+not overwrite a file that is changed here and not sent yet (such files are listed as "Not
+taken"), and it does not take a file that is the same. `-f` removes the second and the
+third limit: the version of the server wins. What was taken is written into the cache of
+the client, so the next `bo sync` does not send it back. A path that is neither here nor
+on the server: exit code 8.
 
 ### Run a command on remote machine
 

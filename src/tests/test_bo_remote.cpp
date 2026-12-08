@@ -14,6 +14,8 @@
 //   - 'bo diff': what 'bo sync' would do now, without the server
 //   - 'bo sync <file|dir>' and 'bo sync -f <file|dir>': only the files of the path go to
 //     the server (again), the other changes wait; the mistakes
+//   - 'bo sync back': the files made on the server are taken, an unsent change of this machine
+//     is left alone (-f: the server wins), the paths, the mistakes
 //   - 'bo remote ls' against the server
 //   - the cache of the files of the server: the files received, changed, deleted and the ones
 //     read from the disk
@@ -708,6 +710,82 @@ void testSyncPath(const std::string &workdir, const std::string &targetDir) {
   check(result.exitCode == 3 && contains(result.output, "Usage: bo sync"), "too many words: the usage, exit code 3");
 }
 
+// ---------------------------------------------------------------------
+// 'bo sync back': from the server to here
+
+void testSyncBack(const std::string &workdir, const std::string &targetDir) {
+  RunResult result = runBo({"sync"}, workdir);
+  check(result.exitCode == 0, "everything is synchronized before the test of 'bo sync back'");
+  removeFile(pathJoin(targetDir, "made/on/the/server.txt")); // of the test of the cache: else it is taken too
+  std::string back = pathJoin(workdir, "back");
+  std::string onServer = pathJoin(targetDir, "back");
+  // what happened on the server: a build made files (a binary one too), a file was changed, one deleted
+  writeFile(pathJoin(onServer, "result.txt"), "built on the server\n");
+  writeFile(pathJoin(onServer, "sub/data.bin"), std::string("bin\0\1\2data\n", 11));
+  std::string hello = pathJoin(targetDir, "hello.txt");
+  writeFile(hello, "from the server\n");
+  removeFile(pathJoin(targetDir, "lstest/a.txt"));
+  // a change of this machine that was not sent yet
+  std::string conflict = pathJoin(workdir, "difftest/added.txt");
+  sleepSeconds(1.1);
+  writeFile(conflict, "changed here\n");
+
+  result = runBo({"sync", "back"}, workdir);
+  bool taken = result.exitCode == 0 && contains(result.output, "Downloaded 3/3") &&
+               contentOf(pathJoin(back, "result.txt")) == "built on the server\n" &&
+               contentOf(pathJoin(back, "sub/data.bin")) == std::string("bin\0\1\2data\n", 11) &&
+               contentOf(hello) == "from the server\n" && contentOf(conflict) == "changed here\n" &&
+               contains(result.output, "Not taken") && contains(result.output, "difftest/added.txt");
+  check(taken, "'bo sync back': the files made on the server are taken, a file changed there overwrites the one "
+               "here that did not change; a file changed here and not sent yet is left alone and named");
+  check(isFile(pathJoin(workdir, "lstest/a.txt")),
+        "'bo sync back': a file that is not on the server any more stays here");
+  result = runBo({"diff"}, workdir);
+  bool inStep = result.exitCode == 1 && contains(result.output, "modified:    difftest/added.txt") &&
+                !contains(result.output, "hello.txt") && !contains(result.output, "result.txt");
+  check(inStep, "after 'bo sync back' the cache is in step with the server: only the unsent change is left to send");
+  result = runBo({"sync", "back", "-f", "difftest/added.txt"}, workdir);
+  bool forced = result.exitCode == 0 && contains(result.output, "Downloaded 1/1") && contentOf(conflict) == "added\n" &&
+                !contains(result.output, "Not taken");
+  check(forced, "'bo sync back -f <file>': the version of the server wins over the unsent change of this machine");
+  result = runBo({"sync", "back"}, workdir);
+  check(result.exitCode == 0 && !contains(result.output, "Downloaded") && !contains(result.output, "Not taken"),
+        "'bo sync back' when everything is taken already: nothing to do");
+  result = runBo({"diff"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "Nothing to synchronize"),
+        "... and nothing is left to send: what was taken is not sent back");
+
+  // the path: '.' from a subdirectory, a directory, a file that is not here yet
+  writeFile(pathJoin(onServer, "sub/another.txt"), "another\n");
+  writeFile(pathJoin(onServer, "later.txt"), "later\n");
+  result = runBo({"sync", "back", "."}, pathJoin(workdir, "back/sub"));
+  bool dot = result.exitCode == 0 && contains(result.output, ">only: back/sub/") &&
+             contentOf(pathJoin(back, "sub/another.txt")) == "another\n" && !exists(pathJoin(back, "later.txt"));
+  check(dot, "'bo sync back .' in a subdirectory: only the files under it are taken");
+  result = runBo({"sync", "back", "back"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, ">only: back/ (the directory)") &&
+            contentOf(pathJoin(back, "later.txt")) == "later\n",
+        "'bo sync back <dir>': the files of the directory");
+  writeFile(pathJoin(onServer, "only-there.txt"), "only there\n");
+  result = runBo({"sync", "back", "back/only-there.txt"}, workdir);
+  check(result.exitCode == 0 && contentOf(pathJoin(back, "only-there.txt")) == "only there\n",
+        "'bo sync back <file>': the path may be one of a file that is not here yet");
+  result = runBo({"sync", "back", "base", "back"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, ">only: back/ (the directory)"),
+        "'bo sync back <server> <path>': the first word is the server");
+
+  // mistakes
+  result = runBo({"sync", "back", "no-such-thing"}, workdir);
+  bool noPath = result.exitCode == 8 && contains(result.output, "did not list its files") &&
+                contains(result.output, "not found");
+  check(noPath, "'bo sync back' with a path that is neither here nor on the server: exit code 8 with the reason");
+  result = runBo({"sync", "back", "../../../elsewhere"}, pathJoin(workdir, "back/sub"));
+  check(result.exitCode == 14, "'bo sync back' with a path outside the project: exit code 14");
+  result = runBo({"sync", "back", "a", "b", "c"}, workdir);
+  check(result.exitCode == 3 && contains(result.output, "Usage: bo sync back"),
+        "'bo sync back' with too many words: the usage, exit code 3");
+}
+
 } // namespace
 
 } // namespace test
@@ -760,6 +838,7 @@ int main() {
       testRemoteLs(workdir, targetDir);
       testServerCacheFiles(workdir, targetDir, serverCwd, boHome);
       testSyncPath(workdir, targetDir);
+      testSyncBack(workdir, targetDir);
       check(!exists(pathJoin(serverCwd, "test")), "server does not leave a 'test' file in its working directory");
     }
     server.stop();

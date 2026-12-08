@@ -52,15 +52,14 @@ struct CachedFile {
   long long size = 0;    // in bytes
   std::string updatedAt; // when the file was updated the last time: UTC, "YYYY-MM-DD HH:MM:SS"
   std::string client;    // sha-256 of the public key of the machine that sent the file;
-                         // "" — the file was on the disk already and was read by the scan
+                         // "" — the file was made on the server itself (a build, by hand)
 };
 
 // The cache of the files of the server: an SQLite database next to bo-server.yml with every
 // file of every target directory — its md5, its size, when it was updated the last time and
 // by which machine. A target directory is kept exactly as the clients give it (TARGET_DIR).
-// The cache is filled by the synchronizations (updated / deleted); the files that are in a
-// target directory on the disk already when it is seen the first time are read into it by
-// the scan.
+// The synchronizations fill it in (updated / deleted) and refresh() brings it in line with
+// the disk: the files made on the server itself are read into it too.
 // The connections are served in their own threads: every method may be called from any
 // thread, the database is used by one thread at a time
 class BoServerCacheFiles {
@@ -70,8 +69,8 @@ public:
   BoServerCacheFiles(const BoServerCacheFiles &) = delete;
   BoServerCacheFiles &operator=(const BoServerCacheFiles &) = delete;
 
-  // Opens the database (it is made with its tables when there is none). Returns false with
-  // the error
+  // Opens the database (it is made with its tables when there is none; a base of an earlier
+  // version gets the columns it lacks). Returns false with the error
   bool open(const std::string &dbPath, std::string &error);
 
   // Closes the database; the methods below answer false until it is opened again
@@ -85,18 +84,25 @@ public:
     return m_path;
   }
 
-  // Reads the files that are on the disk in the target directory into the cache — once for
-  // a directory: later on only the synchronizations change its rows (updated, deleted).
-  // The time of the last update of such a file is the time of its modification on the disk.
-  // read: the directory was read by this call (false: it had been read already).
+  // Brings the rows of the target directory in line with the disk: the files that are new
+  // there (made by a build, put by hand) and those whose time of modification changed are
+  // read (their md5). A file that did not change is not read — only its time of modification
+  // is looked at, so it is quick. Nothing is forgotten here (a directory that can not be
+  // read at the moment must not lose its rows): that is done by listOnDisk. Returns false
+  // with the error
+  bool refresh(const std::string &targetDir, std::string &error);
+
+  // The same as refresh(), but once for a directory: later on the synchronizations keep its
+  // rows (refresh() can be called any time). read: the directory was read by this call.
   // Returns false with the error
   bool scan(const std::string &targetDir, bool &read, std::string &error);
 
-  // The file was received from a client: its md5 (the one that was checked), its size and
-  // the machine that sent it are remembered with the current time. Returns false with the error
+  // The file was received from a client: its md5 (the one that was checked), its size, its
+  // time of modification on the disk and the machine that sent it are remembered with the
+  // current time. Returns false with the error
   bool updated(
       const std::string &targetDir, const std::string &path, const std::string &md5, long long size,
-      const std::string &client, std::string &error
+      long long mtimeSec, long long mtimeNs, const std::string &client, std::string &error
   );
 
   // The file was deleted on the request of a client: it is not in the cache any more.
@@ -108,6 +114,18 @@ public:
 
   // All the files of the target directory, sorted by the path. Returns false with the error
   bool list(const std::string &targetDir, std::vector<CachedFile> &files) const;
+
+  // The files of the target directory under the path (relative to the directory; "" —
+  // everything): exactFile — that file only, otherwise that file and everything inside the
+  // directory of that path. Sorted by the path. Returns false with the error
+  bool
+  listUnder(const std::string &targetDir, const std::string &path, bool exactFile, std::vector<CachedFile> &files)
+      const;
+
+  // The same, for giving the files to a client ('bo sync back' asks for them): the rows
+  // whose file is not on the disk any more are forgotten and not answered
+  bool
+  listOnDisk(const std::string &targetDir, const std::string &path, bool exactFile, std::vector<CachedFile> &files);
 
   // The target directories the cache knows — as the clients gave them (TARGET_DIR),
   // sorted. Returns false with the error

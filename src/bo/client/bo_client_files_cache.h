@@ -48,12 +48,13 @@ struct SyncPath {
   std::string path;    // relative to the root of the project, '/' as the separator; "" — everything
   bool isDir = false;  // the files of a directory (path is not "") or one file
 
-  // Is the file (its path relative to the root of the project) a part of it?
+  // Is the file (its path relative to the root of the project) a part of it? A directory
+  // takes the file of the same path too: the path may be one of a file that is not here yet
   bool matches(const std::string &file) const {
     if (path.empty()) {
       return true;
     }
-    return isDir ? file.compare(0, path.size() + 1, path + "/") == 0 : file == path;
+    return isDir ? file == path || file.compare(0, path.size() + 1, path + "/") == 0 : file == path;
   }
 };
 
@@ -100,6 +101,18 @@ public:
   // all the files of the cache: the relative path and what is known about it
   const std::map<std::string, FileInfo> &files() const {
     return m_files;
+  }
+
+  // The file was taken from the server ('bo sync back'): it is in step with the server now,
+  // the next synchronization does not send it back — the entry is made or brought up to date
+  void markDownloaded(const std::string &file, const std::string &md5, long long size, long long sec, long long ns) {
+    FileInfo &info = m_files[file];
+    info.required_sync = "NONE";
+    info.md5 = md5;
+    info.size = size;
+    info.lastModifySec = sec;
+    info.lastModifyNs = ns;
+    info.version++;
   }
 
   bool has(const std::string &file) const {

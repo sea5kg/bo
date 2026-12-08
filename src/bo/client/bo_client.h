@@ -45,6 +45,9 @@
 #include "bo_client_config.h"
 #include "bo_client_files_cache.h"
 
+#include <string>
+#include <vector>
+
 namespace bo {
 
 // a file the server could not write: its path and the reason
@@ -63,6 +66,18 @@ public:
   // skipped: the files the server could not write, with the reasons (they stay in the cache
   // and are sent again by the next sync)
   bool runSync(BoFilesCache &cache, std::vector<SkippedFile> &skipped);
+
+  // 'bo sync back': takes from the server the files that are missing here or differ from
+  // those on the server. The server names the files it knows under the path; a file that is
+  // changed here and not sent yet is left alone unless force — then the version of the
+  // server wins. What is taken goes into the cache of the client as in step with the server.
+  // skipped: the files the server could not send, with the reasons. leftAlone: the files
+  // with changes of this machine that were not sent yet (and were not taken).
+  // Returns false if the connection was lost
+  bool runPullBack(
+      BoFilesCache &cache, const SyncPath &syncPath, bool force, std::vector<SkippedFile> &skipped,
+      std::vector<std::string> &leftAlone
+  );
 
   // Runs the command in the subdir of the target directory.
   // Returns false if the connection was lost; exitStatus is the exit code of the command (-1 if unknown)
