@@ -78,10 +78,14 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 | C→S | `OUTPUT_REQUEST\n` | a request for the next portion of the output |
 | C→S | `LIST_FILES <path>` | the files and the directories of the directory of `TARGET_DIR`, without md5 — section 7 |
 | C→S | `LIST_FILES_MD5 <path>` | the same with the md5 of every file — section 7 |
+| C→S | `LIST_CACHED_FILES <path>` | the files the server knows in the cache of its files, with their md5 — section 7 |
+| C→S | `GET_FILE <path>\n` | the client takes the file from the server — section 7 |
 | C→S | `FILE_REQUEST\n` | a request for the next entry of the list |
 | S→C | `FILE <size> <md5> <path>` | one file of the list: its size, its md5 or `-`, its path relative to the listed directory |
 | S→C | `DIR <path>` | one directory of the list |
 | S→C | `FILES_COMPLETED` | the list is over |
+| S→C | `ACCEPTED <size> <md5>\n` | (`GET_FILE`) the header of the file that follows at once; the only answer that ends with a newline |
+| S→C | `SKIPPED <reason>\n` | (`GET_FILE`) the file can not be sent; the session goes on |
 | S→C | `ACCEPTED` or `ACCEPTED <echo>` | an acknowledgement |
 | S→C | `ACTION_SEND_ME_FILE <path>` | the server is waiting for the file |
 | S→C | `ACTION_DELETED <path>` | the file is deleted on the server |
@@ -101,7 +105,7 @@ The echo in `ACCEPTED` is informational: the client checks only the first 8 byte
 | `TARGET_DIR`, `SUB_DIR`, `CACHE_MD5`, `CACHE_SIZE`, `SEND_BUFFER_SIZE` | the received value |
 | `CACHE_SEND` | none |
 | `RUN_COMMAND` | the parsed array in Python notation, cut to 200 characters: `ACCEPTED ['echo hello']` |
-| `LIST_FILES`, `LIST_FILES_MD5` | the received value |
+| `LIST_FILES`, `LIST_FILES_MD5`, `LIST_CACHED_FILES` | the received value |
 
 The version in the welcome message is informational: the client checks only the beginning
 of the line `Welcome to bo server` and logs a warning when it differs.
@@ -427,6 +431,44 @@ S->C  FILES_COMPLETED
 4. After `LIST_FILES` anything but `FILE_REQUEST` gets `FAILED` and the connection is closed.
 5. Having received `FILES_COMPLETED`, the client closes the connection.
 
+### The list from the cache of the server
+
+`LIST_CACHED_FILES <path>` answers the same way (`FILE_REQUEST`, `FILE <size> <md5>
+<path>`, `FILES_COMPLETED`), but from the cache of the files of the server
+(`bo-server-cache-files.db`, see README) — and only files, no `DIR` entries. Before the
+answer the server brings the cache in line with its disk: a file made or changed on the
+server itself (a build) is read, so the list is what is really there. A row whose file is
+gone from the disk is forgotten and not answered. Implementation:
+`BoServerSocketHandler::onListCachedFiles`, the client side is `BoClientSocketProtocol::listCachedFiles`.
+
+1. The value is a path relative to `TARGET_DIR`; without it — every file. A path that is a
+   file on the server: that file only; another path — that file and everything inside the
+   directory of that path.
+2. A path that is neither a file nor a directory on the server, or one outside `TARGET_DIR`:
+   `FAILED <reason>`, the connection is closed.
+
+### Taking a file from the server
+
+`bo sync back` asks for the list and then takes the files it needs one by one.
+Implementation: `BoServerSocketHandler::onGetFile`, the client side is
+`BoClientSocketProtocol::getFile` (`src/bo/client/bo_client_socket_protocol.cpp`).
+
+```
+C->S  GET_FILE <path>\n
+S->C  ACCEPTED <size> <md5>\n
+C->S  <nothing: the server sends at once>
+S->C  <size bytes — the content of the file>
+C->S  GET_FILE <path>\n            the next file, or the client closes the connection
+```
+
+1. The answers of this command end with `\n` — the only ones that do: the client reads the
+   line first, the bytes of the file may come in the same read.
+2. Exactly `size` bytes follow the header. The client checks the md5 and does not keep what
+   came when it differs.
+3. `SKIPPED <reason>\n` — the file is not there, it can not be read, or the path leads
+   outside the allowed directories: nothing follows, the session goes on.
+4. The file has to be inside the allowed directories (`allowed-dirs`), like for writing.
+
 ## 8. Errors and closing of the connection
 
 A normal end: the client receives `ACTIONS_COMPLETED`, `OUTPUT_FINISHED`, `OUTPUT_FAILED`
@@ -448,6 +490,8 @@ Reaction of the server to errors:
 | After `RUN_COMMAND` something other than `OUTPUT_REQUEST` was received | `FAILED`, closes the connection |
 | `LIST_FILES` of a directory that does not exist, or of a path outside `TARGET_DIR` | `FAILED <reason>`, closes the connection |
 | After `LIST_FILES` something other than `FILE_REQUEST` was received | `FAILED`, closes the connection |
+| `LIST_CACHED_FILES` of a path that is not there, or outside `TARGET_DIR` | `FAILED <reason>`, closes the connection |
+| `GET_FILE` of a file that is not there, can not be read, or lies outside `allowed-dirs` | `SKIPPED <reason>` (with a newline), the session goes on |
 | The connection is not TLS, or the client shows no certificate | the handshake fails, the connection is closed (nothing is answered) |
 | The key of the client is in none of the files of `clients` (or there are no keys) | `FAILED the public key of this client is not in the keys file of the server` instead of the welcome message, then the connection is closed |
 | A command longer than 1 MB, invalid JSON, any exception in the handler | `FAILED`, closes the connection |
@@ -469,6 +513,9 @@ Reaction of the client `bo`:
 - On an abnormal end the snapshot entries stay in the cache (`UPDATE` or `DELETE`) and will
   be sent again in the next session.
 - `TARGET_DIR` is not in `allowed-dirs` of the server: code 13 with the reason.
+- `bo sync back`: the server did not give its list (a path that is not there, a server that
+  does not know `LIST_CACHED_FILES`): code 8. A file the server could not send, or what came
+  is not what the server named: reported with the reason, code 7.
 - `bo remote run` exits with the exit code of the remote command, or with code 1 when the
   command could not be started.
 - `bo remote ls` exits with code 1 when the server refused the list (for example a server

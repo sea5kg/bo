@@ -429,11 +429,35 @@ bool BoClientSocketProtocol::listFiles(
     }
     return false;
   }
+  return readFileList(files, error);
+}
+
+bool BoClientSocketProtocol::listCachedFiles(
+    const std::string &path, bool exactFile, std::vector<RemoteFile> &files, std::string &error
+) {
+  (void)exactFile; // the server tells by its disk whether the path is a file
+  files.clear();
+  std::string command = "LIST_CACHED_FILES " + trim(path) + "\n";
+  if (!m_socket.sendAll(command)) {
+    fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
+  }
+  std::string reply = readReply(1024);
+  if (!startsWith(reply, "ACCEPTED")) {
+    error = "The server did not list its files: " + trim(reply);
+    if (reply.find("unknown command") != std::string::npos) {
+      error += " (a server of bo that does not know LIST_CACHED_FILES yet: update it together with the client)";
+    }
+    return false;
+  }
+  return readFileList(files, error);
+}
+
+bool BoClientSocketProtocol::readFileList(std::vector<RemoteFile> &files, std::string &error) {
   for (;;) {
     if (!m_socket.sendAll("FILE_REQUEST\n")) {
       fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
     }
-    reply = readReply(OUTPUT_READ_SIZE);
+    std::string reply = readReply(OUTPUT_READ_SIZE);
     if (reply == "FILES_COMPLETED") {
       return true;
     }
@@ -458,6 +482,99 @@ bool BoClientSocketProtocol::listFiles(
     }
     files.push_back(file);
   }
+}
+
+void BoClientSocketProtocol::discardBytes(long long size) {
+  long long discarded = 0;
+  while (discarded < size) {
+    std::string chunk;
+    size_t n = static_cast<size_t>(std::min<long long>(64 * 1024, size - discarded));
+    if (m_socket.readSome(chunk, n) <= 0) {
+      return; // the connection is gone: the next command shows it
+    }
+    discarded += static_cast<long long>(chunk.size());
+  }
+}
+
+FileReply BoClientSocketProtocol::getFile(
+    const std::string &path, const std::string &localPath, std::string &md5, long long &size
+) {
+  m_skipReason.clear();
+  md5.clear();
+  size = 0;
+  if (!m_socket.sendAll("GET_FILE " + trim(path) + "\n")) {
+    fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
+  }
+  // the header ends with '\n' (unlike the other answers): the bytes of the file may come in
+  // the same read, readSome() takes what readLine() left in its buffer first
+  std::string header;
+  if (m_socket.readLine(header, 1024) != 1) {
+    fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
+  }
+  header = trim(header);
+  if (startsWith(header, "SKIPPED ")) {
+    m_skipReason = header.substr(8);
+    return FileReply::Skipped;
+  }
+  // ACCEPTED <size> <md5>
+  size_t sizeEnd = header.find(' ', 9);
+  if (!startsWith(header, "ACCEPTED ") || sizeEnd == std::string::npos) {
+    m_skipReason = "the server answered '" + header + "' instead of the file";
+    return FileReply::Skipped;
+  }
+  long long expectedSize = std::atoll(header.substr(9, sizeEnd - 9).c_str());
+  std::string expectedMd5 = trim(header.substr(sizeEnd + 1));
+  std::string dir = std::filesystem::u8path(localPath).parent_path().u8string();
+  std::string error;
+  std::string tmp;
+  if (!dir.empty() && !makeDirs(dir)) {
+    error = "could not create the directory " + dir;
+  } else {
+    tmp = createTempFile(dir, ".bo-", ".download", error);
+  }
+  if (tmp.empty()) {
+    // the bytes are on the way already: they must be read before the next command
+    discardBytes(expectedSize);
+    m_skipReason = error;
+    return FileReply::Skipped;
+  }
+  std::ofstream f(std::filesystem::u8path(tmp), std::ios::binary | std::ios::trunc);
+  if (!f) {
+    discardBytes(expectedSize);
+    removeFile(tmp);
+    m_skipReason = "could not open the temporary file " + tmp;
+    return FileReply::Skipped;
+  }
+  long long received = 0;
+  while (received < expectedSize) {
+    std::string chunk;
+    size_t n = static_cast<size_t>(std::min<long long>(64 * 1024, expectedSize - received));
+    int r = m_socket.readSome(chunk, n);
+    if (r <= 0) {
+      if (r < 0 && m_socket.timedOut()) {
+        removeFile(tmp);
+        fatal(558, "Socket timeout while taking the file " + path);
+      }
+      break; // the server closed the connection or it broke: the md5 will not match
+    }
+    f.write(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+    received += static_cast<long long>(chunk.size());
+  }
+  f.close();
+  std::string actualMd5;
+  if (!md5_of_file(tmp, actualMd5) || actualMd5 != expectedMd5) {
+    removeFile(tmp);
+    m_skipReason = "what came is not the file the server named (md5 " + actualMd5 + ", expected " + expectedMd5 + ")";
+    return FileReply::Skipped;
+  }
+  if (!replaceFile(tmp, localPath, error)) {
+    removeFile(tmp);
+    m_skipReason = "could not move the file to " + localPath + ": " + error;
+    return FileReply::Skipped;
+  }
+  md5 = actualMd5;
+  size = received;
+  return FileReply::Accepted;
 }
 
 // ---------------------------------------------------------------------

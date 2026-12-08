@@ -6,7 +6,10 @@
 //   - two clients at the same time do not interfere; the server keeps working after all
 //     the error cases
 //   - the list of the files: LIST_FILES and LIST_FILES_MD5, the errors around them
+//   - the cache of the files of the server: LIST_CACHED_FILES (the disk compared by the time of
+//     modification) and GET_FILE (the file from the server to the client)
 
+#include <algorithm>
 #include <iostream>
 
 #include "bo_test_protocol.h"
@@ -225,6 +228,149 @@ void testListFiles(ProtocolState &state) {
     checkClosed(client, "not FILE_REQUEST after LIST_FILES: the connection is closed");
   }
   removeRecursively(pathJoin(target, "list"));
+}
+
+// ---------------------------------------------------------------------
+// the cache of the files of the server and taking a file from it ('bo sync back')
+
+// reads exactly size bytes from the socket
+bool receiveBytes(Socket &socket, long long size, std::string &data) {
+  data.clear();
+  while (static_cast<long long>(data.size()) < size) {
+    std::string chunk;
+    long long left = size - static_cast<long long>(data.size());
+    if (socket.readSome(chunk, static_cast<size_t>(left)) <= 0) {
+      return false;
+    }
+    data += chunk;
+  }
+  return true;
+}
+
+// reads the list the server gives until FILES_COMPLETED: the lines "FILE ..." and "DIR ..."
+std::vector<std::string> readList(RawClient &client) {
+  std::vector<std::string> lines;
+  for (int i = 0; i < 1000; i++) {
+    std::string reply = client.cmd("FILE_REQUEST");
+    if (reply == "FILES_COMPLETED") {
+      break;
+    }
+    lines.push_back(reply);
+  }
+  return lines;
+}
+
+bool hasLine(const std::vector<std::string> &lines, const std::string &line) {
+  return std::find(lines.begin(), lines.end(), line) != lines.end();
+}
+
+bool hasLineWith(const std::vector<std::string> &lines, const std::string &end) {
+  for (const std::string &item : lines) {
+    if (endsWith(item, end)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void testCachedFiles(ProtocolState &state) {
+  const std::string &target = state.targetDir;
+  std::string cached = "cached-by-bo.txt";
+  std::string made = "made-by-hand.txt";
+  std::string empty = "empty-cached.txt";
+  writeFile(pathJoin(target, made), "made here\n");
+  writeFile(pathJoin(target, empty), "");
+  {
+    // a file received from a client goes into the cache
+    RawClient client;
+    sendSnapshot(client, target, snapshot({{cached, updateEntry("abc\n")}}));
+    client.recv(); // the answer to the snapshot
+    client.send(ACTION_REQUEST);
+    checkReply(client.recv(), "ACTION_SEND_ME_FILE " + cached, "a file for the cache: the server asks for it");
+    client.send("abc\n");
+    checkReply(client.recv(), "ACCEPTED", "a file for the cache: ACCEPTED");
+  }
+  {
+    RawClient client;
+    client.cmd("TARGET_DIR", target);
+    checkStartsWith(client.cmd("LIST_CACHED_FILES", ""), "ACCEPTED", "LIST_CACHED_FILES without a path: ACCEPTED");
+    std::vector<std::string> lines = readList(client);
+    std::string cachedLine = "FILE 4 " + md5_by_string("abc\n") + " " + cached;
+    std::string madeLine = "FILE 10 " + md5_by_string("made here\n") + " " + made;
+    std::string emptyLine = "FILE 0 " + md5_by_string("") + " " + empty;
+    bool noDirs = true;
+    for (const std::string &item : lines) {
+      noDirs = noDirs && startsWith(item, "FILE ");
+    }
+    bool listed = hasLine(lines, cachedLine) && hasLine(lines, madeLine) && hasLine(lines, emptyLine);
+    check(listed && noDirs,
+          "LIST_CACHED_FILES: every file of the directory with its md5 — the one received, the one made by hand, "
+          "the empty one; no directories");
+    // a file changed by hand since is read again: the disk is compared by the time of modification
+    writeFile(pathJoin(target, cached), "changed by hand\n");
+    client.cmd("LIST_CACHED_FILES", "");
+    lines = readList(client);
+    std::string changedLine = "FILE 16 " + md5_by_string("changed by hand\n") + " " + cached;
+    check(hasLine(lines, changedLine), "LIST_CACHED_FILES: a file changed on the disk is read again");
+    removeFile(pathJoin(target, made));
+    client.cmd("LIST_CACHED_FILES", "");
+    lines = readList(client);
+    check(!hasLineWith(lines, " " + made) && hasLine(lines, emptyLine),
+          "LIST_CACHED_FILES: a file that is gone from the disk is not answered any more");
+    client.cmd("LIST_CACHED_FILES", cached);
+    lines = readList(client);
+    check(lines.size() == 1 && hasLine(lines, changedLine), "LIST_CACHED_FILES <file>: that file only");
+  }
+  {
+    RawClient client;
+    client.cmd("TARGET_DIR", target);
+    std::string missing = pathJoin(target, "no-such-dir");
+    checkReply(client.cmd("LIST_CACHED_FILES", "no-such-dir"), "FAILED " + missing + " - not found",
+               "LIST_CACHED_FILES of a missing path: FAILED");
+    checkClosed(client, "LIST_CACHED_FILES of a missing path: the connection is closed");
+  }
+  {
+    RawClient client;
+    client.cmd("TARGET_DIR", target);
+    checkStartsWith(client.cmd("LIST_CACHED_FILES", ".."), "FAILED Path must be relative",
+                    "LIST_CACHED_FILES '..': FAILED");
+    checkClosed(client, "LIST_CACHED_FILES '..': the connection is closed");
+  }
+  {
+    RawClient client;
+    client.cmd("TARGET_DIR", target);
+    client.send("GET_FILE " + cached + "\n");
+    std::string header;
+    std::string data;
+    bool headerOk =
+        client.socket().readLine(header, 1024) == 1 && header == "ACCEPTED 16 " + md5_by_string("changed by hand\n");
+    check(headerOk, "GET_FILE: the header with the size and the md5 (it ends with a newline)");
+    check(receiveBytes(client.socket(), 16, data) && data == "changed by hand\n",
+          "GET_FILE: the bytes of the file follow the header");
+    // a file of zero size: the header only, nothing follows
+    client.send("GET_FILE " + empty + "\n");
+    bool emptyOk = client.socket().readLine(header, 1024) == 1 && header == "ACCEPTED 0 " + md5_by_string("");
+    client.send("GET_FILE " + cached + "\n");
+    emptyOk = emptyOk && client.socket().readLine(header, 1024) == 1 && startsWith(header, "ACCEPTED 16 ");
+    check(emptyOk, "GET_FILE of a file of zero size: nothing but the header — the next command is read in step");
+    receiveBytes(client.socket(), 16, data);
+    // what can not be sent: SKIPPED with the reason, the session goes on
+    std::vector<std::string> headers;
+    client.send("GET_FILE no-such-file.txt\n");
+    headers.push_back(client.socket().readLine(header, 1024) == 1 ? header : "no line");
+    client.send("GET_FILE ../outside.txt\n");
+    headers.push_back(client.socket().readLine(header, 1024) == 1 ? header : "no line");
+    client.send("GET_FILE " + cached + "\n");
+    headers.push_back(client.socket().readLine(header, 1024) == 1 ? header : "no line");
+    bool skipped = headers[0] == "SKIPPED no-such-file.txt - not found on the server" &&
+                  startsWith(headers[1], "SKIPPED ") && startsWith(headers[2], "ACCEPTED 16 ");
+    check(skipped,
+          "GET_FILE of a file that is not there and of a path outside the target directory: SKIPPED with the "
+          "reason, the session goes on" +
+              (skipped ? "" : " (" + repr(headers[0]) + " | " + repr(headers[1]) + " | " + repr(headers[2]) + ")"));
+  }
+  removeFile(pathJoin(target, cached));
+  removeFile(pathJoin(target, empty));
 }
 
 // ---------------------------------------------------------------------

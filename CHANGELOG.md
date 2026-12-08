@@ -2,6 +2,12 @@
 
 ## [v0.2.1] - (2026 ?? ??)
 
+- `bo sync back [-f] [<server>] [<file|dir>]`: takes from the server the files that are
+  missing here or differ from those on the server (the results of a build). A file that is
+  not on the server stays; a file changed here and not sent yet is left alone — with `-f`
+  the version of the server wins. The server answers from its cache of the files, which is
+  brought in line with its disk before the answer (the time of modification of every file is
+  kept in the cache now). New commands of the protocol: `LIST_CACHED_FILES`, `GET_FILE`
 - `bo sync <file|dir>` and `bo sync -f <file|dir>`: only the files of the path go to
   the server (with `-f`: again, also the ones that did not change); without a path —
   everything, as before. The other changes wait in the cache for the next sync. A path that

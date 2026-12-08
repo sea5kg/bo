@@ -6,7 +6,6 @@
 - split unit-tests and smoke-tests
 - Add new command to client 'bo ignore' - .bo-ignore (the syntax of .gitignore)
 - Add new command to client 'bo remote diff' (the local files against the server by md5)
-- Add new command to client 'bo sync back <file|dir|all>'
 - If the target host is linux: transfer the rights of a file (the mode) too
 
 
