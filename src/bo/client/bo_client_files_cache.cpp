@@ -122,6 +122,7 @@ void BoFilesCache::load() {
       parseLastModify(mtime->scalar, file.lastModifySec, file.lastModifyNs);
     }
     file.version = static_cast<int>(scalarNumber(info->find("version"), 0));
+    file.mode = static_cast<int>(scalarNumber(info->find("mode"), -1)); // -1: a cache of an earlier version
     m_files[item.first] = file;
   }
 }
@@ -138,6 +139,9 @@ bool BoFilesCache::save() const {
     lastModify.scalar = formatLastModify(info.lastModifySec, info.lastModifyNs);
     node.set("last_modify", lastModify);
     node.set("version", YamlValue::makeNumber(info.version));
+    if (info.mode >= 0) {
+      node.set("mode", YamlValue::makeNumber(info.mode));
+    }
     root.set(item.first, node);
   }
   return writeFile(m_cachePath, yamlToString(root));
@@ -159,9 +163,12 @@ int BoFilesCache::rescan(const std::string &workdir, const std::optional<SyncPat
     auto it = m_files.find(rel);
     long long sec = 0;
     long long ns = 0;
+    unsigned int rights = 0;
     if (!fileMtime(full, sec, ns)) {
       continue; // disappeared or not readable
     }
+    // the rights of the file: -1 where there are none (windows)
+    int mode = fileMode(full, rights) ? static_cast<int>(rights) : -1;
     if (it == m_files.end()) {
       FileInfo info;
       info.required_sync = "UPDATE";
@@ -170,6 +177,7 @@ int BoFilesCache::rescan(const std::string &workdir, const std::optional<SyncPat
       info.lastModifySec = sec;
       info.lastModifyNs = ns;
       info.version = 0;
+      info.mode = mode;
       m_files[rel] = info;
       changes++;
     } else if (sec != it->second.lastModifySec || ns != it->second.lastModifyNs) {
@@ -178,12 +186,23 @@ int BoFilesCache::rescan(const std::string &workdir, const std::optional<SyncPat
       fileSize(full, it->second.size);
       it->second.lastModifySec = sec;
       it->second.lastModifyNs = ns;
+      it->second.mode = mode;
       it->second.version++;
       changes++;
-    } else if (force && force->matches(rel)) {
-      it->second.required_sync = "UPDATE"; // forced: the file goes to the server again
+    } else if (it->second.mode >= 0 && mode >= 0 && it->second.mode != mode) {
+      // only the rights changed (chmod): the content does not, but the file goes to the server
+      // again — that is how the rights reach it
+      it->second.required_sync = "UPDATE";
+      it->second.mode = mode;
       it->second.version++;
       changes++;
+    } else {
+      it->second.mode = mode;
+      if (force && force->matches(rel)) {
+        it->second.required_sync = "UPDATE"; // forced: the file goes to the server again
+        it->second.version++;
+        changes++;
+      }
     }
   }
   for (auto &item : m_files) {
@@ -225,6 +244,9 @@ std::string BoFilesCache::snapshot() const {
     node.set("required_sync", YamlValue::makeString(info.required_sync));
     node.set("size", YamlValue::makeNumber(info.size));
     node.set("version", YamlValue::makeNumber(info.version));
+    if (info.mode >= 0) { // the rights of the file: the server sets them where file modes exist
+      node.set("mode", YamlValue::makeNumber(info.mode));
+    }
     root.set(item.first, node);
   }
   return yamlToString(root);

@@ -193,6 +193,7 @@ new.txt:
 | `last_modify` | float | the modification time of the file on the client (Unix time). Not used by the server |
 | `last_modify_formatted` | string | the same time as text. Not used by the server |
 | `version` | integer | the counter of changes of the entry in the client's cache. Not used by the server |
+| `mode` | integer | the rights of the file: the permission bits as a decimal number (493 is 0755). Optional. For `UPDATE`: the server sets these rights where file modes exist (linux); without the field the rights of the existing file are kept and a new file gets `0644`. A client on a system without file modes (windows) does not send it |
 
 - The snapshot is generated with `yaml.dump(..., indent=2)`: the keys are sorted, non-ASCII
   characters are escaped — `"sub/\u043F\u0440\u043E\u0431\u0435\u043B.txt"`.
@@ -200,8 +201,9 @@ new.txt:
 - The entries are processed in the order they appear in the document, so `UPDATE` and `DELETE`
   alternate in the order of the paths.
 - Only `required_sync: UPDATE` and `DELETE` are allowed; for `UPDATE` the fields `md5` and
-  `size` are mandatory. A snapshot that is not a mapping of such entries gets the answer
-  `FAILED` and the connection is closed (section 8).
+  `size` are mandatory, and `mode` — when it is there — has to be a number from 0 to 511.
+  A snapshot that is not a mapping of such entries gets the answer `FAILED` and the
+  connection is closed (section 8).
 - The path in the key must be relative and must not contain `..`: otherwise on the first
   `ACTION_REQUEST` the server answers `FAILED` and closes the connection.
 
@@ -481,7 +483,7 @@ Reaction of the server to errors:
 |---|---|
 | An unknown command | `\n '<name>' unknown command\n\n`, closes the connection |
 | Snapshot: md5 does not match | `WRONG_MD5`, closes the connection |
-| Snapshot: YAML not parsed, not a mapping, an entry without a mandatory field or with a different `required_sync` | sends `FAILED` after `ACCEPTED` and closes the connection |
+| Snapshot: YAML not parsed, not a mapping, an entry without a mandatory field, with a different `required_sync` or with a wrong `mode` | sends `FAILED` after `ACCEPTED` and closes the connection |
 | The path of a snapshot entry leads outside `TARGET_DIR`: `..`, an absolute path | answers `FAILED` to `ACTION_REQUEST` and closes the connection |
 | `TARGET_DIR` is not inside one of `allowed-dirs` of the settings (section 10) | `FAILED the target directory is not in allowed-dirs of the server`, closes the connection |
 | A file of the snapshot leads outside `allowed-dirs`: a symbolic link inside `TARGET_DIR` | not written: `SKIPPED <reason>`; a deletion: `FAILED`, closes the connection |

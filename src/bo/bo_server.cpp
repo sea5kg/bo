@@ -208,6 +208,13 @@ bool validateCache(const YamlValue &cache, std::string &error) {
         error = "Cache entry without md5/size: '" + item.first + "'";
         return false;
       }
+      // the rights of the file (optional): the permission bits, 0..0777
+      const YamlValue *mode = info->find("mode");
+      long long modeValue = 0;
+      if (mode != nullptr && (!mode->toLongLong(modeValue) || modeValue < 0 || modeValue > 0777)) {
+        error = "Cache entry with a wrong mode (it must be a number from 0 to 511): '" + item.first + "'";
+        return false;
+      }
     }
   }
   return true;
@@ -534,9 +541,15 @@ private:
   // or SKIPPED with the reason when the file could not be written on this server.
   // relPath: the file of a client — it goes into the cache of the files before ACCEPTED
   // (so the client, having got ACCEPTED, knows that the server remembers the file);
-  // "" — the cache snapshot of the client
-  FileResult receiveFile(const std::string &finalPath, const std::string &expectedMd5, long long size,
-                         const std::string &relPath = "") {
+  // "" — the cache snapshot of the client.
+  // mode: the rights of the file from the entry of the client ('mode'). A system without
+  // file modes, or a client that does not send them, gives modeGiven = false: then the
+  // rights of the existing file are kept, a new one gets 0644. The rights are set where
+  // file modes exist (linux); on windows this does nothing
+  FileResult receiveFile(
+      const std::string &finalPath, const std::string &expectedMd5, long long size, const std::string &relPath = "",
+      unsigned int wantedMode = 0644, bool modeGiven = false
+  ) {
     std::string dir = parentPath(finalPath);
     std::string error;
     std::string tmp;
@@ -551,7 +564,11 @@ private:
       return skipFile(finalPath, error);
     }
     unsigned int mode = 0644;
-    fileMode(finalPath, mode); // keeps the mode of the existing file
+    if (modeGiven) {
+      mode = wantedMode; // the rights of the file as the client has them
+    } else {
+      fileMode(finalPath, mode); // keeps the mode of the existing file
+    }
     bool ok = false;
     try {
       {
@@ -687,10 +704,15 @@ private:
       } else {
         long long size = 0;
         info.find("size")->toLongLong(size);
+        // the rights of the file from the entry ('mode'): where the system has file modes
+        long long modeValue = 0;
+        const YamlValue *mode = info.find("mode");
+        bool modeGiven = mode != nullptr && mode->toLongLong(modeValue) && modeValue >= 0 && modeValue <= 0777;
+        unsigned int rights = modeGiven ? static_cast<unsigned int>(modeValue) : 0644;
         if (!reply("ACTION_SEND_ME_FILE " + path)) {
           return false;
         }
-        FileResult received = receiveFile(full, info.find("md5")->scalar, size, path);
+        FileResult received = receiveFile(full, info.find("md5")->scalar, size, path, rights, modeGiven);
         if (received == FileResult::WrongMd5) {
           log("Failed to receive " + path + ", close connection " + m_peer);
           return false;

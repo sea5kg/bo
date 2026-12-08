@@ -4,10 +4,12 @@
 ## [v0.2.1]
 
 - split unit-tests and smoke-tests
-- Add new command to client 'bo ignore' - .bo-ignore (the syntax of .gitignore)
+- Add new command to client 'bo ignore' - .bo-ignore (ignores must be in config)
 - Add new command to client 'bo remote diff' (the local files against the server by md5)
-- If the target host is linux: transfer the rights of a file (the mode) too
-
+- Add new client command 'bo remote run'
+- Add new client command 'bo remote nowait-run'
+- Add new client command 'bo remote ps' - look all or only running via bo (server config).
+- Add new client command 'bo remote kill-process <regexp>' (discuss and server config)
 
 ## [v0.3.0]
 

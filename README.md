@@ -418,6 +418,12 @@ third limit: the version of the server wins. What was taken is written into the 
 the client, so the next `bo sync` does not send it back. A path that is neither here nor
 on the server: exit code 8.
 
+The rights of a file go to the server with the file — where the server has file modes
+(linux): an executable script stays executable, a file for the owner only stays so. A
+change of the rights alone (`chmod`) is noticed by the next `bo sync` and sends the file.
+`bo sync back` does not bring the rights back: what it takes gets the usual rights of a
+new file.
+
 ### Run a command on remote machine
 
 ```
