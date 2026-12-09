@@ -51,6 +51,15 @@ The known defects. An item is removed once it is fixed (see `AGENTS.md`).
 - [ ] **`wsjcpp-yaml` is compiled but not used.** For `config.yml` and the snapshots there is
   an own parser (`bo_yaml.cpp`): `wsjcpp-yaml` does not decode `\uXXXX` in double quotes and
   drops the backslash of an unknown escape sequence.
+- [ ] **A file whose time can not be read is skipped silently.** `BoFilesCache::rescan`
+  (`bo_client_files_cache.cpp`): when `fileMtime` fails (`stat` — a broken symbolic link, a
+  file that disappeared between the listing and the call, a file without the right to read
+  its attributes) the file is passed over with `continue`, without a line in the output: it is
+  neither in the cache nor sent, and "Changes" is less than "Found all files" with nothing
+  said. Seen on a real project (the maintainer, 2026 Dec 09): 18352 files found, 18349
+  changes; which 3 files they were is not found out. What is needed: the skipped files are
+  named with the reason (or their number in the line with the changes), and how the symbolic
+  links have to be treated is decided.
 - [ ] **Small things:** `.clang-format` is empty; the binary is built into the root of the
   repository.
 
