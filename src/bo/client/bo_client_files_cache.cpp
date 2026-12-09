@@ -91,11 +91,7 @@ void parseLastModify(const std::string &text, long long &seconds, long long &nan
 
 } // namespace
 
-BoFilesCache::BoFilesCache(const std::string &cachePath) {
-  // config.yml files written long ago point to a ".sqlite" cache (the old python
-  // version): the cache of bo gets its own name unless the path is already a ".yml" file
-  m_cachePath =
-    cachePath.size() > 4 && cachePath.compare(cachePath.size() - 4, 4, ".yml") == 0 ? cachePath : cachePath + ".yml";
+BoFilesCache::BoFilesCache(const std::string &cachePath) : m_cachePath(cachePath) {
 }
 
 // ---------------------------------------------------------------------

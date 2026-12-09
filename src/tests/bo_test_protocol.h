@@ -44,7 +44,7 @@ std::string deleteEntry();
 std::string updateEntry(const std::string &content);
 
 // The YAML of the snapshot: path -> entry, sorted by the path like the client of bo sends it.
-// escaped: the non-ascii letters of the paths as \uXXXX (the old python client writes so)
+// escaped: the non-ascii letters of the paths as \uXXXX (a YAML writer is allowed to do so)
 std::string snapshot(const std::map<std::string, std::string> &entries, bool escaped = false);
 
 // Sends TARGET_DIR, the cache parameters, CACHE_SEND and the snapshot itself.

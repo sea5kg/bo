@@ -177,8 +177,7 @@ creates the default one, see "Run bo server" below):
 | `server-key-private` | a private key of the server of your own instead of `server.key` next to the settings, see "Run bo server" |
 | `server-key-public` | where the public key of that key goes (optional) |
 
-`require_tls` of the settings before v0.2.1 is ignored (with a warning): TLS is always used
-now.
+A key that is not in this list is a mistake: the server does not start and names the key. TLS is always used now.
 
 ### Mutual authentication by public keys (like authorized_keys in ssh)
 
@@ -211,8 +210,9 @@ prints the public key of this machine (`BO_HOME/id.pub`) and its sha-256.
 installed; on Windows put `libssl-3-x64.dll` and `libcrypto-3-x64.dll` (or `libssl-3.dll`
 and `libcrypto-3.dll`) next to `bo.exe`. OpenSSL 1.1 is not supported. Without the library
 the server does not start (exit code 31) and the client does not connect (exit code 12).
-`tls: off` in the client config is ignored with a warning. A client and a server of different
-versions do not understand each other: before v0.2.1 the connection began in the open.
+A client and a server of different versions do not understand each other: before v0.2.x
+the connection began in the open. The settings of v0.1.x are not supported any more: an
+unknown key in `bo-server.yml` or in `config.yml` is a mistake the program names.
 
 ## How to use
 

@@ -21,4 +21,5 @@
 - Redesign from bo_yaml to wsjcpp-yaml (need fix)
 - Upload to several threads
 - Add new commands ls, rm, sync
+- Redesign work with database on https://github.com/sea5kg/sea5kg-sqlite3-wrapper
 

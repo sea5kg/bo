@@ -51,7 +51,6 @@ struct ServerConfig {
   int port = DEFAULT_PORT;
   std::string target_dir;
   std::string cache_path;
-  std::string tls = "auto";    // not used any more (the connection is always TLS): "off" warns
   std::string tls_fingerprint; // the expected SHA-256 of the server certificate (pinning)
 };
 

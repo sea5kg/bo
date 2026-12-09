@@ -600,7 +600,7 @@ std::string writeTestConfig(
                        yamlQuote(targetDir) +
                        "\n"
                        "        cache_path: " +
-                       yamlQuote(pathJoin(boHome, md5_by_string(cacheName) + ".sqlite")) + "\n";
+                       yamlQuote(pathJoin(boHome, md5_by_string(cacheName) + ".yml")) + "\n";
   for (const auto &setting : settings) {
     config += "        " + setting.first + ": " + yamlQuote(setting.second) + "\n";
   }

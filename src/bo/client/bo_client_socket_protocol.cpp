@@ -167,9 +167,6 @@ BoClientSocketProtocol::BoClientSocketProtocol(const ServerConfig &server, const
   if (!m_socket.isValid()) {
     fatal(error == "Connection refused" ? 9 : 10, error);
   }
-  if (toLower(trim(server.tls)) == "off") {
-    std::cout << "WARNING: tls 'off' in the config is ignored: the connection is always TLS now\n";
-  }
   establishTls(server);
   // the first message of the server comes inside TLS: the welcome, or the refusal of this machine
   m_welcome = readReply(1024);
@@ -201,8 +198,7 @@ void BoClientSocketProtocol::establishTls(const ServerConfig &server) {
     fatal(
       12,
       error + " (the server only accepts a machine whose key is in the keys of the server: is the public key of this "
-              "machine, 'bo config pubkey', there? A server of bo before v0.2.1 speaks the old protocol with "
-              "STARTTLS and has to be updated together with the client)"
+              "machine, 'bo config pubkey', there?"
     );
   }
   std::string fingerprint;

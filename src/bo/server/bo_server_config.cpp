@@ -202,9 +202,6 @@ bool BoServerConfig::load(std::string &error) {
         return false;
       }
       port = static_cast<int>(number);
-    } else if (key == "require_tls") {
-      // TLS is always on now: the key of the old settings is taken, but does nothing
-      std::cout << "WARNING: 'require_tls' in " << m_configPath << " is ignored: TLS is always used now\n";
     } else if (key == "server-key-private" || key == "server-key-public") {
       if (!value.isScalar() || trim(value.scalar).empty()) {
         error = "'" + key + "' in " + m_configPath + " must be the path of the key";
@@ -226,11 +223,6 @@ bool BoServerConfig::load(std::string &error) {
           }
           clients.push_back(absolutePath(m_configDir, trim(item.scalar)));
         }
-      } else if (value.isScalar() && !trim(value.scalar).empty()) {
-        // one directory without a list: the same as a list with one path
-        std::cout << "NOTE: 'clients' in " << m_configPath << " is one directory; several go as a list:\n"
-                  << "      clients:\n        - " << trim(value.scalar) << "\n        - D:/bo/keys\n";
-        clients.push_back(absolutePath(m_configDir, trim(value.scalar)));
       } else {
         error = "'clients' in " + m_configPath + " must be the list of the directories with the keys";
         return false;
@@ -299,10 +291,8 @@ bool BoServerConfig::readClientKeys(std::vector<std::string> &hashes, int &missi
     if (isDir(client)) {
       std::vector<std::string> ofDir = filesInDir(client);
       files.insert(files.end(), ofDir.begin(), ofDir.end());
-    } else if (isFile(client)) {
-      files.push_back(client);
     } else {
-      missing++;
+      missing++; // there is no such directory
     }
   }
   for (const std::string &file : files) {
