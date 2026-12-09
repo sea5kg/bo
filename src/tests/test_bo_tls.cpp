@@ -433,7 +433,6 @@ int main() {
   using namespace bo::test;
   initTests();
   std::cout << "=== bo security (TLS, the keys of the machines, known_hosts) end-to-end test ===" << std::endl;
-  unsetEnvVar("BO_REQUIRE_TLS");
 
   struct Case {
     const char *name;

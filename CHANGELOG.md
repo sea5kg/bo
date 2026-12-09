@@ -2,6 +2,10 @@
 
 ## [v0.2.1] - (2026 ?? ??)
 
+- The settings of v0.1.x are not supported any more (the development is active, nobody
+  upgrades from them): `require_tls` and `clients: <file>` of `bo-server.yml` (one file with
+  all the keys), `tls` in `config.yml` of the client and the `.sqlite` cache path of the
+  python version are not accepted — an unknown key is named and the program stops
 - The rights of a file go to the server with the file: `mode` of a snapshot entry (the
   permission bits); the server sets them where file modes exist (linux), and a change of the
   rights alone (`chmod`) sends the file. A client on windows does not send the rights

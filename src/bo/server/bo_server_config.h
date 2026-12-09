@@ -95,9 +95,9 @@ public:
     return m_port;
   }
 
-  // 'clients': the directories with the public keys of the machines that may connect. Only
-  // these machines may connect, over TLS with the certificate of the key. When there are
-  // no keys at all: nobody may connect
+  // 'clients': the directories with the public keys of the machines that may connect — a list
+  // (one file per machine). Only these machines may connect, over TLS with the certificate
+  // of the key. When there are no keys at all: nobody may connect
   const std::vector<std::string> &clients() const {
     return m_clients;
   }
@@ -121,8 +121,7 @@ public:
   bool isDirAllowed(const std::string &dir) const;
 
   // The public keys of the machines that may connect: the sha-256 of every key found in the
-  // 'clients' directories (an entry of the list that is a file is read as one keys file).
-  // missing: how many entries are neither a directory nor a file. The directories are read
+  // 'clients' directories. missing: how many of the directories do not exist. They are read
   // every time, so keys can be added without a restart. Returns false with the error when a
   // file can not be read
   bool readClientKeys(std::vector<std::string> &hashes, int &missing, std::string &error) const;

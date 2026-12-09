@@ -575,9 +575,8 @@ does not start, `bo server init` creates the default one:
 | `server-key-private` | the private key of the server (PEM) in a file of your own instead of `server.key` — see below |
 | `server-key-public` | the public key of the server (PEM) — see below; goes only together with `server-key-private` |
 
-`require_tls` of the settings before v0.2.1 is accepted and ignored (with a warning): TLS
-is always used. `clients: <path>` without a list is the same as a list with one path (the
-server prints a note about it in the log).
+Any other key the server does not start and names the key.
+The settings of v0.1.x are not supported.
 
 **The allowed directories** (`allowed-dirs`, a list; a relative path is relative to the
 directory of the settings): `TARGET_DIR` of a client has to be one of them or inside one of
@@ -606,8 +605,7 @@ the key one directory — `clients` next to the settings): the public keys of th
 that are allowed to connect, like `authorized_keys` in ssh — but one file per machine, with
 any file name. The content of a file is PEM blocks `PUBLIC KEY` (or `CERTIFICATE` — the key
 is taken from the certificate); the lines outside the blocks are ignored, `#` comments are
-allowed. An entry of the list that is a file (not a directory) is read as one such file,
-with as many keys as it has. A machine whose key is in none of the files is not allowed;
+allowed. A machine whose key is in none of the files is not allowed;
 empty and missing directories contribute nothing — when there are no keys at all, nobody is
 allowed. The files are read on every connection — keys can be added without restarting the
 server.
@@ -628,7 +626,6 @@ section of the server:
 | Field | Meaning |
 |---|---|
 | `tls_fingerprint` | the expected fingerprint of the server certificate; on a mismatch the client refuses the session (code 12) |
-| `tls` | not used any more: the connection is always TLS (`off` is ignored with a warning) |
 
 **The order of a session:**
 

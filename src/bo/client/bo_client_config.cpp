@@ -204,7 +204,6 @@ bool BoConfig::getServer(const std::string &workdir, const std::string &name, Se
   server.port = static_cast<int>(port);
   server.target_dir = scalarText(item->find("target_dir"), "");
   server.cache_path = scalarText(item->find("cache_path"), "");
-  server.tls = scalarText(item->find("tls"), "auto");
   server.tls_fingerprint = toLower(trim(scalarText(item->find("tls_fingerprint"), "")));
   return true;
 }

@@ -4,9 +4,9 @@
 //   - 'bo server init': the default file, an empty directory for the keys of the machines and
 //     the keys of the server (server.key, server.crt, server.pub); an existing file is kept
 //   - port and 'clients' (the list of the directories with the keys of the machines) of the
-//     settings: relative paths, several directories, one file per machine, a file in the list
+//     settings: relative paths, several directories, one file per machine; a key of the old
+//     settings (require_tls) is refused like any unknown one
 //   - the keys decide who may connect (the connection is TLS, the client has to be one of
-//     the machines); 'require_tls' of the old settings is ignored with a warning
 //   - 'allowed-dirs': the directories the clients may work in (inside them, relative, '..',
 //     a symbolic link, an empty list, mistakes), and what 'bo sync' gets outside them
 //   - the keys of the server itself: server.key, server.crt, server.pub in its directory (made
@@ -462,34 +462,6 @@ void testClientsDirs() {
   }
 }
 
-void testClientsOneFile() {
-  // a file in the list (instead of a directory) is read as one keys file — with several keys
-  std::string dir = scenarioDir("clients_one_file");
-  makeDirs(dir);
-  writeFile(pathJoin(dir, "bo-server.yml"), "port: " + std::to_string(SERVER_PORT) + "\nclients: ./auth_keys\n");
-  std::string publicKey;
-  std::string otherKey;
-  readFile(testIdentity().pubPath, publicKey);
-  std::string identities = pathJoin(dir, "identities");
-  makeDirs(pathJoin(identities, "other"));
-  std::string error;
-  Tls::ensureIdentity(pathJoin(identities, "other"), error);
-  readFile(pathJoin(pathJoin(identities, "other"), "id.pub"), otherKey);
-  writeFile(pathJoin(dir, "auth_keys"), "# two machines in one file\n" + otherKey + publicKey);
-  TestServer server;
-  if (!checkStarted(server, dir, "'clients: <file>' without a list: the server starts")) {
-    return;
-  }
-  {
-    RawClient client(SERVER_PORT, pathJoin(identities, "other"));
-    check(client.tlsEstablished && startsWith(client.welcome, "Welcome to bo server"),
-          "'clients: <file>': the file is read, with all its keys");
-  }
-  RawClient raw;
-  check(raw.tlsEstablished && startsWith(raw.welcome, "Welcome to bo server"),
-        "'clients: <file>': the second key of the file lets its machine in too");
-}
-
 void testClientsKey() {
   std::string dir = scenarioDir("clients_key");
   makeDirs(dir);
@@ -536,6 +508,8 @@ void testInvalidSettings() {
   std::vector<std::pair<std::string, std::string>> cases = {
       {"must be a number from 1 to 65535", "port: abc\n"},
       {"Unknown key 'prot'", "prot: 1\n"},
+      {"Unknown key 'require_tls'", "require_tls: false\n"}, // the settings before v0.1.x
+      {"'clients' in " + configPath + " must be the list of the directories with the keys", "clients: ./auth_keys\n"},
       {"'clients' in " + configPath + " has an empty path", "clients:\n  - ./auth_keys\n  - \n"},
       {"is not a YAML mapping", "{[not yaml"},
   };
@@ -649,25 +623,6 @@ void testServerKeys() {
   }
 }
 
-// ---------------------------------------------------------------------
-// BO_REQUIRE_TLS over require_tls
-
-void testOldRequireTls() {
-  // 'require_tls' of the settings before v0.2.1 is no mistake: TLS is always used now
-  std::string dir = scenarioDir("old_require_tls");
-  makeDirs(dir);
-  writeFile(pathJoin(dir, "bo-server.yml"), "port: " + std::to_string(SERVER_PORT) + "\nrequire_tls: false\n");
-  TestServer server;
-  std::string error;
-  bool started = server.start(dir, error);
-  std::string output;
-  for (const std::string &line : server.outputTail(50)) {
-    output += line;
-  }
-  check(started && contains(output, "require_tls") && contains(output, "ignored"),
-        "'require_tls' of the old settings: the server starts and warns that TLS is always used now" +
-            (error.empty() ? "" : ": " + error));
-}
 
 // ---------------------------------------------------------------------
 // allowed-dirs: the directories the clients may work in
@@ -987,11 +942,9 @@ int main() {
   testPort();
   testConfigDir();
   testClientsDirs();
-  testClientsOneFile();
   testClientsKey();
   testInvalidSettings();
   testServerKeys();
-  testOldRequireTls();
   testAllowedDirs();
   testGracefulStop();
   testWinServiceLog();

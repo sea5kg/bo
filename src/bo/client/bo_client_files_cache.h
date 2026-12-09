@@ -109,8 +109,9 @@ public:
   // The file was taken from the server ('bo sync back'): it is in step with the server now,
   // the next synchronization does not send it back — the entry is made or brought up to date.
   // mode: the rights of the file as they are here after the taking (-1 — not known)
-  void
-  markDownloaded(const std::string &file, const std::string &md5, long long size, long long sec, long long ns, int mode) {
+  void markDownloaded(
+      const std::string &file, const std::string &md5, long long size, long long sec, long long ns, int mode
+  ) {
     FileInfo &info = m_files[file];
     info.required_sync = "NONE";
     info.md5 = md5;

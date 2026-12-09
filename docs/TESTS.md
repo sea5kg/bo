@@ -16,7 +16,7 @@ test_bo_server     the settings of the server (bo-server.yml, 'bo server init', 
                    clients directories and the keys of the server (server.key, server-key-private),
                    the cache of the files (the base of the server: the scan, the refresh, a base of
                    an earlier version), 'allowed-dirs', the stop on SIGTERM, 'bo win-service'
-                   without the service manager: 132 checks
+                   without the service manager: 130 checks
 ```
 
 ## Running
