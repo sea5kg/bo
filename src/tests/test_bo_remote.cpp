@@ -16,8 +16,10 @@
 //     the server (again), the other changes wait; the mistakes
 //   - 'bo sync back': the files made on the server are taken, an unsent change of this machine
 //     is left alone (-f: the server wins), the paths, the mistakes
-//   - the rights of a file (chmod, an executable script) go to the server with 'bo sync'; a cache
-//     of an earlier version does not send everything again
+//   - the rights of a file (chmod, an executable script) go to the server with 'bo sync'; a YAML
+//     cache of an earlier version is not read (everything is sent once)
+//   - the cache of the client is an SQLite base: made by load(), kept in the file, the single
+//     rows are written at once
 //   - 'bo remote ls' against the server
 //   - the cache of the files of the server: the files received, changed, deleted and the ones
 //     read from the disk
@@ -33,7 +35,10 @@
 #include "bo_global.h"
 #include "bo_test_protocol.h"
 #include "bo_test_utils.h"
+#include "bo/client/bo_client_files_cache.h"
+#include "bo/utils/bo_sqlite.h"
 #include "bo/server/bo_server_cache_files.h"
+#include "sqlite3.h"
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -553,7 +558,7 @@ void testServerCacheFiles(
 ) {
   BoServerCacheFiles cache;
   std::string error;
-  if (!cache.open(pathJoin(serverCwd, "bo-server-cache-files.db"), error)) {
+  if (!cache.open(pathJoin(serverCwd, "bo-server-cache-files.sqlite"), error)) {
     check(false, "the cache of the files of the server is opened by the test: " + error);
     return;
   }
@@ -791,10 +796,10 @@ void testSyncBack(const std::string &workdir, const std::string &targetDir) {
 // ---------------------------------------------------------------------
 // the rights of a file go to the server with the file ('mode' of the snapshot)
 
-// the cache of the client for this project: the .yml file of BO_HOME that is not the config
+// the cache of the client for this project: the .sqlite file of BO_HOME
 std::string cacheFileOf(const std::string &boHome) {
   for (const std::string &name : listDir(boHome)) {
-    if (endsWith(name, ".yml") && name != "config.yml") {
+    if (endsWith(name, ".sqlite")) {
       return pathJoin(boHome, name);
     }
   }
@@ -833,26 +838,90 @@ void testFileMode(const std::string &workdir, const std::string &targetDir, cons
   check(result.exitCode == 0 && fileMode(secretOnServer, mode) && mode == 0600,
         "a file readable by the owner only stays so");
 
-  // the rights are kept in the cache of the client; one of an earlier version (without them)
-  // does not send everything again
+  // The cache is an SQLite base now; one of an earlier version (YAML) is not read: the next
+  // synchronization scans everything again and sends all the files once
   std::string cachePath = cacheFileOf(boHome);
-  std::string content;
-  bool hasMode = !cachePath.empty() && readFile(cachePath, content) && contains(content, "\"mode\": 493");
-  if (hasMode) {
-    std::string without;
-    for (const std::string &line : split(content, '\n')) {
-      if (!contains(line, "\"mode\"")) {
-        without += line + "\n";
-      }
-    }
-    hasMode = writeFile(cachePath, without) && !contains(without, "\"mode\"");
-  }
+  bool removed = !cachePath.empty() && removeFile(cachePath);
   result = runBo({"sync"}, workdir);
-  check(hasMode && result.exitCode == 0 && contains(result.output, "Updated 0/0") && readFile(cachePath, content) &&
-                 contains(content, "\"mode\": 493"),
-        "the rights are kept in the cache of the client; a cache of an earlier version (without the rights) does "
-        "not send everything again");
+  int files = static_cast<int>(listFiles(workdir).size());
+  std::string all = "Updated " + std::to_string(files) + "/" + std::to_string(files) + " at";
+  bool resent = removed && result.exitCode == 0 && contains(result.output, all) && isFile(cachePath);
+  check(resent, "a cache of an earlier version is not read: the next 'bo sync' sends all the files once, "
+                "into a new base");
+  result = runBo({"sync"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "Updated 0/0"),
+        "... and after that there is nothing left to send");
   check(fileMode(scriptOnServer, mode) && mode == 0755, "... and the script on the server is executable as before");
+}
+
+// ---------------------------------------------------------------------
+// the cache of the client: an SQLite base (BoFilesCache)
+
+void testFilesCache() {
+  std::string dir = prepareTestDir("test_bo_remote/files_cache");
+  std::string work = pathJoin(dir, "work");
+  std::string dbPath = pathJoin(dir, "cache.sqlite");
+  writeFile(pathJoin(work, "a.txt"), "a\n");
+  writeFile(pathJoin(work, "sub/b.txt"), "b\n");
+  writeFile(pathJoin(work, "c.txt"), "c\n");
+  setFileMode(pathJoin(work, "c.txt"), 0640);
+  std::string error;
+  {
+    BoFilesCache cache(dbPath);
+    cache.load();
+    check(isFile(dbPath) && cache.numberOfFilesToUpdate() == 0,
+          "load() makes the base of the cache when there is none: nothing is known yet");
+    check(cache.rescan(work) == 3 && cache.numberOfFilesToUpdate() == 3, "the first scan: every file is new");
+    check(cache.save(error) && error.empty(), "save() writes the whole cache into the base");
+    std::string snapshot = cache.snapshot();
+    check(contains(snapshot, "\"a.txt\":") && contains(snapshot, "\"sub/b.txt\":"),
+          "the snapshot for the server is made from the cache");
+    cache.markSynced("a.txt"); // one row at once
+    cache.markSynced("sub/b.txt");
+    cache.remove("c.txt"); // as when the server deleted it
+  }
+  {
+    BoFilesCache cache(dbPath);
+    cache.load();
+    bool kept = cache.numberOfFilesToUpdate() == 0 && cache.has("a.txt") && !cache.has("c.txt") &&
+                cache.files().at("sub/b.txt").required_sync == "NONE";
+    check(kept, "the cache is kept in the base: what was changed one row at a time too");
+    check(cache.rescan(work) == 1, "the scan after opening it again: nothing changed on the disk, c.txt is new");
+    sleepSeconds(1.1);
+    writeFile(pathJoin(work, "a.txt"), "a2\n");
+    setFileMode(pathJoin(work, "sub/b.txt"), 0751); // only the rights
+    check(cache.rescan(work) == 2, "a modified file and a file with other rights: both are changes");
+    check(cache.save(error), "save() replaces the content of the base");
+  }
+  {
+    BoFilesCache cache(dbPath);
+    cache.load();
+    check(cache.numberOfFilesToUpdate() == 3 && cache.files().at("sub/b.txt").mode == 0751,
+          "the rights and the marks are kept in the base with the numbers as they are");
+  }
+  // a YAML cache of an earlier version is not read: there is nothing to import from
+  writeFile(pathJoin(dir, "old.yml"), "\"a.txt\":\n  \"required_sync\": \"NONE\"\n  \"md5\": \"x\"\n");
+  BoFilesCache fresh(pathJoin(dir, "new.sqlite"));
+  fresh.load();
+  check(fresh.rescan(work) == 3 && isFile(pathJoin(dir, "old.yml")),
+        "a YAML cache of an earlier version next to the base is not read and not touched");
+  // a base of another format under the name of the cache (the python version kept its own
+  // there): it is put aside, the cache starts anew
+  std::string foreign = pathJoin(dir, "foreign.sqlite");
+  {
+    sqlite3 *db = nullptr;
+    std::string error;
+    openSqlite(foreign, db, error);
+    char *sqliteError = nullptr;
+    sqlite3_exec(db, "CREATE TABLE files (path TEXT, some_other_column TEXT); INSERT INTO files VALUES ('a', 'b');",
+                 nullptr, nullptr, &sqliteError);
+    sqlite3_free(sqliteError);
+    sqlite3_close_v2(db);
+  }
+  BoFilesCache cache(foreign);
+  cache.load();
+  check(cache.files().empty() && isFile(foreign + ".old") && cache.rescan(work) == 3,
+        "a base of another format under the name of the cache is put aside (.old), the cache starts anew");
 }
 
 } // namespace
@@ -909,6 +978,7 @@ int main() {
       testSyncPath(workdir, targetDir);
       testSyncBack(workdir, targetDir);
       testFileMode(workdir, targetDir, boHome);
+      testFilesCache();
       check(!exists(pathJoin(serverCwd, "test")), "server does not leave a 'test' file in its working directory");
     }
     server.stop();

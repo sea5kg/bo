@@ -41,6 +41,8 @@
 #include <optional>
 #include <string>
 
+struct sqlite3;
+
 namespace bo {
 
 // What a synchronization takes: everything, the files of one directory or one file
@@ -66,14 +68,22 @@ struct FileInfo {
   long long lastModifyNs = 0;
   int version = 0;
   int mode = -1; // the rights of the file (the permission bits, 0..0777); -1 — not known: the
-                 // cache of an earlier version, or a system without file modes (windows)
+                 // first scan, or a system without file modes (windows)
 };
 
-// The client's cache of the project files (a YAML file) with the snapshot
-// of the files that need syncing (the format of the protocol, see docs/PROTOCOL.md)
+// The client's cache of the project files: an SQLite database (the path comes from the
+// config, 'bo config init' writes <BO_HOME>/<md5>.sqlite) with what is known about every
+// file of the project — and the snapshot of the files that need syncing (the format of the
+// protocol, see docs/PROTOCOL.md) is made from it.
+// The whole cache is in the memory; load() reads it from the base, save() writes it back
+// after a rescan, and remove() / markSynced() / markDownloaded() write their one row at once
 class BoFilesCache {
 public:
   explicit BoFilesCache(const std::string &cachePath);
+  ~BoFilesCache();
+
+  BoFilesCache(const BoFilesCache &) = delete;
+  BoFilesCache &operator=(const BoFilesCache &) = delete;
 
   const std::string &cachePath() const {
     return m_cachePath;
@@ -82,9 +92,12 @@ public:
     return m_cachePath + ".to_update.yaml";
   }
 
-  // Loads the cache file (nothing is loaded if there is no file)
+  // Opens the base (it is made when there is none) and reads the whole cache from it.
+  // Calls fatal() when it can not be done
   void load();
-  bool save() const;
+
+  // Writes the whole cache into the base (after a rescan). Returns false with the error
+  bool save(std::string &error);
 
   // Rescans the workdir: new, modified and deleted files are marked — and a file whose
   // rights changed (chmod). Returns the number of the changes found in this scan. force: the
@@ -111,16 +124,7 @@ public:
   // mode: the rights of the file as they are here after the taking (-1 — not known)
   void markDownloaded(
       const std::string &file, const std::string &md5, long long size, long long sec, long long ns, int mode
-  ) {
-    FileInfo &info = m_files[file];
-    info.required_sync = "NONE";
-    info.md5 = md5;
-    info.size = size;
-    info.lastModifySec = sec;
-    info.lastModifyNs = ns;
-    info.mode = mode;
-    info.version++;
-  }
+  );
 
   bool has(const std::string &file) const {
     return m_files.find(file) != m_files.end();
@@ -129,7 +133,12 @@ public:
   void markSynced(const std::string &file);
 
 private:
+  // writes the one row (or removes it); calls fatal() when the base can not be written
+  void writeRow(const std::string &file);
+  void deleteRow(const std::string &file);
+
   std::string m_cachePath;
+  sqlite3 *m_db = nullptr;
   std::map<std::string, FileInfo> m_files;
   SyncPath m_syncPath; // "" — everything
 };

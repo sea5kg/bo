@@ -478,7 +478,7 @@ int runConfigCommand(
     bo::ServerConfig server;
     server.host = host;
     server.target_dir = bo::trim(prompt("Target dir: "));
-    server.cache_path = config.homeDir() + "/" + bo::md5_by_string(cur + "|" + server.target_dir + "|" + host) + ".yml";
+    server.cache_path = config.homeDir() + "/" + bo::md5_by_string(cur + "|" + server.target_dir + "|" + host) + ".sqlite";
     config.addWorkdir(cur, server);
     saveConfig(config);
     std::cout << "Done.\n";
@@ -733,8 +733,9 @@ int main(int argc, char **argv) {
       if (!client.runPullBack(cache, syncPath, force, skipped, leftAlone)) {
         bo::fatal(7, "Sync back failed, the connection was lost");
       }
-      if (!cache.save()) {
-        bo::fatal(601, "Could not save the cache file " + cache.cachePath());
+      std::string cacheError;
+      if (!cache.save(cacheError)) {
+        bo::fatal(601, "Could not save the cache " + cache.cachePath() + ": " + cacheError);
       }
       if (!leftAlone.empty()) {
         std::cout << "Not taken (changed here and not sent yet; 'bo sync back -f' takes the version of the server):\n";
@@ -764,8 +765,9 @@ int main(int argc, char **argv) {
     cache.load();
     cache.setSyncPath(syncPath);
     cache.rescan(workdir, force ? std::optional<bo::SyncPath>(syncPath) : std::nullopt);
-    if (!cache.save()) {
-      bo::fatal(601, "Could not save the cache file " + cache.cachePath());
+    std::string cacheError;
+    if (!cache.save(cacheError)) {
+      bo::fatal(601, "Could not save the cache " + cache.cachePath() + ": " + cacheError);
     }
     bo::BoClientSocketHandler client(server, config.homeDir());
     client.setWorkdir(workdir);

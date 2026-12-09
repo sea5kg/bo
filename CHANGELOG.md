@@ -4,8 +4,8 @@
 
 - The settings of v0.1.x are not supported any more (the development is active, nobody
   upgrades from them): `require_tls` and `clients: <file>` of `bo-server.yml` (one file with
-  all the keys), `tls` in `config.yml` of the client and the `.sqlite` cache path of the
-  python version are not accepted — an unknown key is named and the program stops
+  all the keys) and `tls` in `config.yml` of the client are not accepted — an unknown key
+  is named and the program stops
 - The rights of a file go to the server with the file: `mode` of a snapshot entry (the
   permission bits); the server sets them where file modes exist (linux), and a change of the
   rights alone (`chmod`) sends the file. A client on windows does not send the rights
@@ -23,6 +23,10 @@
   the target directory of a client has to be one of them or inside one of them (by the real
   path: `..` and symbolic links do not lead out of them). Without the key any directory is
   allowed; a client outside the list exits with code 13
+- The cache of the client is an SQLite base too — `<BO_HOME>/<md5>.sqlite` (the helpers of
+  SQLite are shared with the server, `src/bo/utils/bo_sqlite`). A YAML cache of an earlier
+  version is not read, and a base of another format under that name is put aside as `.old`:
+  the first `bo sync` sends the whole project once
 
 ## [v0.2.0] - (2026 Dec 06)
 
@@ -45,7 +49,7 @@
 - The windows build is `./pm.py build --win` (`libpm/command_build.py`): `bo.exe`, the TLS
   libraries and `bo-win-<version>.zip` — the libraries are always in the archive, without
   them the build fails; `./build_simple.sh` calls it after the tests
-- The server keeps the cache of its files — `bo-server-cache-files.db` next to
+- The server keeps the cache of its files — `bo-server-cache-files.sqlite` next to
   `bo-server.yml` (SQLite): every file of every target directory with its md5, size, the
   time of the last update and the machine that sent it
 - New commands of the client: `bo diff` — what `bo sync` would send and delete now;

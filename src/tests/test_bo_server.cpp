@@ -508,7 +508,7 @@ void testInvalidSettings() {
   std::vector<std::pair<std::string, std::string>> cases = {
       {"must be a number from 1 to 65535", "port: abc\n"},
       {"Unknown key 'prot'", "prot: 1\n"},
-      {"Unknown key 'require_tls'", "require_tls: false\n"}, // the settings before v0.1.x
+      {"Unknown key 'require_tls'", "require_tls: false\n"}, // the settings of an earlier version
       {"'clients' in " + configPath + " must be the list of the directories with the keys", "clients: ./auth_keys\n"},
       {"'clients' in " + configPath + " has an empty path", "clients:\n  - ./auth_keys\n  - \n"},
       {"is not a YAML mapping", "{[not yaml"},

@@ -237,7 +237,7 @@ is not changed, the entry stays `UPDATE` in the cache of the client, the client 
 reason and goes on with the next `ACTION_REQUEST` — the file will be sent again by the next
 `bo sync`, which exits with code 7 when at least one file was skipped.
 
-The server remembers the file in the cache of its files (`bo-server-cache-files.db` next to
+The server remembers the file in the cache of its files (`bo-server-cache-files.sqlite` next to
 its settings, see README.md) before it answers `ACCEPTED` — having got `ACCEPTED`, the client
 knows that the file is known to the server. A file deleted by an entry `DELETE` is forgotten
 from the cache.
@@ -437,7 +437,7 @@ S->C  FILES_COMPLETED
 
 `LIST_CACHED_FILES <path>` answers the same way (`FILE_REQUEST`, `FILE <size> <md5>
 <path>`, `FILES_COMPLETED`), but from the cache of the files of the server
-(`bo-server-cache-files.db`, see README) — and only files, no `DIR` entries. Before the
+(`bo-server-cache-files.sqlite`, see README) — and only files, no `DIR` entries. Before the
 answer the server brings the cache in line with its disk: a file made or changed on the
 server itself (a build) is read, so the list is what is really there. A row whose file is
 gone from the disk is forgotten and not answered. Implementation:
@@ -575,7 +575,7 @@ does not start, `bo server init` creates the default one:
 | `server-key-private` | the private key of the server (PEM) in a file of your own instead of `server.key` — see below |
 | `server-key-public` | the public key of the server (PEM) — see below; goes only together with `server-key-private` |
 
-Any other key the server does not start and names the key.
+Any other key is a mistake: the server does not start and names the key.
 The settings of v0.1.x are not supported.
 
 **The allowed directories** (`allowed-dirs`, a list; a relative path is relative to the
