@@ -9,7 +9,8 @@ test_bo_protocol   the conformance test of the protocol (docs/PROTOCOL.md): 161 
 test_bo_sync       the end-to-end test of 'bo sync': the file trees have to match
 test_bo_remote     remote commands, error handling and the CLI, 'bo diff', 'bo remote ls', the
                    cache of the files of the server, 'bo sync <file|dir>' with and without
-                   -f, 'bo sync back', the rights of a file: 98 checks
+                   -f, 'bo sync back', the rights of a file, the cache of the client (the
+                   SQLite base of BoFilesCache): 110 checks
 test_bo_tls        TLS, the keys of the machines, the fingerprint pinning and the trust question:
                    58 checks
 test_bo_server     the settings of the server (bo-server.yml, 'bo server init', --config-dir), the

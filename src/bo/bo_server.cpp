@@ -1056,7 +1056,7 @@ BoServer::BoServer(const std::string &host, const BoServerConfig &config) : m_ho
 
 // Opens the cache of the files next to the settings; the server does not start without it
 std::shared_ptr<BoServerCacheFiles> BoServer::openCacheFiles() {
-  std::string cachePath = (fs::u8path(m_config.configDir()) / "bo-server-cache-files.db").u8string();
+  std::string cachePath = (fs::u8path(m_config.configDir()) / "bo-server-cache-files.sqlite").u8string();
   std::string error;
   if (!m_cacheFiles->open(cachePath, error)) {
     fatal(32, "The cache of the files of the server could not be opened (" + cachePath + "): " + error);

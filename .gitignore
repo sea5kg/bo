@@ -179,4 +179,4 @@ cython_debug/
 /bo-win-*.zip
 
 # the cache of the files of the server: made by bo server in its config directory
-bo-server-cache-files.db
+bo-server-cache-files.sqlite

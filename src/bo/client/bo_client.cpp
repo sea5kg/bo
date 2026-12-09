@@ -127,15 +127,11 @@ bool BoClientSocketHandler::runSync(BoFilesCache &cache, std::vector<SkippedFile
       std::cout << "ERROR UNKNOWN ACTION -> " << action << "\n";
       break;
     }
-    if (synced % 100 == 0) {
-      cache.save();
-    }
+    // remove() and markSynced() write their row of the cache at once: nothing is lost when
+    // the connection breaks in the middle
     action = proto.actionRequest();
   }
   printStatistics(start, synced, total, "Updated");
-  if (!cache.save()) {
-    fatal(601, "Could not save the cache file " + cache.cachePath());
-  }
   return completed && skipped.empty();
 }
 

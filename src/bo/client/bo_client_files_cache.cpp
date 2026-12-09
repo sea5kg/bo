@@ -40,53 +40,63 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <system_error>
 #include <set>
 
+#include "bo/utils/bo_sqlite.h"
 #include "bo/utils/bo_utils.h"
 #include "bo/utils/bo_yaml.h"
+#include "sqlite3.h"
 
 namespace bo {
 
 namespace {
 
-std::string scalarText(const YamlValue *value, const std::string &defaultValue) {
-  return value != nullptr && value->isScalar() ? value->scalar : defaultValue;
-}
+constexpr const char *CREATE_TABLE_SQL =
+    "CREATE TABLE IF NOT EXISTS files ("
+    "path TEXT PRIMARY KEY, "
+    "required_sync TEXT NOT NULL, "
+    "md5 TEXT NOT NULL, "
+    "size INTEGER NOT NULL, "
+    "last_modify_sec INTEGER NOT NULL, "
+    "last_modify_ns INTEGER NOT NULL, "
+    "version INTEGER NOT NULL, "
+    "mode INTEGER NOT NULL DEFAULT -1);";
 
-long long scalarNumber(const YamlValue *value, long long defaultValue) {
-  long long result = defaultValue;
-  if (value != nullptr) {
-    value->toLongLong(result);
-  }
-  return result;
-}
+constexpr const char *SELECT_FILE_SQL =
+    "SELECT path, required_sync, md5, size, last_modify_sec, last_modify_ns, version, mode FROM files";
+
+constexpr const char *INSERT_FILE_SQL =
+    "INSERT OR REPLACE INTO files (path, required_sync, md5, size, last_modify_sec, last_modify_ns, version, mode) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
 
 // "seconds.nanoseconds": all 9 digits of the fraction, so that the value survives the round
-// trip through the cache file without a loss (a double is not precise enough for it: every
-// file would look modified on the next scan and would be sent again)
+// trip through the snapshot without a loss (a double is not precise enough for it)
 std::string formatLastModify(long long seconds, long long nanoseconds) {
   char buf[64];
   std::snprintf(buf, sizeof(buf), "%lld.%09lld", seconds, nanoseconds);
   return std::string(buf);
 }
 
-// the reverse of formatLastModify; the fraction of an old cache file (7 digits) is padded
-void parseLastModify(const std::string &text, long long &seconds, long long &nanoseconds) {
-  seconds = 0;
-  nanoseconds = 0;
-  std::string s = trim(text);
-  size_t dot = s.find('.');
-  if (dot == std::string::npos) {
-    seconds = std::atoll(s.c_str());
-    return;
+bool bindFile(SqliteStatement &statement, const std::string &path, const FileInfo &info) {
+  return statement.bindText(1, path) && statement.bindText(2, info.required_sync) &&
+         statement.bindText(3, info.md5) && statement.bindNumber(4, info.size) &&
+         statement.bindNumber(5, info.lastModifySec) && statement.bindNumber(6, info.lastModifyNs) &&
+         statement.bindNumber(7, info.version) && statement.bindNumber(8, info.mode);
+}
+
+// Has the table of the files the columns of this version of bo? A base without the table is
+// fine: the table is made. A base of another format may be under the name of the cache (the
+// python version kept its own there) — that one is put aside and the cache starts anew
+bool baseIsCompatible(sqlite3 *db) {
+  SqliteStatement table(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'files'");
+  if (table.prepared() && sqlite3_step(table.get()) == SQLITE_ROW) {
+    SqliteStatement statement(db, (std::string(SELECT_FILE_SQL) + " LIMIT 1").c_str());
+    return statement.prepared();
   }
-  std::string fraction = s.substr(dot + 1, 9);
-  fraction.append(9 - fraction.size(), '0');
-  seconds = std::atoll(s.substr(0, dot).c_str());
-  nanoseconds = std::atoll(fraction.c_str());
+  return true;
 }
 
 } // namespace
@@ -94,53 +104,118 @@ void parseLastModify(const std::string &text, long long &seconds, long long &nan
 BoFilesCache::BoFilesCache(const std::string &cachePath) : m_cachePath(cachePath) {
 }
 
+BoFilesCache::~BoFilesCache() {
+  if (m_db != nullptr) {
+    sqlite3_close_v2(m_db);
+  }
+}
+
 // ---------------------------------------------------------------------
 // load / save
 
 void BoFilesCache::load() {
-  std::string content;
-  if (!readFile(m_cachePath, content)) {
-    return;
-  }
-  YamlValue root;
+  m_files.clear();
   std::string error;
-  if (!yamlParse(content, root, error) || !root.isMap()) {
-    fatal(601, "Could not read the cache file " + m_cachePath + ": " + error);
+  if (m_db == nullptr && !openSqlite(m_cachePath, m_db, error)) {
+    fatal(601, "Could not open the cache " + m_cachePath + ": " + error);
   }
-  for (const auto &item : root.map) {
-    const YamlValue *info = &item.second;
-    FileInfo file;
-    file.required_sync = scalarText(info->find("required_sync"), "NONE");
-    file.md5 = scalarText(info->find("md5"), "");
-    file.size = scalarNumber(info->find("size"), 0);
-    const YamlValue *mtime = info->find("last_modify");
-    if (mtime != nullptr && mtime->isScalar()) {
-      parseLastModify(mtime->scalar, file.lastModifySec, file.lastModifyNs);
+  if (!baseIsCompatible(m_db)) {
+    std::string aside = m_cachePath + ".old";
+    std::error_code failure;
+    std::filesystem::remove(aside, failure);
+    std::filesystem::rename(m_cachePath, aside, failure);
+    std::cout << "The cache " << m_cachePath << " is of another format: it is put aside as " << aside
+              << (failure ? " — not, the files will be scanned again: " + failure.message() : "") << "\n";
+    sqlite3_close_v2(m_db);
+    m_db = nullptr;
+    if (!openSqlite(m_cachePath, m_db, error)) {
+      fatal(601, "Could not open the cache " + m_cachePath + ": " + error);
     }
-    file.version = static_cast<int>(scalarNumber(info->find("version"), 0));
-    file.mode = static_cast<int>(scalarNumber(info->find("mode"), -1)); // -1: a cache of an earlier version
-    m_files[item.first] = file;
+  }
+  char *sqliteError = nullptr;
+  if (sqlite3_exec(m_db, CREATE_TABLE_SQL, nullptr, nullptr, &sqliteError) != SQLITE_OK) {
+    error = "Could not create the table of the cache " + m_cachePath + ": " +
+            (sqliteError != nullptr ? sqliteError : sqlite3_errmsg(m_db));
+    sqlite3_free(sqliteError);
+    fatal(601, error);
+  }
+  SqliteStatement statement(m_db, SELECT_FILE_SQL);
+  if (!statement.prepared()) {
+    fatal(601, std::string("Could not read the cache ") + m_cachePath + ": " + statement.errorText());
+  }
+  int result = 0;
+  while ((result = sqlite3_step(statement.get())) == SQLITE_ROW) {
+    FileInfo file;
+    file.required_sync = sqliteColumnText(statement.get(), 1);
+    file.md5 = sqliteColumnText(statement.get(), 2);
+    file.size = sqlite3_column_int64(statement.get(), 3);
+    file.lastModifySec = sqlite3_column_int64(statement.get(), 4);
+    file.lastModifyNs = sqlite3_column_int64(statement.get(), 5);
+    file.version = static_cast<int>(sqlite3_column_int64(statement.get(), 6));
+    file.mode = static_cast<int>(sqlite3_column_int64(statement.get(), 7));
+    m_files[sqliteColumnText(statement.get(), 0)] = file;
+  }
+  if (result != SQLITE_DONE) {
+    fatal(601, std::string("Could not read the cache ") + m_cachePath + ": " + sqlite3_errmsg(m_db));
   }
 }
 
-bool BoFilesCache::save() const {
-  YamlValue root = YamlValue::makeMap();
-  for (const auto &item : m_files) {
-    const FileInfo &info = item.second;
-    YamlValue node = YamlValue::makeMap();
-    node.set("required_sync", YamlValue::makeString(info.required_sync));
-    node.set("md5", YamlValue::makeString(info.md5));
-    node.set("size", YamlValue::makeNumber(info.size));
-    YamlValue lastModify;
-    lastModify.scalar = formatLastModify(info.lastModifySec, info.lastModifyNs);
-    node.set("last_modify", lastModify);
-    node.set("version", YamlValue::makeNumber(info.version));
-    if (info.mode >= 0) {
-      node.set("mode", YamlValue::makeNumber(info.mode));
-    }
-    root.set(item.first, node);
+bool BoFilesCache::save(std::string &error) {
+  if (m_db == nullptr) {
+    error = "The cache is not opened";
+    return false;
   }
-  return writeFile(m_cachePath, yamlToString(root));
+  // everything in one transaction: a half of the cache is not written
+  SqliteTransaction transaction(m_db);
+  if (!transaction.started()) {
+    error = std::string("Could not start writing the cache: ") + sqlite3_errmsg(m_db);
+    return false;
+  }
+  SqliteStatement clear(m_db, "DELETE FROM files");
+  SqliteStatement insert(m_db, INSERT_FILE_SQL);
+  if (!clear.prepared() || !insert.prepared()) {
+    error = std::string("Could not prepare the writing of the cache: ") + sqlite3_errmsg(m_db);
+    return false; // the transaction is undone by its destructor
+  }
+  if (!clear.run(error)) {
+    return false;
+  }
+  for (const auto &item : m_files) {
+    if (!bindFile(insert, item.first, item.second) || !insert.run(error)) {
+      error = "Could not write the file " + item.first + " into the cache: " + error;
+      return false;
+    }
+    insert.reset();
+    error.clear();
+  }
+  transaction.commit();
+  return true;
+}
+
+// ---------------------------------------------------------------------
+// the single rows
+
+void BoFilesCache::writeRow(const std::string &file) {
+  auto it = m_files.find(file);
+  if (m_db == nullptr || it == m_files.end()) {
+    return;
+  }
+  SqliteStatement statement(m_db, INSERT_FILE_SQL);
+  std::string error;
+  if (!bindFile(statement, file, it->second) || !statement.run(error)) {
+    fatal(601, "Could not write the file " + file + " into the cache " + m_cachePath + ": " + error);
+  }
+}
+
+void BoFilesCache::deleteRow(const std::string &file) {
+  if (m_db == nullptr) {
+    return;
+  }
+  SqliteStatement statement(m_db, "DELETE FROM files WHERE path = ?");
+  std::string error;
+  if (!statement.bindText(1, file) || !statement.run(error)) {
+    fatal(601, "Could not remove the file " + file + " from the cache " + m_cachePath + ": " + error);
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -258,8 +333,23 @@ int BoFilesCache::numberOfFilesToUpdate() const {
   return count;
 }
 
+void BoFilesCache::markDownloaded(
+    const std::string &file, const std::string &md5, long long size, long long sec, long long ns, int mode
+) {
+  FileInfo &info = m_files[file];
+  info.required_sync = "NONE";
+  info.md5 = md5;
+  info.size = size;
+  info.lastModifySec = sec;
+  info.lastModifyNs = ns;
+  info.mode = mode;
+  info.version++;
+  writeRow(file);
+}
+
 void BoFilesCache::remove(const std::string &file) {
   m_files.erase(file);
+  deleteRow(file);
 }
 
 void BoFilesCache::markSynced(const std::string &file) {
@@ -267,6 +357,7 @@ void BoFilesCache::markSynced(const std::string &file) {
   if (it != m_files.end()) {
     it->second.required_sync = "NONE";
     it->second.version++;
+    writeRow(file);
   }
 }
 

@@ -97,7 +97,7 @@ public:
   // Calls fatal() when TLS is not available: without it the server can not work
   ServerSecurity initSecurity();
 
-  // Opens the cache of the files (bo-server-cache-files.db next to the settings); calls
+  // Opens the cache of the files (bo-server-cache-files.sqlite next to the settings); calls
   // fatal() when it can not be done: the server does not work without the cache
   std::shared_ptr<BoServerCacheFiles> openCacheFiles();
 

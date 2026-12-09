@@ -210,9 +210,9 @@ prints the public key of this machine (`BO_HOME/id.pub`) and its sha-256.
 installed; on Windows put `libssl-3-x64.dll` and `libcrypto-3-x64.dll` (or `libssl-3.dll`
 and `libcrypto-3.dll`) next to `bo.exe`. OpenSSL 1.1 is not supported. Without the library
 the server does not start (exit code 31) and the client does not connect (exit code 12).
-A client and a server of different versions do not understand each other: before v0.2.x
-the connection began in the open. The settings of v0.1.x are not supported any more: an
-unknown key in `bo-server.yml` or in `config.yml` is a mistake the program names.
+A client and a server of different versions do not understand each other: a server of an
+earlier version began the connection in the open. The settings of v0.1.x are not supported
+any more: an unknown key in `bo-server.yml` or in `config.yml` is a mistake the program names.
 
 ## How to use
 
@@ -282,7 +282,7 @@ the directory when the server moves. To use a private key of your own instead, p
 made from the key when they are missing — and have to belong to it when they exist,
 otherwise the server does not start.
 
-The server keeps the cache of its files in `bo-server-cache-files.db` in this directory:
+The server keeps the cache of its files in `bo-server-cache-files.sqlite` in this directory:
 every file of every target directory with its md5, size, the time of the last update and
 the machine that sent it. The synchronizations fill it in; the files that are on the disk
 in a target directory when the server sees it the first time are read into it once, aside
@@ -365,6 +365,10 @@ Server: 192.168.5.30
 Target dir: C:\develop\your_project111
 Done.
 ```
+
+The cache of the client — what `bo sync` knows about the files of the project — is the
+SQLite base `<BO_HOME>/<md5>.sqlite` (`cache_path` in `config.yml`), one per project and
+server. `bo sync` makes it itself: the first synchronization sends the whole project.
 
 ### Configure a stack of commands for current machine
 
