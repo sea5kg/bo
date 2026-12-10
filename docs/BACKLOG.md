@@ -28,3 +28,29 @@
 - Add new commands ls, rm, sync
 - Redesign work with database on https://github.com/sea5kg/sea5kg-sqlite3-wrapper
 
+
+## Planned Features (auto-sync - testcase images + version control on server side git+lfs)
+
+### 1. Server-side Hooks (`bo-server.yml`)
+Run commands on the server after sync (e.g., `git commit` + `git lfs` and `git push`).
+- **Config:**
+  - `post-sync-immediately`: runs synchronously before sending response to client (fast actions like `git commit`).
+  - `post-sync`: runs asynchronously in a background queue (long actions like `git push`).
+- **Environment variables passed to hooks:**
+  - `BO_CLIENT_NAME` — client's public key filename (for `--author`).
+  - `BO_TARGET_DIR` — target directory path.
+  - `BO_CHANGES_FILE` — path to temp file with the list of changed/deleted files.
+- **Queue (`hooks_queue` in `bo-server-cache-files.sqlite`):**
+  - Persistent queue to survive server restarts.
+  - Deduplicate pending `post-sync` tasks for the same `target_dir` (collapse multiple pushes into one).
+
+### 2. Multi-Client Support & Locking
+- **Directory locking:** Lock `target_dir` during sync and hooks (RAII). Check path prefixes (`weakly_canonical`) so `/project` blocks `/project/sub`, while unrelated dirs sync in parallel.
+- **Conflict protection:** Client sends `base_md5` (last synced hash). If server's current `md5` differs, reject overwrite or save as `file (conflict).ext`.
+
+### 3. Client Auto-Sync Service
+- **CLI:** `bo win-client-service install|uninstall|start|stop|status|log` (run under a specific user account to keep `BO_HOME` and user paths accessible).
+- **Watcher:** Monitor `workdirs` (`ReadDirectoryChangesW` on Windows, `inotify` on Linux) with a 1.5–2s debounce timer to avoid file lock errors while saving. Periodically pull remote changes (`sync back`).
+
+### 4. Windows Explorer Integration
+- C++ COM DLL (`IShellIconOverlayIdentifier`) to show sync status icons on files/folders by reading `<BO_HOME>/<md5>.sqlite` in read-only mode.
