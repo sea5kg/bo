@@ -1,3 +1,5 @@
+import time
+
 from bo_scenario import Scenario, run_all
 
 
@@ -16,6 +18,21 @@ def test_remote_run():
         s.bo("sync")
 
         assert "hello.txt" in s.bo("remote", "run", "ls").stdout
+
+
+def test_remote_run_in_background():
+    with Scenario("remote-background") as s:
+        s.project.write({"hello.txt": "hello\n"})
+        s.bo("sync")
+
+        started = s.bo("remote", "run", "-b", "sleep 1; echo done > result.txt")
+        assert "Started on the server: pid" in started.stdout
+        assert not (s.server.path / "result.txt").exists()
+
+        s.bo("remote", "run", "-b", "-o", "build.log", "echo built")
+        time.sleep(3)
+        assert (s.server.path / "result.txt").read_text() == "done\n"
+        assert (s.server.path / "build.log").read_text() == "built\n"
 
 
 def test_diff():

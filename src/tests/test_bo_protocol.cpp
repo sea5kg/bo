@@ -386,6 +386,7 @@ int main() {
     bo::test::testCommandErrors(state);
     bo::test::testTooLongCommand(state);
     bo::test::testRemoteCommand(state);
+    bo::test::testBackgroundCommand(state);
     bo::test::testListFiles(state);
     bo::test::testCachedFiles(state);
     bo::test::testTwoClients(state);

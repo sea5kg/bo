@@ -23,6 +23,11 @@
   the target directory of a client has to be one of them or inside one of them (by the real
   path: `..` and symbolic links do not lead out of them). Without the key any directory is
   allowed; a client outside the list exits with code 13
+- `bo remote run -b <cmd>` (`--background`): the command is started on the server and `bo`
+  returns at once; the output goes to a log on the server (`-o <log>` names it, by default
+  `<config dir>/logs/bo-<date>-<time>-<n>.log`). The server remembers the processes it
+  started — for `bo remote ps` and `kill-process` to come. New commands of the protocol:
+  `RUN_COMMAND_NOWAIT` and `NOWAIT_OUTPUT`
 - The snapshot of the client goes to the server from the memory: the file
   `<cache>.to_update.yaml` is not made any more (without `cache_path` in `config.yml` it was
   made inside the project and was synchronized itself)

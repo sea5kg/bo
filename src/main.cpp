@@ -160,7 +160,11 @@ void printHelp() {
                "        ('ignore' of config.yml, the syntax of .gitignore) and what is ignored now\n"
                "    'bo ignore add <pattern>' - add the pattern; 'bo ignore rm <pattern>' - remove it. For example:\n"
                "        bo ignore add build/, bo ignore add '*.log', bo ignore rm build/\n"
-               "    'bo remote run <cmd> <arg1> <arg2> ... <argN>' - call command on remote host\n"
+               "    'bo remote run [-b|--background] [-o <log>] <cmd> <arg1> <arg2> ... <argN>' - call command on "
+               "remote host;\n"
+               "        -b: start it and return at once, the output goes to a log on the server (-o names the file\n"
+               "        there, relative to the directory of the command; without it the server names one in the\n"
+               "        directory 'logs' next to its settings)\n"
                "    'bo remote ls [-l] [-R] [<path>]' - the files of the server (with the sizes, all levels)\n"
                "    'bo server' - start server: the settings are read from bo-server.yml in the current directory\n"
                "    'bo server --config-dir <dir>' - the directory with bo-server.yml\n"
@@ -950,10 +954,49 @@ int main(int argc, char **argv) {
     std::string serverName;
     selectServer(config, workdir, args, 2, "base", server, serverName);
     if (args.getArg(1) == "run") {
-      std::cout << "Run command on remote host " << server.host << ":" << server.port << "\n";
+      // the options are before the command: what follows it is the command with its arguments
+      bool background = false;
+      std::string output;
+      std::vector<std::string> rest = args.after(2);
+      size_t first = 0;
+      for (; first < rest.size(); first++) {
+        const std::string &arg = rest[first];
+        if (arg == "-b" || arg == "--background") {
+          background = true;
+        } else if (arg == "-o" || arg == "--output") {
+          if (first + 1 >= rest.size()) {
+            bo::fatal(3, "Expected the file after " + arg + ": bo remote run [-b] [-o <log>] <cmd> <arg1> ...");
+          }
+          output = rest[++first];
+        } else {
+          break;
+        }
+      }
+      std::vector<std::string> command(rest.begin() + static_cast<long>(first), rest.end());
       bo::BoClientSocketHandler client(server, config.homeDir());
+      if (background) {
+        std::cout << "Run command on remote host " << server.host << ":" << server.port << " in the background\n";
+        if (command.empty()) {
+          bo::fatal(3, "Usage: bo remote run [-b|--background] [-o <log>] <cmd> <arg1> <arg2> ... <argN>");
+        }
+        long long pid = 0;
+        std::string logPath;
+        std::string error;
+        if (!client.runCommandBackground(subdirOf(cur, workdir), command, output, pid, logPath, error)) {
+          bo::fatal(1, error);
+        }
+        std::string name;
+        for (const std::string &part : command) {
+          name += (name.empty() ? "" : " ") + part;
+        }
+        std::cout << "Started on the server: pid " << pid << "\n"
+                     "    " << name << "\n"
+                     "The output goes to " << logPath << " (on the server)\n";
+        return 0; // the exit code of the command is not known: it goes on
+      }
+      std::cout << "Run command on remote host " << server.host << ":" << server.port << "\n";
       int status = -1;
-      client.runCommand(subdirOf(cur, workdir), args.after(2), status);
+      client.runCommand(subdirOf(cur, workdir), command, status);
       return status >= 0 ? status : 1; // the exit code of bo is the exit code of the remote command
     }
     if (args.getArg(1) == "ls") {

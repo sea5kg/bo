@@ -76,6 +76,8 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 | C→S | `SUB_DIR <path>\n` | a subdirectory of `TARGET_DIR` where the command is executed; without a value or not sent — `TARGET_DIR` itself |
 | C→S | `RUN_COMMAND <json>\n` | a JSON array of strings: the command and its arguments |
 | C→S | `OUTPUT_REQUEST\n` | a request for the next portion of the output |
+| C→S | `NOWAIT_OUTPUT <path>\n` | the file the output of `RUN_COMMAND_NOWAIT` goes to — section 6; without it the server names the file itself |
+| C→S | `RUN_COMMAND_NOWAIT <json>\n` | the command to start in the background: the same array as for `RUN_COMMAND` — section 6 |
 | C→S | `LIST_FILES <path>` | the files and the directories of the directory of `TARGET_DIR`, without md5 — section 7 |
 | C→S | `LIST_FILES_MD5 <path>` | the same with the md5 of every file — section 7 |
 | C→S | `LIST_CACHED_FILES <path>` | the files the server knows in the cache of its files, with their md5 — section 7 |
@@ -96,13 +98,15 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 | S→C | `OUTPUT <text>` | a header or a line of the command output |
 | S→C | `OUTPUT_FINISHED <code>` | the command has finished with the exit code |
 | S→C | `OUTPUT_FAILED <text>` | the command could not be started |
+| S→C | `ACCEPTED <pid> <path>` | (`RUN_COMMAND_NOWAIT`) the command is started: the number of its process and the file of its output |
+| S→C | `FAILED <reason>` | (`RUN_COMMAND_NOWAIT`) the command could not be started in the background |
 | S→C | `\n '<name>' unknown command\n\n` | an unknown command, the connection is closed |
 
 The echo in `ACCEPTED` is informational: the client checks only the first 8 bytes of the answer.
 
 | Command | Echo |
 |---|---|
-| `TARGET_DIR`, `SUB_DIR`, `CACHE_MD5`, `CACHE_SIZE`, `SEND_BUFFER_SIZE` | the received value |
+| `TARGET_DIR`, `SUB_DIR`, `CACHE_MD5`, `CACHE_SIZE`, `SEND_BUFFER_SIZE`, `NOWAIT_OUTPUT` | the received value |
 | `CACHE_SEND` | none |
 | `RUN_COMMAND` | the parsed array in Python notation, cut to 200 characters: `ACCEPTED ['echo hello']` |
 | `LIST_FILES`, `LIST_FILES_MD5`, `LIST_CACHED_FILES` | the received value |
@@ -403,6 +407,45 @@ C->S  OUTPUT_REQUEST\n
 S->C  OUTPUT_FINISHED 0
 ```
 
+### A command in the background
+
+`bo remote run -b` starts the command and returns at once: the command goes on when the
+connection is over, and when the server is stopped. Implementation:
+`BoClientSocketHandler::runCommandBackground` (`src/bo/client/bo_client.cpp`) on the client,
+`BoServerSocketHandler::onRunCommandNowait` (`src/bo/bo_server.cpp`) on the server,
+`startDetached` (`src/bo/utils/bo_process.cpp`).
+
+```
+C->S  TARGET_DIR <path>\n
+S->C  ACCEPTED <path>
+C->S  SUB_DIR <subdirectory>\n
+S->C  ACCEPTED <subdirectory>
+C->S  NOWAIT_OUTPUT <path>\n          optional
+S->C  ACCEPTED <path>
+C->S  RUN_COMMAND_NOWAIT <json>\n
+S->C  ACCEPTED <pid> <log>
+```
+
+- The command is the same array as for `RUN_COMMAND` and it is started the same way, in
+  `<TARGET_DIR>/<SUB_DIR>` — but apart from the server, as the leader of a group of processes
+  of its own (so that it can be stopped as a whole): its standard input is closed, the
+  standard output and the error output go to the end of the log. The exit code is not
+  reported anywhere.
+- The log is the file of `NOWAIT_OUTPUT` — an absolute path, or one relative to the directory
+  of the command; its place has to be inside `allowed-dirs`; it is made or emptied before the
+  start. Without `NOWAIT_OUTPUT` the server names the file itself:
+  `<the directory of the settings>/logs/bo-<date>-<time>-<n>.log`, with three lines of a
+  header (`[bo] started ...`, `[bo] command: ...`, `[bo] directory: ...`) in it.
+- The server remembers every process it started this way — the number, the command, the log,
+  the time and the client — in its memory: what the commands `ps` and `kill-process` (not
+  made yet) are built on. The list does not survive a restart of the server, the processes do.
+- Not started: `FAILED <reason>`, the connection is closed — the value is not a non-empty
+  array of strings, the directory does not exist, the log can not be made or lies outside
+  `allowed-dirs`, the process could not be started. Without `TARGET_DIR` before: `FAILED`,
+  the connection is closed. A server that does not know the command answers
+  `'RUN_COMMAND_NOWAIT' unknown command`.
+- After `ACCEPTED` the connection stays open: the client may start another command.
+
 ## 7. Session of the list of the files
 
 The client asks for the files and the directories of `TARGET_DIR` (or of one of its
@@ -492,6 +535,7 @@ Reaction of the server to errors:
 | File: md5 does not match | `WRONG_MD5`, closes the connection; the file on the server is not changed |
 | File: the directory or the temporary file could not be created, or the file could not be moved into place after 5 attempts (section 5) | `SKIPPED <reason>`, the connection stays open; the file on the server is not changed |
 | After `RUN_COMMAND` something other than `OUTPUT_REQUEST` was received | `FAILED`, closes the connection |
+| `RUN_COMMAND_NOWAIT` is not a non-empty array of strings, the log can not be made or lies outside `allowed-dirs`, the process could not be started | `FAILED <reason>`, closes the connection |
 | `LIST_FILES` of a directory that does not exist, or of a path outside `TARGET_DIR` | `FAILED <reason>`, closes the connection |
 | After `LIST_FILES` something other than `FILE_REQUEST` was received | `FAILED`, closes the connection |
 | `LIST_CACHED_FILES` of a path that is not there, or outside `TARGET_DIR` | `FAILED <reason>`, closes the connection |

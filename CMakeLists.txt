@@ -72,6 +72,7 @@ list (APPEND WSJCPP_SOURCES "src/bo/client/bo_client_config.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/bo_server.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/server/bo_server_config.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/server/bo_server_cache_files.cpp")
+list (APPEND WSJCPP_SOURCES "src/bo/server/bo_server_processes.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/bo_win_service.cpp")
 list (APPEND WSJCPP_SOURCES "src/main.cpp")
 

@@ -280,6 +280,32 @@ BoClientSocketProtocol &BoClientSocketProtocol::operator=(BoClientSocketProtocol
   return *this;
 }
 
+bool BoClientSocketProtocol::startCommand(
+    const std::vector<std::string> &cmd, long long &pid, std::string &logPath, std::string &error
+) {
+  pid = 0;
+  logPath.clear();
+  if (!m_socket.sendAll("RUN_COMMAND_NOWAIT " + jsonArray(cmd) + "\n")) {
+    fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
+  }
+  std::string reply = trim(readReply(4096));
+  if (startsWith(reply, "ACCEPTED ")) {
+    std::string rest = trim(reply.substr(9));
+    size_t space = rest.find(' ');
+    pid = space == std::string::npos ? 0 : std::atoll(rest.substr(0, space).c_str());
+    logPath = space == std::string::npos ? "" : rest.substr(space + 1);
+    if (pid > 0) {
+      return true;
+    }
+  }
+  error = startsWith(reply, "FAILED")
+              ? trim(reply.substr(6))
+              : "the server did not start the command (" +
+                    (reply.empty() ? "no answer" : "'" + reply + "'") +
+                    "); a server of an earlier version does not know RUN_COMMAND_NOWAIT";
+  return false;
+}
+
 // ---------------------------------------------------------------------
 // low level
 

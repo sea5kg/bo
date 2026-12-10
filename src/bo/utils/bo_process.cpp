@@ -42,6 +42,7 @@
 #include <cstring>
 
 #ifndef _WIN32
+#include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
@@ -321,6 +322,92 @@ int Process::wait() {
   return -1;
 }
 
+bool startDetached(
+    const std::vector<std::string> &args, const std::string &workDir, const std::string &logPath, long long &pid,
+    std::string &error
+) {
+  pid = 0;
+  if (args.empty()) {
+    error = "Empty command";
+    return false;
+  }
+  int log = ::open(logPath.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+  if (log < 0) {
+    error = "Could not open the log " + logPath + ": " + std::strerror(errno);
+    return false;
+  }
+  int channel[2];
+  if (::pipe(channel) != 0) {
+    ::close(log);
+    error = std::string("pipe() failed: ") + std::strerror(errno);
+    return false;
+  }
+  std::vector<char *> argv;
+  for (const std::string &arg : args) {
+    argv.push_back(const_cast<char *>(arg.c_str()));
+  }
+  argv.push_back(nullptr);
+  pid_t middle = ::fork();
+  if (middle == 0) {
+    // The middle one is the parent of the command for a moment, then it leaves: the command
+    // is not a child of the server (it would stay as a zombie, and a signal to the group of
+    // the server would reach it)
+    ::close(channel[0]);
+    pid_t command = ::fork();
+    if (command == 0) {
+      // a new process: only the async-signal-safe calls are allowed here
+      ::setsid(); // a session of its own: the command is the leader of its group
+      ::dup2(log, STDOUT_FILENO);
+      ::dup2(log, STDERR_FILENO);
+      if (log != STDOUT_FILENO && log != STDERR_FILENO) {
+        ::close(log);
+      }
+      int closed = ::open("/dev/null", O_RDONLY);
+      if (closed >= 0) {
+        ::dup2(closed, STDIN_FILENO);
+        ::close(closed);
+      }
+      if (!workDir.empty() && ::chdir(workDir.c_str()) != 0) {
+        static const char message[] = "[bo] could not change to the directory of the command\n";
+        ssize_t ignored = ::write(STDERR_FILENO, message, sizeof(message) - 1);
+        (void)ignored;
+        ::_exit(127);
+      }
+      ::execvp(argv[0], argv.data());
+      static const char message[] = "[bo] could not start the command\n";
+      ssize_t ignored = ::write(STDERR_FILENO, message, sizeof(message) - 1);
+      (void)ignored;
+      ::_exit(127);
+    }
+    if (command > 0) {
+      ssize_t ignored = ::write(channel[1], &command, sizeof(command));
+      (void)ignored;
+    }
+    ::_exit(0);
+  }
+  ::close(log);
+  ::close(channel[1]);
+  pid_t started = -1;
+  ssize_t got = middle > 0 ? ::read(channel[0], &started, sizeof(started)) : 0;
+  ::close(channel[0]);
+  if (middle < 0) {
+    error = std::string("fork() failed: ") + std::strerror(errno);
+    return false;
+  }
+  int status = 0;
+  ::waitpid(middle, &status, 0);
+  if (got != sizeof(started) || started <= 0) {
+    error = "fork() failed: the command could not be started";
+    return false;
+  }
+  pid = static_cast<long long>(started);
+  return true;
+}
+
+bool processIsRunning(long long pid) {
+  return ::kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM;
+}
+
 // ---------------------------------------------------------------------
 // Windows
 
@@ -538,6 +625,70 @@ int Process::wait() {
   CloseHandle(m_proc.hProcess);
   std::memset(&m_proc, 0, sizeof(m_proc));
   return m_status;
+}
+
+bool startDetached(
+    const std::vector<std::string> &args, const std::string &workDir, const std::string &logPath, long long &pid,
+    std::string &error
+) {
+  pid = 0;
+  if (args.empty()) {
+    error = "Empty command";
+    return false;
+  }
+  SECURITY_ATTRIBUTES sa;
+  std::memset(&sa, 0, sizeof(sa));
+  sa.nLength = sizeof(sa);
+  sa.bInheritHandle = TRUE;
+  // the append to the end: the server may have written a header into the file already
+  HANDLE log = CreateFileW(
+      utf8ToWide(logPath).c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, &sa, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr
+  );
+  if (log == INVALID_HANDLE_VALUE) {
+    error = "Could not open the log " + logPath + ": " + std::to_string(GetLastError());
+    return false;
+  }
+  HANDLE closed = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+  STARTUPINFOW si;
+  std::memset(&si, 0, sizeof(si));
+  si.cb = sizeof(si);
+  si.dwFlags = STARTF_USESTDHANDLES;
+  si.hStdOutput = log;
+  si.hStdError = log;
+  si.hStdInput = closed != INVALID_HANDLE_VALUE ? closed : nullptr;
+  std::wstring cmdline = utf8ToWide(windowsCommandLine(args));
+  std::vector<wchar_t> cmd(cmdline.begin(), cmdline.end());
+  cmd.push_back(L'\0');
+  std::wstring workingDirectory = utf8ToWide(workDir);
+  PROCESS_INFORMATION info;
+  std::memset(&info, 0, sizeof(info));
+  // a group of its own (so that it can be stopped as a whole), without a window
+  BOOL ok = CreateProcessW(
+      nullptr, cmd.data(), nullptr, nullptr, TRUE, CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW, nullptr,
+      workDir.empty() ? nullptr : workingDirectory.c_str(), &si, &info
+  );
+  CloseHandle(log);
+  if (closed != INVALID_HANDLE_VALUE) {
+    CloseHandle(closed);
+  }
+  if (!ok) {
+    error = "CreateProcess failed: " + std::to_string(GetLastError());
+    return false;
+  }
+  pid = static_cast<long long>(info.dwProcessId);
+  CloseHandle(info.hThread);
+  CloseHandle(info.hProcess);
+  return true;
+}
+
+bool processIsRunning(long long pid) {
+  HANDLE process = OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid));
+  if (process == nullptr) {
+    return false;
+  }
+  bool running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
+  CloseHandle(process);
+  return running;
 }
 
 #endif
