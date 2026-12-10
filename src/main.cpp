@@ -53,6 +53,7 @@
 #include "bo/client/bo_client.h"
 #include "bo/client/bo_client_config.h"
 #include "bo/client/bo_client_diff.h"
+#include "bo/client/bo_ignore.h"
 #include "bo/bo_server.h"
 #include "bo/server/bo_server_config.h"
 #include "bo/bo_win_service.h"
@@ -64,7 +65,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-const std::vector<std::string> RESERVED_SUBCOMMANDS = {"config", "sync", "server", "remote", "diff"};
+const std::vector<std::string> RESERVED_SUBCOMMANDS = {"config", "sync", "server", "remote", "diff", "ignore"};
 
 // the arguments of the program without its name, as utf-8 strings. On windows argv comes in the
 // code page of the system, so the arguments are taken from the wide command line there
@@ -154,6 +155,11 @@ void printHelp() {
                "        here or differ from those on the server; -f takes them also over the unsent changes of\n"
                "        this machine. A file that is not on the server stays here\n"
                "    'bo diff' - what 'bo sync' would send to the server and delete there now\n"
+               "    'bo ignore [ls]' - the files that 'bo sync' does not synchronize: the patterns of this "
+               "directory\n"
+               "        ('ignore' of config.yml, the syntax of .gitignore) and what is ignored now\n"
+               "    'bo ignore add <pattern>' - add the pattern; 'bo ignore rm <pattern>' - remove it. For example:\n"
+               "        bo ignore add build/, bo ignore add '*.log', bo ignore rm build/\n"
                "    'bo remote run <cmd> <arg1> <arg2> ... <argN>' - call command on remote host\n"
                "    'bo remote ls [-l] [-R] [<path>]' - the files of the server (with the sizes, all levels)\n"
                "    'bo server' - start server: the settings are read from bo-server.yml in the current directory\n"
@@ -478,7 +484,8 @@ int runConfigCommand(
     bo::ServerConfig server;
     server.host = host;
     server.target_dir = bo::trim(prompt("Target dir: "));
-    server.cache_path = config.homeDir() + "/" + bo::md5_by_string(cur + "|" + server.target_dir + "|" + host) + ".sqlite";
+    server.cache_path =
+        config.homeDir() + "/" + bo::md5_by_string(cur + "|" + server.target_dir + "|" + host) + ".sqlite";
     config.addWorkdir(cur, server);
     saveConfig(config);
     std::cout << "Done.\n";
@@ -644,6 +651,71 @@ int runCommandStack(
 
 } // namespace
 
+// The patterns of 'bo ignore' of the workdir ('ignore' of config.yml): what 'bo sync' does
+// not synchronize
+bo::BoIgnore loadIgnore(const bo::BoConfig &config, const std::string &workdir) {
+  bo::BoIgnore ignore;
+  ignore.setPatterns(config.ignores(workdir));
+  return ignore;
+}
+
+// 'bo ignore [ls]|add|rm [<pattern>]': the patterns of the workdir — 'ignore' of config.yml.
+// Without a subcommand, or with 'ls': the patterns and what is ignored now
+int runIgnoreCommand(
+    bo::BoConfig &config, const ArgsParser &args, const std::string &cur, const std::string &workdir, bool hasWorkdir
+) {
+  if (!hasWorkdir) {
+    bo::fatal(6, "Not found config for directory '" + cur + "'");
+  }
+  std::string sub = args.getArg(1);
+  if (sub == "add" || sub == "rm") {
+    std::string pattern; // a pattern may have spaces: all the arguments together
+    for (const std::string &part : args.after(2)) {
+      pattern += (pattern.empty() ? "" : " ") + part;
+    }
+    pattern = bo::trim(pattern);
+    if (pattern.size() > 1 && pattern.back() == '\\') {
+      pattern.back() = '/'; // typed the windows way: 'build\\' is the directory 'build/'
+    }
+    if (pattern.empty()) {
+      bo::fatal(3, "Expected a pattern: 'bo ignore " + sub + " <pattern>'");
+    }
+    std::string error;
+    bool done = sub == "add" ? config.addIgnore(workdir, pattern, error) : config.removeIgnore(workdir, pattern, error);
+    if (!done) {
+      bo::fatal(3, error);
+    }
+    saveConfig(config);
+    if (sub == "add") {
+      std::cout << "Added '" << pattern << "' to " << config.filePath()
+                << ": 'bo sync' does not synchronize what matches it\n"
+                   "    (what was synchronized before stays on the server)\n";
+    } else {
+      std::cout << "Removed '" << pattern << "' from " << config.filePath() << "\n";
+    }
+    return 0;
+  }
+  if (!sub.empty() && sub != "ls") {
+    bo::fatal(3, "Usage: bo ignore ls|add|rm [<pattern>]");
+  }
+  std::vector<std::string> patterns = config.ignores(workdir);
+  std::cout << "The patterns of " << config.filePath() << " for " << workdir << " (" << patterns.size() << "):\n";
+  int number = 0;
+  for (const std::string &pattern : patterns) {
+    number++;
+    std::cout << "  " << number << "  " << pattern << "\n";
+  }
+  if (patterns.empty()) {
+    std::cout << "  (nothing is ignored; 'bo ignore add <pattern>' adds the first pattern)\n";
+  }
+  std::vector<std::string> ignored = bo::listIgnored(workdir, loadIgnore(config, workdir));
+  std::cout << "Ignored now " << (ignored.empty() ? "nothing" : "(" + std::to_string(ignored.size()) + "):") << "\n";
+  for (const std::string &path : ignored) {
+    std::cout << "  " << path << "\n";
+  }
+  return 0;
+}
+
 int main(int argc, char **argv) {
   std::cout << "Welcome to bo (" << WSJCPP_APP_VERSION << ") c++ version!\n"
             << "Utility for sync files (like rsync) and "
@@ -684,6 +756,10 @@ int main(int argc, char **argv) {
     return runConfigCommand(config, args, cur, workdir, hasWorkdir);
   }
 
+  if (command == "ignore") {
+    return runIgnoreCommand(config, args, cur, workdir, hasWorkdir);
+  }
+
   if (command == "sync") {
     if (!hasWorkdir) {
       bo::fatal(6, "Not found config for directory '" + cur + "'");
@@ -713,6 +789,12 @@ int main(int argc, char **argv) {
     }
     bo::SyncPath syncPath = syncPathOf(workdir, pathArg, back);
     bool force = args.hasArg({"-f", "--force"});
+    bo::BoIgnore ignore = loadIgnore(config, workdir);
+    if (!syncPath.path.empty() && ignore.isIgnored(syncPath.path, syncPath.isDir)) {
+      std::cout << "'" << syncPath.path << "' is ignored ('bo ignore ls'): nothing to "
+                << (back ? "take" : "synchronize") << "\n";
+      return 0;
+    }
     if (back) {
       std::cout << "Start syncing back\n    >from: " << server.host << ":" << server.port << "\n"
                 << "    >to:   " << workdir << " \n";
@@ -725,12 +807,13 @@ int main(int argc, char **argv) {
       }
       bo::BoFilesCache cache(server.cache_path);
       cache.load();
-      cache.rescan(workdir); // what is changed here and was not sent yet
+      cache.rescan(workdir, std::nullopt, ignore); // what is changed here and was not sent yet
       bo::BoClientSocketHandler client(server, config.homeDir());
       client.setWorkdir(workdir);
       std::vector<bo::SkippedFile> skipped;
       std::vector<std::string> leftAlone;
-      if (!client.runPullBack(cache, syncPath, force, skipped, leftAlone)) {
+      int ignored = 0;
+      if (!client.runPullBack(cache, syncPath, force, skipped, leftAlone, ignore, ignored)) {
         bo::fatal(7, "Sync back failed, the connection was lost");
       }
       std::string cacheError;
@@ -764,7 +847,7 @@ int main(int argc, char **argv) {
     bo::BoFilesCache cache(server.cache_path);
     cache.load();
     cache.setSyncPath(syncPath);
-    cache.rescan(workdir, force ? std::optional<bo::SyncPath>(syncPath) : std::nullopt);
+    cache.rescan(workdir, force ? std::optional<bo::SyncPath>(syncPath) : std::nullopt, ignore);
     std::string cacheError;
     if (!cache.save(cacheError)) {
       bo::fatal(601, "Could not save the cache " + cache.cachePath() + ": " + cacheError);
@@ -797,7 +880,7 @@ int main(int argc, char **argv) {
     selectServer(config, workdir, args, 1, "base", server, serverName);
     bo::BoFilesCache cache(server.cache_path);
     cache.load();
-    cache.rescan(workdir); // the cache is not saved: the command only shows
+    cache.rescan(workdir, std::nullopt, loadIgnore(config, workdir)); // the cache is not saved: it only shows
     std::vector<bo::DiffEntry> entries = bo::localDiff(cache, subdirOf(cur, workdir));
     int changes = bo::printDiff(entries, "What 'bo sync' would do now");
     std::cout << bo::localDiffSummary(entries) << "\n";

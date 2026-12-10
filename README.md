@@ -17,6 +17,7 @@ Usage:
     'bo config remove-command <cmd_name>' - remove command for current directory
     'bo config ls' - print configs
     'bo config path' - path to config file
+    'bo config pubkey' - print the public key of this machine: a file in the 'clients' directory of the server, or known_hosts of a client
     'bo sync [-f] [<server>] [<file|dir>]' - synchronize the files to the remote server:
         everything, the files of one directory or one file; -f sends them even
         when they did not change. For example: bo sync, bo sync src, bo sync src/main.cpp,
@@ -25,12 +26,19 @@ Usage:
         here or differ from those on the server; -f takes them also over the unsent changes of
         this machine. A file that is not on the server stays here
     'bo diff' - what 'bo sync' would send to the server and delete there now
+    'bo ignore [ls]' - the files that 'bo sync' does not synchronize: the patterns of this directory
+        ('ignore' of config.yml, the syntax of .gitignore) and what is ignored now
+    'bo ignore add <pattern>' - add the pattern; 'bo ignore rm <pattern>' - remove it. For example:
+        bo ignore add build/, bo ignore add '*.log', bo ignore rm build/
     'bo remote run <cmd> <arg1> <arg2> ... <argN>' - call command on remote host
     'bo remote ls [-l] [-R] [<path>]' - the files of the server (with the sizes, all levels)
-    'bo server' - start server (the settings are read from bo-server.yml in the current directory)
+    'bo server' - start server: the settings are read from bo-server.yml in the current directory
     'bo server --config-dir <dir>' - the directory with bo-server.yml
-    'bo server init [--config-dir <dir>]' - create bo-server.yml, the directory clients and the keys of
-        the server (server.key, server.crt, server.pub)
+    'bo server init [--config-dir <dir>]' - create bo-server.yml, the directory clients and the keys
+        of the server (server.key, server.crt, server.pub) in <dir>
+    'bo win-service install --user system|<name> --config-dir <dir> [--name <name>] [--startup auto|manual]' - the server as a windows service (as administrator)
+    'bo win-service uninstall|start|stop|restart|status' - the windows service
+    'bo win-service log [-n <lines>]' - the last lines of the log of the windows service
 ```
 
 
@@ -453,6 +461,45 @@ modified:    src/main.cpp
 `bo diff` does not connect to the server: it shows the changes of the local files since the
 last sync (`new`, `modified`, `removed`: deleted locally, to be deleted on the server).
 The exit code is 0 when there is nothing to do and 1 otherwise.
+
+### What is not synchronized: `bo ignore`
+
+The patterns of what `bo sync` must not touch are kept in `config.yml` — `ignore` of the
+directory, the same for all its servers. The syntax is the one of `.gitignore`:
+
+```
+$ cd your-project.git
+$ bo ignore add build/            # a directory with that name at any level
+$ bo ignore add '*.log'           # the files with that extension
+$ bo ignore add /local_notes.txt  # one file of the root of the project
+$ bo ignore                       # the patterns and what is ignored now (the same as 'bo ignore ls')
+$ bo ignore rm build/             # remove a pattern
+```
+
+A pattern without a `/` matches the name at any level (`*.log`; `build/` with the `/` at
+the end — directories only); with a `/` it matches the path from the root of the project
+(`/notes.txt`, `doc/generated`). `!` in front of a pattern includes the files back, a
+pattern may have spaces (`bo ignore add "my dir"`). The separator of the paths in the
+patterns is `/`, on windows too.
+
+What is ignored is neither sent nor deleted on the server, `bo diff` does not count it,
+and `bo sync back` does not take it — a local `build/` is not overwritten by the one on
+the server. A file that was synchronized before it got ignored stays on the server until
+it is deleted locally and the pattern is gone. `bo sync <path>` of an ignored file or
+directory says so and does nothing.
+
+The list can be edited by hand as well:
+
+```yaml
+workdirs:
+  "/home/user/your-project.git":
+    ignore:
+      - "build/"
+      - "*.log"
+    servers:
+      base:
+        host: "192.168.5.30"
+```
 
 ### The files on the server
 

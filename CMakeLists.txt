@@ -64,6 +64,7 @@ list (APPEND WSJCPP_SOURCES "src/bo/bo_tls.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/utils/bo_process.cpp")
 
 list (APPEND WSJCPP_SOURCES "src/bo/client/bo_client_files_cache.cpp")
+list (APPEND WSJCPP_SOURCES "src/bo/client/bo_ignore.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/client/bo_client_diff.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/client/bo_client_socket_protocol.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/client/bo_client.cpp")

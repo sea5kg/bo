@@ -221,11 +221,13 @@ void BoFilesCache::deleteRow(const std::string &file) {
 // ---------------------------------------------------------------------
 // rescan
 
-int BoFilesCache::rescan(const std::string &workdir, const std::optional<SyncPath> &force) {
+int BoFilesCache::rescan(
+    const std::string &workdir, const std::optional<SyncPath> &force, const BoIgnore &ignore
+) {
   std::cout << "Scanning files...\n" << std::flush;
   std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
 
-  std::vector<std::string> current = listFilesRecursive(workdir);
+  std::vector<std::string> current = listFilesRecursive(workdir, ignore);
   std::sort(current.begin(), current.end());
   std::set<std::string> currentSet(current.begin(), current.end());
   int changes = 0;
@@ -277,7 +279,11 @@ int BoFilesCache::rescan(const std::string &workdir, const std::optional<SyncPat
     }
   }
   for (auto &item : m_files) {
-    if (currentSet.find(item.first) == currentSet.end()) {
+    if (ignore.isIgnored(item.first, false)) {
+      // while the file is ignored it is neither sent nor deleted; the entry stays in the cache,
+      // so the file is deleted on the server later — when it is gone here and not ignored
+      item.second.required_sync = "NONE";
+    } else if (currentSet.find(item.first) == currentSet.end()) {
       if (item.second.required_sync != "DELETE") {
         changes++; // a deleted (not synced yet) file is counted only once
       }

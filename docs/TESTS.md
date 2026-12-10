@@ -10,7 +10,7 @@ test_bo_sync       the end-to-end test of 'bo sync': the file trees have to matc
 test_bo_remote     remote commands, error handling and the CLI, 'bo diff', 'bo remote ls', the
                    cache of the files of the server, 'bo sync <file|dir>' with and without
                    -f, 'bo sync back', the rights of a file, the cache of the client (the
-                   SQLite base of BoFilesCache): 110 checks
+                   SQLite base of BoFilesCache), the patterns of 'bo ignore': 139 checks
 test_bo_tls        TLS, the keys of the machines, the fingerprint pinning and the trust question:
                    58 checks
 test_bo_server     the settings of the server (bo-server.yml, 'bo server init', --config-dir), the

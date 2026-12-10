@@ -37,6 +37,7 @@
 
 #include "bo_client_config.h"
 
+#include <algorithm>
 #include <filesystem>
 
 #include "bo/utils/bo_utils.h"
@@ -62,6 +63,22 @@ std::string homeDirectory() {
 
 std::string scalarText(const YamlValue *value, const std::string &defaultValue) {
   return value != nullptr && value->isScalar() ? value->scalar : defaultValue;
+}
+
+// writes the patterns into the node of the workdir as 'ignore' (no patterns: the key is removed)
+void writeIgnores(YamlValue *node, const std::vector<std::string> &patterns) {
+  if (node == nullptr) {
+    return;
+  }
+  if (patterns.empty()) {
+    node->remove("ignore");
+    return;
+  }
+  YamlValue list = YamlValue::makeSequence();
+  for (const std::string &pattern : patterns) {
+    list.seq.push_back(YamlValue::makeString(pattern));
+  }
+  node->set("ignore", list);
 }
 
 } // namespace
@@ -230,6 +247,57 @@ void BoConfig::removeWorkdir(const std::string &workdir) {
     workdirs->remove(workdir);
   }
 }
+
+// ---------------------------------------------------------------------
+// the patterns of 'bo ignore'
+
+std::vector<std::string> BoConfig::ignores(const std::string &workdir) const {
+  std::vector<std::string> result;
+  const YamlValue *node = workdirNode(workdir);
+  const YamlValue *list = node != nullptr ? node->find("ignore") : nullptr;
+  if (list == nullptr) {
+    return result;
+  }
+  if (!list->isSequence()) {
+    fatal(
+        2,
+        "Problem with config, description: 'ignore' of the workdir " + workdir +
+            " must be the list of the patterns ('bo ignore add <pattern>' writes it)"
+    );
+  }
+  for (const YamlValue &item : list->seq) {
+    if (item.isScalar()) {
+      result.push_back(item.scalar);
+    }
+  }
+  return result;
+}
+
+bool BoConfig::addIgnore(const std::string &workdir, const std::string &pattern, std::string &error) {
+  std::vector<std::string> patterns = ignores(workdir);
+  if (std::find(patterns.begin(), patterns.end(), pattern) != patterns.end()) {
+    error = "The pattern '" + pattern + "' is in " + m_filePath + " already";
+    return false;
+  }
+  patterns.push_back(pattern);
+  writeIgnores(workdirNode(workdir), patterns);
+  return true;
+}
+
+bool BoConfig::removeIgnore(const std::string &workdir, const std::string &pattern, std::string &error) {
+  std::vector<std::string> patterns = ignores(workdir);
+  auto found = std::find(patterns.begin(), patterns.end(), pattern);
+  if (found == patterns.end()) {
+    error = "There is no pattern '" + pattern + "' in " + m_filePath;
+    return false;
+  }
+  patterns.erase(found);
+  writeIgnores(workdirNode(workdir), patterns);
+  return true;
+}
+
+// ---------------------------------------------------------------------
+// the commands
 
 CommandsConfig BoConfig::commands(const std::string &workdir) const {
   CommandsConfig result;
