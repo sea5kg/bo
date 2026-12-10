@@ -160,6 +160,8 @@ class CommandCheck:
             for _file in _files:
                 if "BACKLOG.md" in _file:
                     continue  # skip check backlog
+                if "__pycache__" in _file or _file.endswith(".pyc"):
+                    continue  # the compiled python of the scenarios is not a text
                 _lines = UtilsFiles.safe_read_file(_file)
                 _line_num = 0
                 for _line in _lines:

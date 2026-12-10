@@ -45,7 +45,7 @@
 #include "bo_test_protocol.h"
 #include "bo_test_utils.h"
 #include "bo/client/bo_client_files_cache.h"
-#include "bo/client/bo_ignore.h"
+#include "bo/bo_ignore.h"
 #include "bo/utils/bo_sqlite.h"
 #include "bo/server/bo_server_cache_files.h"
 #include "bo/server/bo_server_processes.h"
@@ -671,7 +671,10 @@ void testIgnorePatterns() {
 // ---------------------------------------------------------------------
 // 'bo ignore': add, show, remove; 'bo sync' and 'bo sync back' do not touch what is ignored
 
-void testIgnoreCommand(const std::string &workdir, const std::string &targetDir, const std::string &boHome) {
+void testIgnoreCommand(
+    const std::string &workdir, const std::string &targetDir, const std::string &boHome,
+    const std::string &serverCwd
+) {
   std::string configFile = pathJoin(boHome, "config.yml");
   std::string content;
   std::string emptyDir = prepareTestDir("test_bo_remote/ignore_not_initialized");
@@ -757,16 +760,29 @@ void testIgnoreCommand(const std::string &workdir, const std::string &targetDir,
   bool notTaken = readFile(pathJoin(workdir, "ignored/app.log"), content) && content == "changed here\n" &&
                   readFile(pathJoin(workdir, "ignored/deep.log"), content) && content == "log\n" &&
                   !exists(pathJoin(workdir, "ignored/only_on_server.log"));
-  check(result.exitCode == 0 && notTaken && contains(result.output, "Ignored: 3 file(s)") &&
+  check(result.exitCode == 0 && notTaken && !contains(result.output, "Ignored:") &&
                 !contains(result.output, "Downloaded"),
-        "'bo sync back' does not take what is ignored, and what is here is not touched");
+        "'bo sync back' does not take what is ignored (the server does not even offer it), and what is here is not "
+        "touched");
+  {
+    BoServerCacheFiles cache;
+    std::string error;
+    cache.open(pathJoin(serverCwd, "bo-server-cache-files.sqlite"), error);
+    CachedFile file;
+    bool notRead = !cache.find(targetDir, "ignored/only_on_server.log", file) &&
+                   cache.find(targetDir, "ignored/keep.txt", file) &&
+                   cache.ignorePatterns(targetDir) == std::vector<std::string>{"my dir/", "*.log"};
+    check(notRead, "the server keeps the patterns of the client with the target directory and does not read what "
+                   "matches them");
+  }
   result = runBo({"sync", "back", "ignored/app.log"}, workdir);
   check(result.exitCode == 0 && contains(result.output, "'ignored/app.log' is ignored"),
         "'bo sync back <file>' of an ignored file: it is said, nothing is taken");
   // the file of the server alone is gone by a hand: the server forgets it at the next listing
   removeFile(pathJoin(targetDir, "ignored/only_on_server.log"));
   result = runBo({"sync", "back", "ignored"}, workdir);
-  check(result.exitCode == 0 && contains(result.output, "Ignored: 2 file(s)"), "... and its number is what is there");
+  check(result.exitCode == 0 && !contains(result.output, "Downloaded") && !contains(result.output, "Ignored:"),
+        "... the command goes on working when such a file is gone from the disk");
   // the pattern is gone and the files are gone: deleted on the server as usual
   runBo({"ignore", "rm", "*.log"}, workdir);
   removeRecursively(pathJoin(workdir, "ignored"));
@@ -1366,7 +1382,7 @@ int main() {
       testCliSubdir(workdir, boHome);
       testCliNotInitialized(tmp);
       testIgnorePatterns();
-      testIgnoreCommand(workdir, targetDir, boHome);
+      testIgnoreCommand(workdir, targetDir, boHome, serverCwd);
       testCachePath(workdir, targetDir, boHome);
       testCacheBroken(workdir, targetDir, boHome);
       testDiff(workdir, targetDir);

@@ -74,6 +74,7 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 | C→S | `CACHE_SEND 1\n` | followed by `CACHE_SIZE` bytes of the cache snapshot |
 | C→S | `ACTION_REQUEST\n` | a request for the next action |
 | C→S | `SUB_DIR <path>\n` | a subdirectory of `TARGET_DIR` where the command is executed; without a value or not sent — `TARGET_DIR` itself |
+| C→S | `IGNORE <json>\n` | the patterns of `bo ignore` of the client for `TARGET_DIR`: a JSON array of strings. The server keeps them with the directory — section 4.5 |
 | C→S | `RUN_COMMAND <json>\n` | a JSON array of strings: the command and its arguments |
 | C→S | `OUTPUT_REQUEST\n` | a request for the next portion of the output |
 | C→S | `NOWAIT_OUTPUT <path>\n` | the file the output of `RUN_COMMAND_NOWAIT` goes to — section 6; without it the server names the file itself |
@@ -112,6 +113,7 @@ The echo in `ACCEPTED` is informational: the client checks only the first 8 byte
 | Command | Echo |
 |---|---|
 | `TARGET_DIR`, `SUB_DIR`, `CACHE_MD5`, `CACHE_SIZE`, `SEND_BUFFER_SIZE`, `NOWAIT_OUTPUT` | the received value |
+| `IGNORE` | the number of the patterns |
 | `CACHE_SEND` | none |
 | `RUN_COMMAND` | the parsed array in Python notation, cut to 200 characters: `ACCEPTED ['echo hello']` |
 | `LIST_PROCESSES` | the scope, `bo` when it was not given |
@@ -137,6 +139,8 @@ on the server the files that were deleted in the project. Implementation:
 S->C  Welcome to bo server (v0.2.1)\nTARGET_DIR?
 C->S  TARGET_DIR <path>\n
 S->C  ACCEPTED <path>
+C->S  IGNORE <json>\n                the patterns of 'bo ignore' of the client — section 4.5
+S->C  ACCEPTED <n>
 C->S  CACHE_MD5 <md5>\n
 S->C  ACCEPTED <md5>
 C->S  CACHE_SIZE <n>\n
@@ -163,7 +167,7 @@ S->C  ACTIONS_COMPLETED
 1. The server sends the welcome message right after connecting. The client reads it first —
    otherwise it would be read instead of the `ACCEPTED` answer.
 2. `TARGET_DIR` is the directory on the server where the file tree of the project is copied.
-   The paths in the cache snapshot are relative to it.
+   The paths in the cache snapshot are relative to it. `IGNORE` goes right after it (section 4.5).
 3. The cache snapshot is transferred as a file of `CACHE_SIZE` bytes (section 5); the server
    receives it into a temporary file and deletes it after parsing. The `ACCEPTED` answer
    confirms the reception of the bytes only.
@@ -288,6 +292,34 @@ S->C  ACTION_DELETED sub/deep/deep.txt
 C->S  ACTION_REQUEST\n
 S->C  ACTIONS_COMPLETED
 ```
+
+### 4.5 The patterns of the client
+
+What the client does not synchronize (`bo ignore`, README) is not the business of the server
+either: the client sends its patterns with every synchronization, right after `TARGET_DIR`.
+Implementation: `BoClientSocketHandler::runSync` and `runPullBack` on the client,
+`BoServerSocketHandler::onIgnore` and `BoServerCacheFiles::setIgnorePatterns` on the server.
+
+```
+C->S  IGNORE ["tmp/","Win32/"]\n
+S->C  ACCEPTED 2
+```
+
+- The value is a JSON array of strings, the patterns in the order of the client; `[]` — the
+  client has none (what was kept for the directory is cleared).
+- The server keeps the patterns with the target directory in its cache of the files (the
+  table `targets`) and applies them there with the same matcher as the client: what matches
+  them on the disk of the server is not read into the cache (the md5 of thousands of files
+  of a build is not computed) and is not answered by `LIST_CACHED_FILES`. The rows of the
+  files that match new patterns are forgotten — the files themselves on the disk stay.
+- `bo sync` does not send the files of the patterns anyway: the server learns the patterns
+  before them, so a file that is under them is never asked for.
+- Several clients of one target directory: the patterns of the last one that connected
+  count. The patterns survive a restart of the server (they are in the database); a client
+  of a version without `IGNORE` leaves them as they are.
+- Without `TARGET_DIR` before, or not a JSON array of strings: `FAILED`, the connection is
+  closed. A server that does not know the command answers `'IGNORE' unknown command` — the
+  client stops and says that the server has to be updated.
 
 ## 5. File transfer
 
@@ -533,9 +565,11 @@ S->C  FILES_COMPLETED
 `LIST_CACHED_FILES <path>` answers the same way (`FILE_REQUEST`, `FILE <size> <md5>
 <path>`, `FILES_COMPLETED`), but from the cache of the files of the server
 (`bo-server-cache-files.sqlite`, see README) — and only files, no `DIR` entries. Before the
-answer the server brings the cache in line with its disk: a file made or changed on the
+answer the server brings the cache in line with its disk — only under the path that was
+asked for, the whole target directory when there is none: a file made or changed on the
 server itself (a build) is read, so the list is what is really there. A row whose file is
-gone from the disk is forgotten and not answered. Implementation:
+gone from the disk is forgotten and not answered; the files under the patterns of the client
+(section 4.5) are not read and not answered. Implementation:
 `BoServerSocketHandler::onListCachedFiles`, the client side is `BoClientSocketProtocol::listCachedFiles`.
 
 1. The value is a path relative to `TARGET_DIR`; without it — every file. A path that is a
@@ -586,6 +620,7 @@ Reaction of the server to errors:
 | File: the directory or the temporary file could not be created, or the file could not be moved into place after 5 attempts (section 5) | `SKIPPED <reason>`, the connection stays open; the file on the server is not changed |
 | After `RUN_COMMAND` something other than `OUTPUT_REQUEST` was received | `FAILED`, closes the connection |
 | `RUN_COMMAND_NOWAIT` is not a non-empty array of strings, the log can not be made or lies outside `allowed-dirs`, the process could not be started | `FAILED <reason>`, closes the connection |
+| `IGNORE` without `TARGET_DIR` before, or not a JSON array of strings | `FAILED`, closes the connection |
 | `RUN_COMMAND` or `RUN_COMMAND_NOWAIT` without the right `remote-run` | `FAILED remote run is not allowed for this client by the rights of the server`, closes the connection |
 | `LIST_PROCESSES` without the right `remote-ps`, with the scope `all` and `remote-ps` less than `all`, or with a scope that is not `bo`, `bo-long`, `all` | `FAILED <reason>`, closes the connection |
 | After `LIST_PROCESSES` something other than `PROCESS_REQUEST` was received | `FAILED`, closes the connection |

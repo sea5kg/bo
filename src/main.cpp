@@ -53,7 +53,7 @@
 #include "bo/client/bo_client.h"
 #include "bo/client/bo_client_config.h"
 #include "bo/client/bo_client_diff.h"
-#include "bo/client/bo_ignore.h"
+#include "bo/bo_ignore.h"
 #include "bo/bo_server.h"
 #include "bo/server/bo_server_config.h"
 #include "bo/bo_win_service.h"
@@ -908,7 +908,7 @@ int main(int argc, char **argv) {
     bo::BoClientSocketHandler client(server, config.homeDir());
     client.setWorkdir(workdir);
     std::vector<bo::SkippedFile> skipped;
-    if (!client.runSync(cache, skipped)) {
+    if (!client.runSync(cache, ignore, skipped)) {
       if (!skipped.empty()) {
         // the list of the files is printed at the end: during the sync the statistics go on
         std::string message = "Sync failed: " + std::to_string(skipped.size()) +

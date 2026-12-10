@@ -473,7 +473,8 @@ that is not a file or a directory of the project: exit code 14.
 `bo sync back` works the other way around: it takes from the server the files that are
 missing here and those that differ from the ones on the server — the results of a build,
 for example — with the same paths and `-f`. The server compares its cache with its disk
-before the answer, so what was made on the server itself is seen. Three things it does
+before the answer, so what was made on the server itself is seen — only under the path that
+was asked for; the whole target directory when there is no path. Three things it does
 not do by default: it does not delete a file that is not on the server any more, it does
 not overwrite a file that is changed here and not sent yet (such files are listed as "Not
 taken"), and it does not take a file that is the same. `-f` removes the second and the
@@ -555,6 +556,12 @@ and `bo sync back` does not take it — a local `build/` is not overwritten by t
 the server. A file that was synchronized before it got ignored stays on the server until
 it is deleted locally and the pattern is gone. `bo sync <path>` of an ignored file or
 directory says so and does nothing.
+
+The client sends the patterns to the server with every synchronization (`IGNORE` of the
+protocol): the server keeps them with the target directory and does not read what matches
+them into its cache of the files, nor offers it to `bo sync back`. A `Win32/` with the
+results of a build is not read at all then — not one md5 of it. Several clients of one
+directory: the patterns of the last one that connected count.
 
 The list can be edited by hand as well:
 

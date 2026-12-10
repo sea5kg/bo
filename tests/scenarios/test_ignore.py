@@ -10,9 +10,16 @@ def test_ignore():
         s.bo("sync")
         assert s.server.read() == {"main.cpp": "int main() {}\n"}
 
+        s.server.write({"debug.log": "made on the server\n", "result.txt": "ok\n"})
+        s.bo("sync", "back")
+
+        files = s.project.read()
+        assert files["debug.log"] == "log\n"  # the server knows the patterns: the file is not offered
+        assert files["result.txt"] == "ok\n"
+
         s.bo("ignore", "rm", "*.log")
         s.bo("sync")
-        assert s.server.read() == {"main.cpp": "int main() {}\n", "debug.log": "log\n"}
+        assert s.server.read()["debug.log"] == "log\n"  # without the pattern the file goes to the server
 
 
 def test_ignore_command():

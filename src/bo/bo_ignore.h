@@ -54,16 +54,23 @@ struct IgnoreRule {
 // match '/', a '[...]' class does not match '/', '**' matches everything
 bool globMatch(const std::string &pattern, const std::string &text);
 
-// The patterns of 'bo ignore' of a workdir ('ignore' of config.yml): the files and the
-// directories matching them are not synchronized
+// The patterns of 'bo ignore' of a workdir ('ignore' of config.yml). The client does not
+// look for the files and the directories matching them; it sends them to the server (IGNORE
+// of the protocol), and the server keeps them with the target directory and does not read
+// nor list what matches them there
 class BoIgnore {
 public:
   // The patterns as they are in the config, in their order. A pattern that is nothing (an
-  // empty line, '!' alone) is passed over
+  // empty line, '!' alone) makes no rule
   void setPatterns(const std::vector<std::string> &patterns);
 
   bool empty() const {
     return m_rules.empty();
+  }
+
+  // The patterns as they were given, in their order (what goes to the server)
+  const std::vector<std::string> &patterns() const {
+    return m_patterns;
   }
 
   const std::vector<IgnoreRule> &rules() const {
@@ -79,6 +86,7 @@ public:
   bool isIgnored(const std::string &relPath, bool isDir) const;
 
 private:
+  std::vector<std::string> m_patterns;
   std::vector<IgnoreRule> m_rules;
 };
 

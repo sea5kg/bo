@@ -553,6 +553,50 @@ void testCachedFiles(ProtocolState &state) {
 }
 
 // ---------------------------------------------------------------------
+// the patterns of the client: IGNORE
+
+void testClientIgnore(ProtocolState &state) {
+  const std::string &target = state.targetDir;
+  {
+    RawClient client;
+    checkReply(client.cmd("IGNORE", "[]"), "FAILED", "IGNORE without TARGET_DIR: FAILED");
+    checkClosed(client, "IGNORE without TARGET_DIR: the connection is closed");
+  }
+  {
+    RawClient client;
+    client.cmd("TARGET_DIR", target);
+    checkReply(client.cmd("IGNORE", "not json"), "FAILED IGNORE must be a JSON array of strings",
+               "IGNORE that is not a JSON array: FAILED");
+    checkClosed(client, "IGNORE that is not a JSON array: the connection is closed");
+  }
+  std::string ignored = "bo-ignored-one.tmp";
+  writeFile(pathJoin(target, ignored), "ignored by the client\n");
+  {
+    RawClient client;
+    client.cmd("TARGET_DIR", target);
+    checkReply(client.cmd("IGNORE", "[\"bo-ignored-*.tmp\"]"), "ACCEPTED 1",
+               "IGNORE: the patterns are taken, their number is the echo");
+    checkStartsWith(client.cmd("LIST_CACHED_FILES", ""), "ACCEPTED", "LIST_CACHED_FILES after IGNORE");
+    std::vector<std::string> lines = readList(client);
+    check(!hasLineWith(lines, " " + ignored), "a file under the patterns of the client is not given out");
+  }
+  {
+    // the patterns stay with the directory for the next connection; an empty list clears them
+    RawClient client;
+    client.cmd("TARGET_DIR", target);
+    checkStartsWith(client.cmd("LIST_CACHED_FILES", ""), "ACCEPTED", "LIST_CACHED_FILES in the next connection");
+    std::vector<std::string> lines = readList(client);
+    bool kept = !hasLineWith(lines, " " + ignored);
+    checkReply(client.cmd("IGNORE", "[]"), "ACCEPTED 0", "IGNORE with an empty list");
+    checkStartsWith(client.cmd("LIST_CACHED_FILES", ""), "ACCEPTED", "LIST_CACHED_FILES without the patterns");
+    lines = readList(client);
+    check(kept && hasLineWith(lines, " " + ignored),
+          "the patterns stay with the directory; without them the file is given out again");
+  }
+  removeFile(pathJoin(target, ignored));
+}
+
+// ---------------------------------------------------------------------
 // two clients at the same time
 
 void testTwoClients(ProtocolState &state) {

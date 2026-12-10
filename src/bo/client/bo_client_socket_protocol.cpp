@@ -404,6 +404,13 @@ void BoClientSocketProtocol::sendParam(const std::string &name, const std::strin
     if (reply.find("by the rights of the server") != std::string::npos) {
       explainRefusedRights(reply);
     }
+    if (reply.find("unknown command") != std::string::npos) {
+      fatal(
+          1,
+          "The server does not know the command " + name + ": a server of an earlier version has to be updated "
+          "together with the client"
+      );
+    }
     if (reply.find("not in allowed-dirs") != std::string::npos) {
       fatal(
           13,
