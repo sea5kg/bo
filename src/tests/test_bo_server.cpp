@@ -21,6 +21,7 @@
 //
 // The exit code is 0 when every check passed.
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <thread>
@@ -352,6 +353,9 @@ void testCacheFiles() {
             migrated.updated("/old/target", "y.txt", "md5-y", 1, 5, 6, "c", error) &&
             migrated.refresh("/old/target", error) && migrated.list("/old/target", files) && files.size() == 2,
         "a base of an earlier version is opened: the columns it lacks are added, the rows stay");
+  check(migrated.setIgnorePatterns("/old/target", {"*.tmp"}, error) &&
+            migrated.ignorePatterns("/old/target") == std::vector<std::string>{"*.tmp"},
+        "... the table 'targets' gets the column of the patterns too");
   migrated.close();
 
   // the connections write from their own threads
@@ -374,6 +378,53 @@ void testCacheFiles() {
   check(again.list(target, files) && files.size() == 4 + 4 * 100, // what was there + what every thread left
         "four threads write and delete at the same time: every file is in the cache exactly once");
   again.deleted(target2, "b.txt", error); // not needed by the other tests
+
+  // the patterns of the client ('bo ignore'): what matches them is neither read nor given out
+  std::vector<std::string> patterns = {"*.log", "build/"};
+  bool patternsKept = again.setIgnorePatterns(target, patterns, error) && again.ignorePatterns(target) == patterns;
+  check(patternsKept, "setIgnorePatterns(): the patterns are kept with the target directory");
+  writeFile(pathJoin(target, "build/x.o"), "o\n");
+  writeFile(pathJoin(target, "app.log"), "log\n");
+  writeFile(pathJoin(target, "fresh.txt"), "fresh\n");
+  bool notRead = again.refresh(target, error) && !again.find(target, "build/x.o", file) &&
+                 !again.find(target, "app.log", file) && again.find(target, "fresh.txt", file);
+  check(notRead, "refresh(): what matches the patterns is not read from the disk, the rest is");
+  check(again.ignorePatterns(target) == patterns, "... and the patterns stay (the refresh does not touch them)");
+  bool forgotten = again.setIgnorePatterns(target, {"fresh.txt"}, error) &&
+                   !again.find(target, "fresh.txt", file) &&
+                   again.ignorePatterns(target) == std::vector<std::string>{"fresh.txt"};
+  check(forgotten, "other patterns: the rows of the files that match them are forgotten");
+  bool hidden = again.setIgnorePatterns(target, {"made/"}, error) &&
+                !again.find(target, "made/by-the-build.txt", file) &&
+                again.updated(target, "made/by-hand.txt", "md5-h", 1, 0, 0, "c", error) &&
+                again.listOnDisk(target, "", true, files) && !again.find(target, "made/by-hand.txt", file) &&
+                std::none_of(files.begin(), files.end(), [](const CachedFile &item) {
+                  return startsWith(item.path, "made/");
+                });
+  check(hidden, "listOnDisk: what matches the patterns is not given out — and is forgotten");
+  check(again.setIgnorePatterns(target, {}, error) && again.ignorePatterns(target).empty(),
+        "no patterns: an empty list clears them");
+  std::string withPatterns = pathJoin(dir, "target-with-patterns-only");
+  makeDirs(withPatterns);
+  writeFile(pathJoin(withPatterns, "x.txt"), "x\n");
+  bool stillRead = again.setIgnorePatterns(withPatterns, {"*.log"}, error) && again.scan(withPatterns, read, error) &&
+                   read && again.find(withPatterns, "x.txt", file);
+  check(stillRead, "the patterns of a directory that was not read yet: the scan still reads it");
+  // refreshUnder(): only what was asked for is brought in line with the disk
+  writeFile(pathJoin(target, "under/inside.txt"), "inside\n");
+  writeFile(pathJoin(target, "outside.txt"), "outside\n");
+  bool under = again.refreshUnder(target, "under", error) && again.find(target, "under/inside.txt", file) &&
+               !again.find(target, "outside.txt", file);
+  check(under, "refreshUnder(<directory>): only that directory is read");
+  bool oneFile = again.refreshUnder(target, "outside.txt", error) && again.find(target, "outside.txt", file) &&
+                 file.md5 == md5_by_string("outside\n");
+  check(oneFile, "refreshUnder(<file>): that file");
+  bool ignoredUnder = again.setIgnorePatterns(target, {"under/"}, error) &&
+                      again.refreshUnder(target, "under", error) && !again.find(target, "under/inside.txt", file);
+  check(ignoredUnder, "refreshUnder(): the patterns of the client count here too");
+  check(again.setIgnorePatterns(target, {}, error) && again.refreshUnder(target, "no-such-thing", error),
+        "refreshUnder() of a path that is not there: no error");
+  again.close();
 }
 
 // ---------------------------------------------------------------------

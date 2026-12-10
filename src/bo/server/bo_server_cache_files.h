@@ -92,6 +92,12 @@ public:
   // with the error
   bool refresh(const std::string &targetDir, std::string &error);
 
+  // The same as refresh(), but only under the path of the target directory (relative to
+  // it): a file, or a directory with everything inside it. The whole directory is not listed
+  // then — 'bo sync back <path>' does not need it — and the time of its reading is not
+  // touched. Nothing is forgotten here either. Returns false with the error
+  bool refreshUnder(const std::string &targetDir, const std::string &path, std::string &error);
+
   // The same as refresh(), but once for a directory: later on the synchronizations keep its
   // rows (refresh() can be called any time). read: the directory was read by this call.
   // Returns false with the error
@@ -123,9 +129,21 @@ public:
       const;
 
   // The same, for giving the files to a client ('bo sync back' asks for them): the rows
-  // whose file is not on the disk any more are forgotten and not answered
+  // whose file is not on the disk any more are forgotten and not answered; the files under
+  // the patterns of the client are not answered either
   bool
   listOnDisk(const std::string &targetDir, const std::string &path, bool exactFile, std::vector<CachedFile> &files);
+
+  // ---- the patterns of 'bo ignore' of the client
+
+  // The patterns the client sent for the target directory (IGNORE of the protocol) are kept
+  // with it: what matches them on the disk of the server is neither read into the cache nor
+  // given out by listOnDisk — and the rows of the files that match them are forgotten. The
+  // last client of a directory wins. Returns false with the error
+  bool setIgnorePatterns(const std::string &targetDir, const std::vector<std::string> &patterns, std::string &error);
+
+  // The patterns kept for the target directory (none when there are none)
+  std::vector<std::string> ignorePatterns(const std::string &targetDir) const;
 
   // The target directories the cache knows — as the clients gave them (TARGET_DIR),
   // sorted. Returns false with the error

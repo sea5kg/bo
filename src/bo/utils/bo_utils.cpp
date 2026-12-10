@@ -36,7 +36,7 @@
  ***********************************************************************************/
 
 #include "bo_utils.h"
-#include "bo/client/bo_ignore.h"
+#include "bo/bo_ignore.h"
 #include "third_party/md5/md5.h"
 
 #include <algorithm>

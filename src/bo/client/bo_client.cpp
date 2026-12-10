@@ -74,7 +74,7 @@ BoClientSocketHandler::BoClientSocketHandler(const ServerConfig &server, const s
 // ---------------------------------------------------------------------
 // sync
 
-bool BoClientSocketHandler::runSync(BoFilesCache &cache, std::vector<SkippedFile> &skipped) {
+bool BoClientSocketHandler::runSync(BoFilesCache &cache, const BoIgnore &ignore, std::vector<SkippedFile> &skipped) {
   skipped.clear();
   // The snapshot goes to the server from the memory: no file is made for it — one inside
   // the project would be synchronized itself
@@ -84,6 +84,7 @@ bool BoClientSocketHandler::runSync(BoFilesCache &cache, std::vector<SkippedFile
 
   BoClientSocketProtocol proto(m_server, m_homeDir, 60);
   proto.sendParam("TARGET_DIR", m_server.target_dir);
+  proto.sendParam("IGNORE", jsonArray(ignore.patterns()));
   proto.sendParam("CACHE_MD5", md5);
   proto.sendParam("CACHE_SIZE", size);
   proto.sendParam("SEND_BUFFER_SIZE", static_cast<long long>(SEND_BUFFER));
@@ -146,6 +147,7 @@ bool BoClientSocketHandler::runPullBack(
   ignored = 0;
   BoClientSocketProtocol proto(m_server, m_homeDir, 60);
   proto.sendParam("TARGET_DIR", m_server.target_dir);
+  proto.sendParam("IGNORE", jsonArray(ignore.patterns()));
   std::vector<RemoteFile> onServer;
   std::string error;
   if (!proto.listCachedFiles(syncPath.path, !syncPath.isDir, onServer, error)) {

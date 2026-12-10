@@ -357,6 +357,8 @@ private:
         next = onTargetDir(value);
       } else if (name == "SUB_DIR") {
         next = onSubDir(value);
+      } else if (name == "IGNORE") {
+        next = onIgnore(value);
       } else if (name == "CACHE_MD5") {
         next = onCacheMd5(value);
       } else if (name == "CACHE_SIZE") {
@@ -550,6 +552,26 @@ private:
   bool onSubDir(const std::string &value) {
     m_subDir = value;
     return reply("ACCEPTED " + value);
+  }
+
+  // IGNORE: the patterns of 'bo ignore' of the client for TARGET_DIR. The server keeps them
+  // with the directory: what matches them on its disk is neither read into the cache of the
+  // files nor given out for 'bo sync back'. The last client of a directory wins
+  bool onIgnore(const std::string &value) {
+    if (!m_hasTargetDir) {
+      throw HandlerError("IGNORE requires TARGET_DIR before");
+    }
+    std::vector<std::string> patterns;
+    bool isStringArray = false;
+    if (!jsonParseStringArray(value, patterns, isStringArray) || !isStringArray) {
+      return reply("FAILED IGNORE must be a JSON array of strings") && false;
+    }
+    std::string error;
+    if (!m_security.cacheFiles->setIgnorePatterns(m_targetDir, patterns, error)) {
+      log("The cache of the files: " + error + " (" + m_peer + ")");
+      return reply("FAILED " + error) && false;
+    }
+    return reply("ACCEPTED " + std::to_string(patterns.size()));
   }
 
   bool onCacheMd5(const std::string &value) {
@@ -839,8 +861,11 @@ private:
       reply("FAILED " + full + " - not found");
       return false;
     }
-    // the disk is read now, in this connection: the answer has to be complete
-    if (!m_security.cacheFiles->refresh(m_targetDir, error)) {
+    // The disk is read now, in this connection: the answer has to be complete. Only what
+    // was asked for is read — a file, or a directory, does not need the whole target directory
+    bool refreshed = exactFile || !value.empty() ? m_security.cacheFiles->refreshUnder(m_targetDir, value, error)
+                                                 : m_security.cacheFiles->refresh(m_targetDir, error);
+    if (!refreshed) {
       log("The cache of the files: " + error + " (" + m_peer + ")");
       reply("FAILED " + error);
       return false;

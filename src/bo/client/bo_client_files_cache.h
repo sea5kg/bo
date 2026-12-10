@@ -41,7 +41,7 @@
 #include <optional>
 #include <string>
 
-#include "bo_ignore.h"
+#include "bo/bo_ignore.h"
 
 struct sqlite3;
 

@@ -23,6 +23,11 @@
   the target directory of a client has to be one of them or inside one of them (by the real
   path: `..` and symbolic links do not lead out of them). Without the key any directory is
   allowed; a client outside the list exits with code 13
+- The client sends the patterns of `bo ignore` to the server with every synchronization
+  (`IGNORE` of the protocol): the server keeps them with the target directory and does not
+  read what matches them into its cache of the files, nor offers it to `bo sync back`
+- `bo sync back <file|dir>`: the server brings only that path in line with its disk, not the
+  whole target directory
 - New command of the client: `bo remote ps [-a] [-l]` — the processes bo started on the
   server (with `-l`: their logs), or with `-a` every process of the server. What a client may
   do is `rights` in `bo-server.yml`: `remote-run`, `remote-ps` (`none` / `bo` / `all`) and

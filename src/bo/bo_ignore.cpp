@@ -174,6 +174,7 @@ bool globMatch(const std::string &pattern, const std::string &text) {
 // the patterns
 
 void BoIgnore::setPatterns(const std::vector<std::string> &patterns) {
+  m_patterns = patterns;
   m_rules.clear();
   for (const std::string &pattern : patterns) {
     IgnoreRule rule;

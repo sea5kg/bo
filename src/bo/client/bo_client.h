@@ -62,10 +62,12 @@ public:
     m_workdir = workdir;
   }
 
+  // ignore: the patterns of 'bo ignore' — they go to the server first (IGNORE), so that it
+  // does not read nor list what matches them in the target directory
   // Returns true if the server completed all the actions and no file was skipped.
   // skipped: the files the server could not write, with the reasons (they stay in the cache
   // and are sent again by the next sync)
-  bool runSync(BoFilesCache &cache, std::vector<SkippedFile> &skipped);
+  bool runSync(BoFilesCache &cache, const BoIgnore &ignore, std::vector<SkippedFile> &skipped);
 
   // 'bo sync back': takes from the server the files that are missing here or differ from
   // those on the server. The server names the files it knows under the path; a file that is
