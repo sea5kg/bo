@@ -38,7 +38,6 @@
 
 """ subcommand build: the windows build (--win) """
 
-import glob
 import hashlib
 import logging
 import os
