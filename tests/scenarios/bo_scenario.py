@@ -1,0 +1,150 @@
+"""A scenario of bo: a server, the project of the client and 'bo' run in it.
+
+    with Scenario("sync") as s:
+        s.project.write({"hello.txt": "hello\\n"})
+        s.bo("sync")
+        assert s.server.read() == {"hello.txt": "hello\\n"}
+
+A file of a scenario is started itself (python3 tests/scenarios/test_sync.py) or by pytest.
+The binary is bo of the repository (bo.exe on windows) or the one named in the environment BO.
+"""
+
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def binary():
+    for path in (os.environ.get("BO"), ROOT / ("bo.exe" if os.name == "nt" else "bo")):
+        if path and Path(path).exists():
+            return str(path)
+    raise FileNotFoundError("bo is not built (./build_simple.sh), or name the binary in BO")
+
+
+BO = binary()
+
+
+def quoted(text):
+    return '"' + str(text).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def free_port():
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def wait_port(port):
+    for _ in range(100):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                return
+        except OSError:
+            time.sleep(0.1)
+    raise RuntimeError("the server did not start on the port " + str(port))
+
+
+class Files:
+    """A directory with files: write({'src/a.txt': 'text'}) makes them, read() gives them all"""
+
+    def __init__(self, path):
+        self.path = Path(path)
+        self.path.mkdir(parents=True, exist_ok=True)
+
+    def write(self, files):
+        for name, content in files.items():
+            path = self.path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+
+    def remove(self, *names):
+        for name in names:
+            path = self.path / name
+            shutil.rmtree(path) if path.is_dir() else path.unlink()
+
+    def read(self):
+        return {
+            path.relative_to(self.path).as_posix(): path.read_text(encoding="utf-8")
+            for path in sorted(self.path.rglob("*"))
+            if path.is_file()
+        }
+
+
+class Scenario:
+    def __init__(self, name="bo"):
+        self.dir = Path(tempfile.mkdtemp(prefix="bo-scenario-" + name + "-"))
+        self.project = Files(self.dir / "project")
+        self.server = Files(self.dir / "server")
+        self.home = self.dir / "home"
+        self.settings = self.dir / "server-settings"
+        self.port = free_port()
+        self.process = None
+        self.log = None
+
+    def __enter__(self):
+        self.settings.mkdir()
+        subprocess.run([BO, "server", "init"], cwd=self.settings, check=True, capture_output=True)
+        bo_server = self.settings / "bo-server.yml"
+        bo_server.write_text(
+            bo_server.read_text(encoding="utf-8").replace("port: 4319", "port: " + str(self.port)), encoding="utf-8"
+        )
+        self.home.mkdir()
+        self.bo("config", "pubkey")
+        shutil.copy(self.home / "id.pub", self.settings / "clients" / "key.pub")
+        (self.home / "config.yml").write_text(
+            "bo_version: test\n"
+            "workdirs:\n"
+            "  " + quoted(self.project.path) + ":\n"
+            "    servers:\n"
+            "      base:\n"
+            '        host: "127.0.0.1"\n'
+            "        port: " + str(self.port) + "\n"
+            "        target_dir: " + quoted(self.server.path.as_posix()) + "\n"
+            "        cache_path: " + quoted((self.home / "cache.sqlite").as_posix()) + "\n",
+            encoding="utf-8",
+        )
+        self.log = (self.dir / "server.log").open("wb")
+        self.process = subprocess.Popen(
+            [BO, "server"], cwd=self.settings, stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT
+        )
+        wait_port(self.port)
+        return self
+
+    def __exit__(self, error, *_):
+        if self.process is not None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+        self.log.close()
+        if error is None:
+            shutil.rmtree(self.dir)
+        else:
+            print("the files of the scenario are kept in " + str(self.dir))
+
+    def bo(self, *args, ok=True, input="y\n"):
+        """'bo <args>' in the project of the client; 'y' answers the question about the server key.
+        ok: the exit code has to be 0 (the output is in the message of the failure)"""
+        result = subprocess.run(
+            [BO, *args], cwd=self.project.path, env={**os.environ, "BO_HOME": str(self.home)}, input=input,
+            capture_output=True, text=True, encoding="utf-8",
+        )
+        assert not ok or result.returncode == 0, "bo %s: exit code %s\n%s%s" % (
+            " ".join(args), result.returncode, result.stdout, result.stderr,
+        )
+        return result
+
+
+def run_all(tests):
+    """Runs the functions test_* of the module"""
+    for name, test in sorted(tests.items()):
+        if name.startswith("test_"):
+            test()
+            print("OK  " + name)
