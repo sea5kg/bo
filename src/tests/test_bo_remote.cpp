@@ -947,6 +947,7 @@ void testSyncBack(const std::string &workdir, const std::string &targetDir) {
 
   result = runBo({"sync", "back"}, workdir);
   bool taken = result.exitCode == 0 && contains(result.output, "Downloaded 3/3") &&
+               contains(result.output, "GET FILE ") &&
                contentOf(pathJoin(back, "result.txt")) == "built on the server\n" &&
                contentOf(pathJoin(back, "sub/data.bin")) == std::string("bin\0\1\2data\n", 11) &&
                contentOf(hello) == "from the server\n" && contentOf(conflict) == "changed here\n" &&
@@ -1165,7 +1166,10 @@ int main() {
     }
     check(false, "server did not start");
   } else {
-    if (check(runBo({"sync"}, workdir, "y\n").exitCode == 0, "first sync")) {
+    RunResult first = runBo({"sync"}, workdir, "y\n");
+    if (check(first.exitCode == 0, "first sync")) {
+      check(contains(first.output, "SEND FILE hello.txt\n"),
+            "'bo sync' names the file before it is sent (SEND FILE)");
       RunResult result = runBo({"sync"}, workdir);
       check(result.exitCode == 0 && contains(result.output, "Changes:  0 ,") &&
                 contains(result.output, "Updated 0/0"),

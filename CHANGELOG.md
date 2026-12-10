@@ -23,6 +23,8 @@
   the target directory of a client has to be one of them or inside one of them (by the real
   path: `..` and symbolic links do not lead out of them). Without the key any directory is
   allowed; a client outside the list exits with code 13
+- `bo sync` names every file it sends or deletes (`SEND FILE <path>`, `DELETED <path>`),
+  `bo sync back` the files it takes (`GET FILE <path>`) — as in the python version
 - New command of the client: `bo ignore [ls]|add|rm <pattern>` — the patterns of what
   `bo sync` does not touch (`ignore` of the directory in `config.yml`, the syntax of
   `.gitignore`); `bo diff` and `bo sync back` follow them too
