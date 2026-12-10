@@ -85,6 +85,10 @@ public:
   // Returns false if the connection was lost; exitStatus is the exit code of the command (-1 if unknown)
   bool runCommand(const std::string &subdir, const std::vector<std::string> &commands, int &exitStatus);
 
+  // 'bo remote ps': the processes of the server — started by bo (scope "bo", or "bo-long"
+  // with their logs) or of the whole system ("all"). lines: ready to print
+  bool listProcesses(const std::string &scope, std::vector<std::string> &lines, std::string &error);
+
   // 'bo remote run -b': starts the command in the subdir of the target directory in the
   // background and returns at once. output: the file on the server the output goes to (""
   // — the server names one in its directory of logs). pid: the number of the process there,

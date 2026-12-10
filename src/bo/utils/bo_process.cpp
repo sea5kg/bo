@@ -37,6 +37,7 @@
 
 #include "bo_process.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <cstring>
@@ -58,6 +59,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <tlhelp32.h>
 #else
 #include <sys/types.h>
 #endif
@@ -408,6 +410,24 @@ bool processIsRunning(long long pid) {
   return ::kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM;
 }
 
+bool systemProcesses(std::vector<std::string> &lines, std::string &error) {
+  lines.clear();
+  auto ps = process::create();
+  if (!ps->start({"ps", "-eo", "pid,user,etime,args"}, "", error)) {
+    error = "the processes of the system can not be listed (ps): " + error;
+    return false;
+  }
+  std::string line;
+  while (ps->read_line(line)) {
+    while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+      line.pop_back();
+    }
+    lines.push_back(line);
+  }
+  ps->wait();
+  return true;
+}
+
 // ---------------------------------------------------------------------
 // Windows
 
@@ -689,6 +709,33 @@ bool processIsRunning(long long pid) {
   bool running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
   CloseHandle(process);
   return running;
+}
+
+bool systemProcesses(std::vector<std::string> &lines, std::string &error) {
+  lines.clear();
+  HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snapshot == INVALID_HANDLE_VALUE) {
+    error = "the processes of the system can not be listed: CreateToolhelp32Snapshot failed: " +
+            std::to_string(GetLastError());
+    return false;
+  }
+  std::vector<std::pair<DWORD, std::string>> found;
+  PROCESSENTRY32W entry;
+  std::memset(&entry, 0, sizeof(entry));
+  entry.dwSize = sizeof(entry);
+  if (Process32FirstW(snapshot, &entry)) {
+    do {
+      found.emplace_back(entry.th32ProcessID, wideToUtf8(entry.szExeFile));
+    } while (Process32NextW(snapshot, &entry));
+  }
+  CloseHandle(snapshot);
+  std::sort(found.begin(), found.end());
+  lines.push_back("  PID  NAME");
+  for (const auto &item : found) {
+    std::string pid = std::to_string(item.first);
+    lines.push_back(std::string(pid.size() < 5 ? 5 - pid.size() : 0, ' ') + pid + "  " + item.second);
+  }
+  return true;
 }
 
 #endif

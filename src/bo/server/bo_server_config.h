@@ -37,6 +37,7 @@
 
 #pragma once
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -59,6 +60,24 @@ struct ServerInitResult {
   bool settingsCreated = false;      // bo-server.yml was made; an existing one is kept
   bool clientsDirCreated = false;    // the directory 'clients' was made
   std::vector<std::string> keysMade; // the files of the keys of the server that were made
+};
+
+// What processes a right is for ('remote-ps', 'remote-kill' of 'rights')
+enum class RemoteScope { None, Bo, All };
+
+// The rights of a client for the commands that work on the server itself ('rights' of the
+// settings)
+struct RemoteRights {
+  bool run = true;                      // 'bo remote run' (also in the background)
+  RemoteScope ps = RemoteScope::Bo;     // 'bo remote ps': the processes bo started, or all of them
+  RemoteScope kill = RemoteScope::None; // 'bo remote kill-process' — a command to come
+};
+
+// A key of a machine in the clients directories: the sha-256 of the key and the name of the
+// file it lies in, without the extension ('build-bot.pub' is 'build-bot')
+struct ClientKey {
+  std::string hash;
+  std::string name;
 };
 
 // The configuration of the server: the directory with bo-server.yml, the settings of that
@@ -126,6 +145,33 @@ public:
   // file can not be read
   bool readClientKeys(std::vector<std::string> &hashes, int &missing, std::string &error) const;
 
+  // The same with the name of the file every key lies in
+  bool readClientKeys(std::vector<ClientKey> &keys, int &missing, std::string &error) const;
+
+  // ---- the rights
+
+  // 'rights': what the clients may do besides the synchronization. Without the key in the
+  // file everything is allowed to every client. 'default' of it is for the machines that are
+  // not named in 'clients' of it; a machine there is named by the file of its key in the
+  // clients directories ('build-bot' is build-bot.pub). Unlike the keys the rights are read
+  // once, with the settings
+  bool rightsListed() const {
+    return m_rightsListed;
+  }
+
+  // The rights of the client whose key lies in the file with this name. A name that is not
+  // in 'rights' (or ""): the rights of 'default'. Without 'rights': everything is allowed
+  RemoteRights rightsOf(const std::string &clientName) const;
+
+  // What 'rights' says: the rights of 'default' and of the named machines (by the name of
+  // the file of the key)
+  const RemoteRights &defaultRights() const {
+    return m_defaultRights;
+  }
+  const std::map<std::string, RemoteRights> &clientRights() const {
+    return m_clientRights;
+  }
+
   // ---- the keys of the server
 
   // Where the keys of the server are
@@ -145,6 +191,9 @@ private:
   std::string m_publicKeyPath;  // 'server-key-public': "" — the certificate, or server.pub in the directory
   std::vector<std::string> m_allowedDirs; // 'allowed-dirs': absolute paths
   bool m_allowedDirsListed = false;       // the key is in the file
+  bool m_rightsListed = false;            // 'rights' is in the file
+  RemoteRights m_defaultRights;           // 'default' of 'rights'
+  std::map<std::string, RemoteRights> m_clientRights; // 'clients' of 'rights': by the name of the file of the key
 };
 
 } // namespace bo

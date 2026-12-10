@@ -511,6 +511,14 @@ void testInvalidSettings() {
       {"Unknown key 'require_tls'", "require_tls: false\n"}, // the settings of an earlier version
       {"'clients' in " + configPath + " must be the list of the directories with the keys", "clients: ./auth_keys\n"},
       {"'clients' in " + configPath + " has an empty path", "clients:\n  - ./auth_keys\n  - \n"},
+      {"'rights' in " + configPath + " must be the mapping with 'default' and 'clients'", "rights: everybody\n"},
+      {"Unknown key 'machines' in 'rights' of " + configPath, "rights:\n  machines: {}\n"},
+      {"'clients' of 'rights' in " + configPath + " must be the mapping of the machines", "rights:\n  clients: []\n"},
+      {"Unknown key 'speed' in 'default' of 'rights' (" + configPath + ")", "rights:\n  default:\n    speed: fast\n"},
+      {"'remote-run' in 'default' of 'rights' (" + configPath + ") must be true or false",
+       "rights:\n  default:\n    remote-run: yes\n"},
+      {"'remote-ps' in 'bot' of 'clients' in 'rights' (" + configPath + ") must be none, bo or all",
+       "rights:\n  clients:\n    bot:\n      remote-ps: maybe\n"},
       {"is not a YAML mapping", "{[not yaml"},
   };
   for (const auto &testCase : cases) {
@@ -813,6 +821,151 @@ void testAllowedDirs() {
 }
 
 // ---------------------------------------------------------------------
+// the rights of the clients: 'rights' in bo-server.yml
+
+void testRights() {
+  std::string dir = scenarioDir("rights");
+  makeDirs(dir);
+  std::string configPath = pathJoin(dir, "bo-server.yml");
+  std::string header = "port: " + std::to_string(SERVER_PORT) + "\n";
+  std::string error;
+  writeFile(configPath, header);
+  BoServerConfig plain(dir);
+  RemoteRights everything;
+  bool noRights = plain.load(error) && !plain.rightsListed();
+  everything = plain.rightsOf("anybody");
+  check(noRights && everything.run && everything.ps == RemoteScope::All && everything.kill == RemoteScope::All,
+        "without 'rights' everything is allowed to every client");
+  writeFile(configPath, header + "rights:\n"
+                              "  default:\n"
+                              "    remote-run: false\n"
+                              "  clients:\n"
+                              "    build-bot:\n"
+                              "      remote-ps: ALL\n"
+                              "    guest:\n"
+                              "      remote-ps: none\n"
+                              "      remote-kill: bo\n");
+  BoServerConfig config(dir);
+  bool loaded = config.load(error) && config.rightsListed();
+  RemoteRights unnamed = config.rightsOf("");
+  RemoteRights bot = config.rightsOf("build-bot");
+  RemoteRights guest = config.rightsOf("guest");
+  check(loaded && !unnamed.run && unnamed.ps == RemoteScope::Bo && unnamed.kill == RemoteScope::None,
+        "'default' is for the clients that are not named; what is not said there keeps its value (ps: bo, kill: none)");
+  check(!bot.run && bot.ps == RemoteScope::All && bot.kill == RemoteScope::None,
+        "a named client takes from 'default' what is not said for it; the values are read in any letters");
+  check(!guest.run && guest.ps == RemoteScope::None && guest.kill == RemoteScope::Bo,
+        "'none' and 'bo' are read; 'remote-kill' is kept for the command to come");
+  check(config.clientRights().size() == 2 && config.defaultRights().run == false,
+        "the rights of 'default' and of the named clients are kept apart");
+}
+
+// ---------------------------------------------------------------------
+// the rights in work: what a client may do on the server
+
+// the list of the processes the server answers: one PROCESS_REQUEST per line
+std::vector<std::string> readProcessList(RawClient &client) {
+  std::vector<std::string> lines;
+  for (int i = 0; i < 10000; i++) {
+    std::string reply = client.cmd("PROCESS_REQUEST");
+    if (reply == "PROCESSES_COMPLETED") {
+      return lines;
+    }
+    lines.push_back(reply);
+  }
+  return lines;
+}
+
+void testRemoteRights() {
+  std::string dir = scenarioDir("remote_rights");
+  makeDirs(dir);
+  std::string clientsDir = pathJoin(dir, "clients");
+  makeDirs(clientsDir);
+  std::string keyFile = pathJoin(clientsDir, "test-machine.pub");
+  std::string publicKey;
+  readFile(testIdentity().pubPath, publicKey);
+  writeFile(keyFile, publicKey);
+  std::string configPath = pathJoin(dir, "bo-server.yml");
+  std::string header = "port: " + std::to_string(SERVER_PORT) + "\n";
+  writeFile(configPath, header + "rights:\n"
+                              "  default:\n"
+                              "    remote-run: false\n"
+                              "    remote-ps: none\n"
+                              "  clients:\n"
+                              "    test-machine:\n"
+                              "      remote-run: true\n"
+                              "      remote-ps: bo\n");
+  const std::string byRights = " by the rights of the server";
+  const std::string noRun = "FAILED remote run is not allowed for this client" + byRights;
+  const std::string noPs = "FAILED remote ps is not allowed for this client" + byRights;
+  std::string otherFile = pathJoin(clientsDir, "stranger.pub");
+  {
+    TestServer server;
+    if (!checkStarted(server, dir, "the server starts with 'rights'")) {
+      return;
+    }
+    std::string output;
+    for (const std::string &line : server.outputTail(60)) {
+      output += line;
+    }
+    check(contains(output, "Rights (rights): a client that is not named") && contains(output, "'test-machine'"),
+          "the log of the server tells the rights");
+    {
+      RawClient client; // the key of the test lies in test-machine.pub
+      client.cmd("TARGET_DIR", "/tmp");
+      checkReply(client.cmd("RUN_COMMAND", "[\"echo hi\"]"), "ACCEPTED ['echo hi']",
+                 "rights: a client with remote-run may run a command");
+      std::vector<std::string> outputLines = client.readOutput();
+      check(!outputLines.empty() && startsWith(outputLines.back(), "OUTPUT_FINISHED 0"), "... and the command is over");
+      checkReply(client.cmd("LIST_PROCESSES"), "ACCEPTED bo", "rights: remote-ps: bo shows the processes of bo");
+      std::vector<std::string> ofBo = readProcessList(client);
+      check(ofBo.size() == 2 && contains(ofBo.back(), "nothing was started by bo"),
+            "... (there are none in this server)");
+      checkReply(client.cmd("LIST_PROCESSES", "all"),
+                 "FAILED the processes of the whole system are not for this client (remote-ps must be all)" + byRights,
+                 "rights: remote-ps: bo does not show the processes of the whole system");
+      std::string data;
+      check(client.readAll(data) && data.empty(), "... and the connection is closed");
+    }
+    // the same key in a file of another name is another client for 'rights' (the keys are
+    // read on every connection)
+    std::filesystem::rename(keyFile, otherFile);
+    {
+      RawClient client;
+      checkReply(client.cmd("RUN_COMMAND", "[\"echo hi\"]"), noRun,
+                 "rights: a client that is not named gets 'default': no remote run");
+      std::string data;
+      check(client.readAll(data) && data.empty(), "... and the connection is closed");
+    }
+    {
+      RawClient client;
+      checkReply(client.cmd("RUN_COMMAND_NOWAIT", "[\"echo hi\"]"), noRun,
+                 "rights: the same for the command in the background");
+      std::string data;
+      check(client.readAll(data) && data.empty(), "... and the connection is closed");
+    }
+    {
+      RawClient client;
+      checkReply(client.cmd("LIST_PROCESSES"), noPs, "rights: remote-ps: none shows nothing");
+    }
+  }
+  std::filesystem::rename(otherFile, keyFile);
+  writeFile(configPath, header + "rights:\n  default:\n    remote-ps: all\n");
+  {
+    TestServer server;
+    if (!checkStarted(server, dir, "'rights' with remote-ps: all: the server starts")) {
+      return;
+    }
+    RawClient client;
+    checkReply(client.cmd("LIST_PROCESSES", "all"), "ACCEPTED all",
+               "rights: remote-ps: all shows the processes of the whole system");
+    std::vector<std::string> lines = readProcessList(client);
+    bool listed = !lines.empty() && startsWith(lines[0], "PROCESS ") && contains(lines[0], "PID");
+    check(listed, "... and the list is not empty (the first line names the columns)");
+  }
+}
+
+// ---------------------------------------------------------------------
 // the server stops on SIGTERM (what the windows service asks for too)
 
 std::string serverOutput(TestServer &server) {
@@ -946,6 +1099,8 @@ int main() {
   testInvalidSettings();
   testServerKeys();
   testAllowedDirs();
+  testRights();
+  testRemoteRights();
   testGracefulStop();
   testWinServiceLog();
 #ifndef _WIN32

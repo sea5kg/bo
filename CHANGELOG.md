@@ -23,6 +23,12 @@
   the target directory of a client has to be one of them or inside one of them (by the real
   path: `..` and symbolic links do not lead out of them). Without the key any directory is
   allowed; a client outside the list exits with code 13
+- New command of the client: `bo remote ps [-a] [-l]` — the processes bo started on the
+  server (with `-l`: their logs), or with `-a` every process of the server. What a client may
+  do is `rights` in `bo-server.yml`: `remote-run`, `remote-ps` (`none` / `bo` / `all`) and
+  `remote-kill` (for the command to come) — in `default` and per machine, named by the file of
+  its key; without `rights` everything is allowed. A refusal: exit code 15. A new command of
+  the protocol: `LIST_PROCESSES`
 - `bo remote run -b <cmd>` (`--background`): the command is started on the server and `bo`
   returns at once; the output goes to a log on the server (`-o <log>` names it, by default
   `<config dir>/logs/bo-<date>-<time>-<n>.log`). The server remembers the processes it

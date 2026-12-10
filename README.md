@@ -35,6 +35,8 @@ Usage:
         there, relative to the directory of the command; without it the server names one in the
         directory 'logs' next to its settings)
     'bo remote ls [-l] [-R] [<path>]' - the files of the server (with the sizes, all levels)
+    'bo remote ps [-a] [-l]' - the processes started by bo on the server; -l: with their logs;
+        -a: every process of the server (the right remote-ps: all is needed for it)
     'bo server' - start server: the settings are read from bo-server.yml in the current directory
     'bo server --config-dir <dir>' - the directory with bo-server.yml
     'bo server init [--config-dir <dir>]' - create bo-server.yml, the directory clients and the keys
@@ -187,6 +189,7 @@ creates the default one, see "Run bo server" below):
 | `allowed-dirs` | the directories the clients may work in: the target directory of a client has to be one of them or inside one of them; without the key any directory is allowed, see "Run bo server" |
 | `server-key-private` | a private key of the server of your own instead of `server.key` next to the settings, see "Run bo server" |
 | `server-key-public` | where the public key of that key goes (optional) |
+| `rights` | what the clients may do besides the synchronization — `remote-run`, `remote-ps`, `remote-kill` for `default` and for the machines named by the file of their key; without the key everything is allowed, see "The rights of the clients" |
 
 A key that is not in this list is a mistake: the server does not start and names the key. TLS is always used now.
 
@@ -274,6 +277,18 @@ clients:
 # allowed-dirs:
 #   - C:/develop
 #   - D:/projects
+
+# What the clients may do besides the synchronization. Without 'rights' everything is
+# allowed to every client. 'default' is for the machines that are not named in 'clients';
+# a machine there is named by the file of its key (build-bot is build-bot.pub):
+# rights:
+#   default:
+#     remote-run: true     # 'bo remote run' (also with -b)
+#     remote-ps: bo        # none | bo (only what bo started) | all (every process)
+#     remote-kill: none    # none | bo | all — for 'bo remote kill-process', a command to come
+#   clients:
+#     build-bot:
+#       remote-ps: all
 ```
 
 3. Put the public key of every client machine as a file into `clients` (`bo config pubkey`
@@ -317,6 +332,34 @@ An open server can not be made any more (see Security).
 
 In a console the server is stopped with Ctrl+C or `kill`: the open connections get up to
 5 seconds to finish, then the server exits with the code 0.
+
+### The rights of the clients
+
+Without `rights` in `bo-server.yml` every client may run commands and see every process of
+the server. With it the server refuses what is not allowed: the client shows the reason and
+exits with code 15.
+
+```yaml
+rights:
+  default:              # every machine that is not named in clients
+    remote-run: true    # 'bo remote run' (also with -b)
+    remote-ps: bo       # none | bo (only what bo started) | all (every process of the server)
+    remote-kill: none   # none | bo | all — for 'bo remote kill-process', a command to come
+  clients:
+    build-bot:          # the machine whose key lies in clients/build-bot.pub
+      remote-ps: all
+    guest:
+      remote-run: false
+      remote-ps: none
+```
+
+A field that is not said for a machine is taken from `default`; a field that is not said in
+`default` is: run is allowed, ps shows only the processes bo started, kill is not allowed.
+A machine is named by the file of its key without the extension (`work-laptop.pub` is
+`work-laptop`); the same key in a file of another name is another machine for the rights.
+The rights are read together with the settings: the server has to be restarted after a
+change. `remote-run` is for `bo remote run` in the stacks of commands (`bo config command`)
+too. The server writes the rights into its log at the start.
 
 ### Run bo server as a windows service
 
@@ -452,6 +495,8 @@ $ bo remote run make build
 $ bo remote run "ls -la"
 $ bo remote run -b make build               # start it and return at once
 $ bo remote run -b -o build.log make build  # the output goes to that file on the server
+$ bo remote ps                              # the processes started by bo (with -l: their logs)
+$ bo remote ps -a                           # every process of the server
 ```
 
 The exit code of `bo remote run` is the exit code of the remote command.
@@ -461,9 +506,13 @@ goes on when the connection is over and when the server is stopped. Its output g
 on the server: `-o <log>` names the file (a relative path is relative to the directory of the
 command; the file is made or emptied), without `-o` the server names it itself in the
 directory `logs` next to `bo-server.yml` and prints the path. The exit code of the command is
-not reported: it is in nobody's hands, the log shows what the command printed. The server
-remembers the processes it started this way — for `bo remote ps` and `bo remote kill-process`,
-which are not made yet.
+not reported: it is in nobody's hands, the log shows what the command printed.
+
+`bo remote ps` shows what bo started on the server — the pid, the state (`running` or
+`exited`), the time, the machine and the command; `-l` adds the log of every one. The list is
+in the memory of the server: a restart empties it, the processes go on. `bo remote ps -a`
+shows every process of the server as the system tells them — the right `remote-ps: all` is
+needed for it. `bo remote kill-process` is not made yet.
 
 ### See what would be synchronized
 

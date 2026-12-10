@@ -78,6 +78,8 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 | C→S | `OUTPUT_REQUEST\n` | a request for the next portion of the output |
 | C→S | `NOWAIT_OUTPUT <path>\n` | the file the output of `RUN_COMMAND_NOWAIT` goes to — section 6; without it the server names the file itself |
 | C→S | `RUN_COMMAND_NOWAIT <json>\n` | the command to start in the background: the same array as for `RUN_COMMAND` — section 6 |
+| C→S | `LIST_PROCESSES <scope>\n` | the processes of the server: `bo` (the ones bo started), `bo-long` (with their logs) or `all` (of the whole system); without a value — `bo` — section 6 |
+| C→S | `PROCESS_REQUEST\n` | a request for the next line of the list of the processes |
 | C→S | `LIST_FILES <path>` | the files and the directories of the directory of `TARGET_DIR`, without md5 — section 7 |
 | C→S | `LIST_FILES_MD5 <path>` | the same with the md5 of every file — section 7 |
 | C→S | `LIST_CACHED_FILES <path>` | the files the server knows in the cache of its files, with their md5 — section 7 |
@@ -99,7 +101,10 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 | S→C | `OUTPUT_FINISHED <code>` | the command has finished with the exit code |
 | S→C | `OUTPUT_FAILED <text>` | the command could not be started |
 | S→C | `ACCEPTED <pid> <path>` | (`RUN_COMMAND_NOWAIT`) the command is started: the number of its process and the file of its output |
-| S→C | `FAILED <reason>` | (`RUN_COMMAND_NOWAIT`) the command could not be started in the background |
+| S→C | `FAILED <reason>` | (`RUN_COMMAND_NOWAIT`) the command could not be started in the background; (`LIST_PROCESSES`) the processes could not be listed |
+| S→C | `PROCESS <line>` | one line of the list of the processes, ready to print — the answer to `PROCESS_REQUEST` |
+| S→C | `PROCESSES_COMPLETED` | the list of the processes is over |
+| S→C | `FAILED <what> by the rights of the server` | the client has not the right for the command (`rights` of the settings) — section 6 |
 | S→C | `\n '<name>' unknown command\n\n` | an unknown command, the connection is closed |
 
 The echo in `ACCEPTED` is informational: the client checks only the first 8 bytes of the answer.
@@ -109,6 +114,7 @@ The echo in `ACCEPTED` is informational: the client checks only the first 8 byte
 | `TARGET_DIR`, `SUB_DIR`, `CACHE_MD5`, `CACHE_SIZE`, `SEND_BUFFER_SIZE`, `NOWAIT_OUTPUT` | the received value |
 | `CACHE_SEND` | none |
 | `RUN_COMMAND` | the parsed array in Python notation, cut to 200 characters: `ACCEPTED ['echo hello']` |
+| `LIST_PROCESSES` | the scope, `bo` when it was not given |
 | `LIST_FILES`, `LIST_FILES_MD5`, `LIST_CACHED_FILES` | the received value |
 
 The version in the welcome message is informational: the client checks only the beginning
@@ -446,6 +452,50 @@ S->C  ACCEPTED <pid> <log>
   `'RUN_COMMAND_NOWAIT' unknown command`.
 - After `ACCEPTED` the connection stays open: the client may start another command.
 
+### The processes of the server
+
+`bo remote ps` lists the processes on the server. Implementation: `listProcesses`
+(`src/bo/client/bo_client_socket_protocol.cpp`) on the client, `onListProcesses`
+(`src/bo/bo_server.cpp`) on the server.
+
+```
+C->S  LIST_PROCESSES <scope>\n          scope: bo | bo-long | all (without a value: bo)
+S->C  ACCEPTED <scope>
+C->S  PROCESS_REQUEST\n
+S->C  PROCESS <line>                    one per request, for every line of the list
+C->S  PROCESS_REQUEST\n
+S->C  PROCESSES_COMPLETED
+```
+
+- The lines are ready to print: the client prints them as they are.
+- `bo`: the processes the server started with `RUN_COMMAND_NOWAIT`, the last first — the line
+  `  PID  STATE    STARTED              CLIENT      COMMAND` and a line per process with its
+  number, `running` or `exited` (found out at the moment of the listing), the time in UTC, the
+  first 10 characters of the sha-256 of the key of the client and the command. `bo-long`: after
+  every process a line `        log: <the file of its output>`.
+- `all`: the output of `ps -eo pid,user,etime,args` on posix; on windows the number and the
+  name of every process.
+- The list of `bo` is in the memory of the server: a restart empties it (the processes go on).
+- The processes could not be listed: `FAILED <reason>` after `ACCEPTED`, the connection is
+  closed. After `ACCEPTED` anything but `PROCESS_REQUEST` gets `FAILED` and the connection is
+  closed.
+
+### The rights of the clients
+
+What a client may do besides the synchronization is `rights` in `bo-server.yml` (see README).
+The server knows the client by the name of the file its key lies in.
+
+| The command | The right |
+|---|---|
+| `RUN_COMMAND`, `RUN_COMMAND_NOWAIT` | `remote-run: true` |
+| `LIST_PROCESSES bo`, `LIST_PROCESSES bo-long` | `remote-ps`: `bo` or `all` |
+| `LIST_PROCESSES all` | `remote-ps: all` |
+
+Without the right the server answers `FAILED <what> by the rights of the server` and closes
+the connection; the client stops with exit code 15 and shows the reason. Without `rights` in
+the settings everything is allowed to every client. `remote-kill` is read and kept for the
+command `kill-process`, which is not made yet.
+
 ## 7. Session of the list of the files
 
 The client asks for the files and the directories of `TARGET_DIR` (or of one of its
@@ -536,6 +586,9 @@ Reaction of the server to errors:
 | File: the directory or the temporary file could not be created, or the file could not be moved into place after 5 attempts (section 5) | `SKIPPED <reason>`, the connection stays open; the file on the server is not changed |
 | After `RUN_COMMAND` something other than `OUTPUT_REQUEST` was received | `FAILED`, closes the connection |
 | `RUN_COMMAND_NOWAIT` is not a non-empty array of strings, the log can not be made or lies outside `allowed-dirs`, the process could not be started | `FAILED <reason>`, closes the connection |
+| `RUN_COMMAND` or `RUN_COMMAND_NOWAIT` without the right `remote-run` | `FAILED remote run is not allowed for this client by the rights of the server`, closes the connection |
+| `LIST_PROCESSES` without the right `remote-ps`, with the scope `all` and `remote-ps` less than `all`, or with a scope that is not `bo`, `bo-long`, `all` | `FAILED <reason>`, closes the connection |
+| After `LIST_PROCESSES` something other than `PROCESS_REQUEST` was received | `FAILED`, closes the connection |
 | `LIST_FILES` of a directory that does not exist, or of a path outside `TARGET_DIR` | `FAILED <reason>`, closes the connection |
 | After `LIST_FILES` something other than `FILE_REQUEST` was received | `FAILED`, closes the connection |
 | `LIST_CACHED_FILES` of a path that is not there, or outside `TARGET_DIR` | `FAILED <reason>`, closes the connection |
@@ -564,6 +617,8 @@ Reaction of the client `bo`:
 - `bo sync back`: the server did not give its list (a path that is not there, a server that
   does not know `LIST_CACHED_FILES`): code 8. A file the server could not send, or what came
   is not what the server named: reported with the reason, code 7.
+- `bo remote run` and `bo remote ps`: the server refused — the client has not the right for
+  it (`rights` of the settings of the server): code 15 with the reason.
 - `bo remote run` exits with the exit code of the remote command, or with code 1 when the
   command could not be started.
 - `bo remote ls` exits with code 1 when the server refused the list (for example a server

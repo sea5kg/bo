@@ -86,6 +86,11 @@ public:
   // Reads the next part of the output of a remote command. Returns true while the output continues
   bool outputRequest();
 
+  // LIST_PROCESSES: the processes of the server — bo (the ones bo started), bo-long (with
+  // their logs) or all (of the whole system). lines: ready to print. Returns false with the
+  // error when the server did not list them
+  bool listProcesses(const std::string &scope, std::vector<std::string> &lines, std::string &error);
+
   // RUN_COMMAND_NOWAIT: the server starts the command in the background. pid: the number of
   // the process there, logPath: the file its output goes to. Returns false with the reason
   // when the server did not start it (it does not know the command either)

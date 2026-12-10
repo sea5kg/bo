@@ -216,6 +216,13 @@ bool BoClientSocketHandler::runCommand(
   return exitStatus >= 0;
 }
 
+bool BoClientSocketHandler::listProcesses(
+    const std::string &scope, std::vector<std::string> &lines, std::string &error
+) {
+  BoClientSocketProtocol proto(m_server, m_homeDir, 60);
+  return proto.listProcesses(scope, lines, error);
+}
+
 bool BoClientSocketHandler::runCommandBackground(
     const std::string &subdir, const std::vector<std::string> &commands, const std::string &output, long long &pid,
     std::string &logPath, std::string &error

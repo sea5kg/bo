@@ -11,7 +11,8 @@
 //     path with '..', non-YAML cache
 //   - a command stack runs all its commands (remote-run + local)
 //   - 'bo remote run -b': the command goes on in the background when bo is over, its output
-//     goes to a log (named by the server, or by -o); the list of the started processes
+//     goes to a log (named by the server, or by -o); the list of the started processes;
+//     'bo remote ps': the processes of bo with their logs (-l), every process (-a)
 //   - CLI from a subdirectory and without an initialized directory
 //   - 'bo diff': what 'bo sync' would do now, without the server
 //   - the patterns of 'bo ignore' (the syntax of .gitignore, the matcher), 'bo ignore' add / show /
@@ -34,6 +35,7 @@
 //
 // The exit code is 0 when every check passed.
 
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <iostream>
@@ -536,6 +538,32 @@ void testRemoteRunBackground(const std::string &workdir, const std::string &targ
   result = runBo({"remote", "run", "echo", "-b"}, workdir);
   check(result.exitCode == 0 && contains(result.output, "\n-b\n"),
         "'bo remote run echo -b': the command waits as usual");
+}
+
+// ---------------------------------------------------------------------
+// 'bo remote ps': the processes bo started, their logs, and every process of the server
+
+void testRemotePs(const std::string &workdir) {
+  RunResult result = runBo({"remote", "ps", "-x"}, workdir);
+  check(result.exitCode == 3 && contains(result.output, "Usage"),
+        "'bo remote ps' with an unknown option: exit code 3");
+  result = runBo({"remote", "ps"}, workdir);
+  bool listed = result.exitCode == 0 && contains(result.output, "The processes bo started on the server:\n") &&
+                contains(result.output, "  PID  STATE    STARTED              CLIENT      COMMAND\n") &&
+                contains(result.output, "  exited   ") && contains(result.output, "  echo to the file\n");
+  check(listed, "'bo remote ps': the processes bo started before ('bo remote run -b'), an ended one is 'exited'");
+  result = runBo({"remote", "ps", "-l"}, workdir);
+  bool withLogs = result.exitCode == 0 && contains(result.output, "        log: ") &&
+                  contains(result.output, "output.log\n") && !contains(result.output, "[bo] command");
+  check(withLogs, "'bo remote ps -l': with the log of every process");
+  runBo({"remote", "run", "-b", "sleep 2"}, workdir);
+  result = runBo({"remote", "ps"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "  running  ") && contains(result.output, "  sleep 2\n"),
+        "'bo remote ps': a process that goes on is 'running' (a posix shell)");
+  result = runBo({"remote", "ps", "-a"}, workdir);
+  bool every = result.exitCode == 0 && contains(result.output, "The processes of the server:\n") &&
+               contains(result.output, " PID") && std::count(result.output.begin(), result.output.end(), '\n') > 5;
+  check(every, "'bo remote ps -a': every process of the server, as the system tells them");
 }
 
 // the list of the processes the server started in the background (what 'bo remote ps' will show)
@@ -1328,6 +1356,7 @@ int main() {
       testRemoteRun(workdir);
       testRemoteRunBackground(workdir, targetDir, serverCwd);
       testServerProcesses();
+      testRemotePs(workdir);
       testSyncCorruptedUpload(workdir, targetDir, boHome);
       testSyncDirsAndCounter(workdir, targetDir);
       testSyncSkippedFile(workdir, targetDir);

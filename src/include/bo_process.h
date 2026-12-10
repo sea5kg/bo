@@ -79,4 +79,9 @@ bool startDetached(
 // Is there a process with this number still?
 bool processIsRunning(long long pid);
 
+// The processes of the whole system, one line each, as the system tells them (posix: the
+// output of ps; windows: the number and the name of every process). Returns false with the
+// reason when they can not be listed
+bool systemProcesses(std::vector<std::string> &lines, std::string &error);
+
 } // namespace bo
