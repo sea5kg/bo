@@ -42,7 +42,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <iostream>
-#include <system_error>
 #include <set>
 
 #include "bo/utils/bo_sqlite.h"
@@ -89,12 +88,16 @@ bool bindFile(SqliteStatement &statement, const std::string &path, const FileInf
 
 // Has the table of the files the columns of this version of bo? A base without the table is
 // fine: the table is made. A base of another format may be under the name of the cache (the
-// python version kept its own there) — that one is put aside and the cache starts anew
-bool baseIsCompatible(sqlite3 *db) {
+// python version kept its own there) — then the error says so
+bool baseIsCompatible(sqlite3 *db, const std::string &cachePath, std::string &error) {
   SqliteStatement table(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'files'");
   if (table.prepared() && sqlite3_step(table.get()) == SQLITE_ROW) {
     SqliteStatement statement(db, (std::string(SELECT_FILE_SQL) + " LIMIT 1").c_str());
-    return statement.prepared();
+    if (!statement.prepared()) {
+      error = "The cache " + cachePath + " is a base of another format: its table 'files' has not the columns "
+              "of this version of bo";
+      return false;
+    }
   }
   return true;
 }
@@ -105,43 +108,35 @@ BoFilesCache::BoFilesCache(const std::string &cachePath) : m_cachePath(cachePath
 }
 
 BoFilesCache::~BoFilesCache() {
-  if (m_db != nullptr) {
-    sqlite3_close_v2(m_db);
-  }
+  closeCache();
 }
 
 // ---------------------------------------------------------------------
 // load / save
 
-void BoFilesCache::load() {
+bool BoFilesCache::load(std::string &error) {
   m_files.clear();
-  std::string error;
+  error.clear();
   if (m_db == nullptr && !openSqlite(m_cachePath, m_db, error)) {
-    fatal(601, "Could not open the cache " + m_cachePath + ": " + error);
+    return false;
   }
-  if (!baseIsCompatible(m_db)) {
-    std::string aside = m_cachePath + ".old";
-    std::error_code failure;
-    std::filesystem::remove(aside, failure);
-    std::filesystem::rename(m_cachePath, aside, failure);
-    std::cout << "The cache " << m_cachePath << " is of another format: it is put aside as " << aside
-              << (failure ? " — not, the files will be scanned again: " + failure.message() : "") << "\n";
-    sqlite3_close_v2(m_db);
-    m_db = nullptr;
-    if (!openSqlite(m_cachePath, m_db, error)) {
-      fatal(601, "Could not open the cache " + m_cachePath + ": " + error);
-    }
+  if (!baseIsCompatible(m_db, m_cachePath, error)) {
+    closeCache();
+    return false;
   }
   char *sqliteError = nullptr;
   if (sqlite3_exec(m_db, CREATE_TABLE_SQL, nullptr, nullptr, &sqliteError) != SQLITE_OK) {
-    error = "Could not create the table of the cache " + m_cachePath + ": " +
+    error = "The cache " + m_cachePath + " is not a base or is broken: " +
             (sqliteError != nullptr ? sqliteError : sqlite3_errmsg(m_db));
     sqlite3_free(sqliteError);
-    fatal(601, error);
+    closeCache();
+    return false;
   }
   SqliteStatement statement(m_db, SELECT_FILE_SQL);
   if (!statement.prepared()) {
-    fatal(601, std::string("Could not read the cache ") + m_cachePath + ": " + statement.errorText());
+    error = "The cache " + m_cachePath + " can not be read: " + statement.errorText();
+    closeCache();
+    return false;
   }
   int result = 0;
   while ((result = sqlite3_step(statement.get())) == SQLITE_ROW) {
@@ -156,7 +151,25 @@ void BoFilesCache::load() {
     m_files[sqliteColumnText(statement.get(), 0)] = file;
   }
   if (result != SQLITE_DONE) {
-    fatal(601, std::string("Could not read the cache ") + m_cachePath + ": " + sqlite3_errmsg(m_db));
+    error = "The cache " + m_cachePath + " is broken: " + sqlite3_errmsg(m_db);
+    m_files.clear(); // a part of the cache is not a cache
+    closeCache();
+    return false;
+  }
+  return true;
+}
+
+void BoFilesCache::load() {
+  std::string error;
+  if (!load(error)) {
+    fatal(601, error);
+  }
+}
+
+void BoFilesCache::closeCache() {
+  if (m_db != nullptr) {
+    sqlite3_close_v2(m_db);
+    m_db = nullptr;
   }
 }
 

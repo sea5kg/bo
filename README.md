@@ -378,6 +378,11 @@ The cache of the client — what `bo sync` knows about the files of the project 
 SQLite base `<BO_HOME>/<md5>.sqlite` (`cache_path` in `config.yml`), one per project and
 server. `bo sync` makes it itself: the first synchronization sends the whole project.
 
+Without `cache_path` in `config.yml` the cache gets this place and the path is written into
+the config. Is the file not a base, or broken — `bo sync` asks whether to remove it and make
+a new one (`y`: the whole project is sent once; without an answer — in a script — it is `no`
+and the program stops with error 601).
+
 ### Configure a stack of commands for current machine
 
 ```

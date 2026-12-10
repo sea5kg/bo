@@ -90,12 +90,14 @@ public:
   const std::string &cachePath() const {
     return m_cachePath;
   }
-  std::string snapshotPath() const {
-    return m_cachePath + ".to_update.yaml";
-  }
 
   // Opens the base (it is made when there is none) and reads the whole cache from it.
-  // Calls fatal() when it can not be done
+  // Returns false with the reason when it can not be done: the file is not a base, or is
+  // broken, or is of another format — a new one can be made in its place then (the file is
+  // removed and load() is called again)
+  bool load(std::string &error);
+
+  // the same; calls fatal(601) when it can not be done
   void load();
 
   // Writes the whole cache into the base (after a rescan). Returns false with the error
@@ -139,6 +141,8 @@ public:
   void markSynced(const std::string &file);
 
 private:
+  void closeCache();
+
   // writes the one row (or removes it); calls fatal() when the base can not be written
   void writeRow(const std::string &file);
   void deleteRow(const std::string &file);

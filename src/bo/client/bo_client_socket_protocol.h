@@ -115,12 +115,17 @@ public:
   // not writable) and goes on with the other files; the reason is in lastSkipReason()
   FileReply sendFile(const std::string &filepath);
 
+  // The same for the data that is in the memory already (name: what it is, for the errors)
+  FileReply sendData(const std::string &data, const char *name);
+
   const std::string &lastSkipReason() const {
     return m_skipReason;
   }
 
 private:
   std::string readReply(size_t maxSize);
+  // the answer of the server to a file: ACCEPTED, SKIPPED with the reason, or the end
+  FileReply readFileReply();
   // the answers to a command that lists the files: one entry per FILE_REQUEST, until
   // FILES_COMPLETED (the command is sent by the caller)
   bool readFileList(std::vector<RemoteFile> &files, std::string &error);

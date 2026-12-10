@@ -22,7 +22,9 @@
 //   - the rights of a file (chmod, an executable script) go to the server with 'bo sync'; a YAML
 //     cache of an earlier version is not read (everything is sent once)
 //   - the cache of the client is an SQLite base: made by load(), kept in the file, the single
-//     rows are written at once
+//     rows are written at once; without cache_path in the config it gets its usual place; a
+//     base that is not one, or is broken: the question about a new one ('y' — everything is
+//     sent once). The snapshot goes to the server from the memory: no file is made
 //   - 'bo remote ls' against the server
 //   - the cache of the files of the server: the files received, changed, deleted and the ones
 //     read from the disk
@@ -1015,6 +1017,56 @@ std::string cacheFileOf(const std::string &boHome) {
   return "";
 }
 
+// ---------------------------------------------------------------------
+// the cache of the client: 'cache_path' missing from the config, a base that is not one
+
+void testCachePath(const std::string &workdir, const std::string &targetDir, const std::string &boHome) {
+  std::string configFile = pathJoin(boHome, "config.yml");
+  std::string cacheFile = cacheFileOf(boHome);
+  std::string usual = pathJoin(boHome, md5_by_string(workdir + "|" + targetDir + "|" + SERVER_HOST) + ".sqlite");
+  check(cacheFile == usual,
+        "the cache of the client is <BO_HOME>/<md5 of the workdir, the target dir and the host>.sqlite");
+  // no cache_path in the config: the usual place without a question, written into the config
+  std::string without = "bo_version: test\nworkdirs:\n  " + yamlQuote(workdir) + ":\n    servers:\n      base:\n" +
+                        "        host: " + yamlQuote(SERVER_HOST) + "\n        port: " + std::to_string(SERVER_PORT) +
+                        "\n        target_dir: " + yamlQuote(targetDir) + "\n";
+  writeFile(configFile, without);
+  std::string content;
+  RunResult result = runBo({"sync"}, workdir);
+  bool made = result.exitCode == 0 && readFile(configFile, content) && contains(content, "cache_path") &&
+              contains(content, usual) && contains(result.output, "The config has no cache_path") && isFile(usual) &&
+              !exists(pathJoin(workdir, ".to_update.yaml"));
+  check(made, "'cache_path' missing from config.yml: the cache gets its usual place without a question, "
+              "and the path is written into the config");
+  result = runBo({"sync"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "Updated 0/0"), "... and the cache is used from there");
+  writeTestConfig(workdir, targetDir, boHome); // back to the config of the tests
+}
+
+void testCacheBroken(const std::string &workdir, const std::string &targetDir, const std::string &boHome) {
+  std::string cacheFile = cacheFileOf(boHome);
+  int files = static_cast<int>(listFiles(workdir).size());
+  std::string content;
+  writeFile(cacheFile, "this is not a database\n");
+  RunResult result = runBo({"sync"}, workdir, "n\n");
+  // the code 601 does not fit into the exit status of a process (it is 89): the line is checked
+  bool refused = contains(result.output, "ERROR (601)") && contains(result.output, "is not a base or is broken") &&
+                 contains(result.output, "Remove it and make a new one?") &&
+                 contains(result.output, "not a database") && readFile(cacheFile, content) &&
+                 contains(content, "not a database");
+  check(refused, "the cache is not a base: the user is offered to make a new one; 'n' — error 601, the file stays");
+  result = runBo({"sync"}, workdir, ""); // no answer: a script, cron
+  check(contains(result.output, "ERROR (601)") && isFile(cacheFile), "... without an answer it is 'no'");
+  result = runBo({"sync"}, workdir, "y\n");
+  std::string all = "Updated " + std::to_string(files) + "/" + std::to_string(files);
+  bool anew = result.exitCode == 0 && contains(result.output, "made anew") && contains(result.output, all) &&
+              isFile(cacheFile) && !exists(cacheFile + ".old");
+  check(anew, "... 'y': the cache is made anew and everything is sent once");
+  result = runBo({"sync"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "Updated 0/0"),
+        "... and after that there is nothing left to send");
+}
+
 void testFileMode(const std::string &workdir, const std::string &targetDir, const std::string &boHome) {
   if (contains(toLower(envVar("BO_TEST_SERVER")), "wine")) {
     std::cout << "SKIP: the rights of files are a thing of posix systems, not of a windows server" << std::endl;
@@ -1115,7 +1167,8 @@ void testFilesCache() {
   check(fresh.rescan(work) == 3 && isFile(pathJoin(dir, "old.yml")),
         "a YAML cache of an earlier version next to the base is not read and not touched");
   // a base of another format under the name of the cache (the python version kept its own
-  // there): it is put aside, the cache starts anew
+  // there): load() refuses it and names the reason; once the file is removed the cache is
+  // made anew in its place
   std::string foreign = pathJoin(dir, "foreign.sqlite");
   {
     sqlite3 *db = nullptr;
@@ -1128,9 +1181,18 @@ void testFilesCache() {
     sqlite3_close_v2(db);
   }
   BoFilesCache cache(foreign);
-  cache.load();
-  check(cache.files().empty() && isFile(foreign + ".old") && cache.rescan(work) == 3,
-        "a base of another format under the name of the cache is put aside (.old), the cache starts anew");
+  error.clear();
+  bool refused = !cache.load(error) && contains(error, "another format") && isFile(foreign);
+  check(refused, "a base of another format under the name of the cache: load() refuses it, names the reason, "
+                 "the file stays");
+  removeFile(foreign);
+  check(cache.load(error) && cache.files().empty() && cache.rescan(work) == 3,
+        "... once the file is removed the cache is made anew in its place (everything is new)");
+  writeFile(foreign, "this is not a database");
+  BoFilesCache text(foreign);
+  check(!text.load(error) && contains(error, "not a database"),
+        "a file that is not a base at all: load() refuses it with the reason of sqlite");
+  removeFile(foreign);
 }
 
 } // namespace
@@ -1170,6 +1232,11 @@ int main() {
     if (check(first.exitCode == 0, "first sync")) {
       check(contains(first.output, "SEND FILE hello.txt\n"),
             "'bo sync' names the file before it is sent (SEND FILE)");
+      bool noSnapshotFile = !exists(pathJoin(workdir, ".to_update.yaml"));
+      for (const std::string &name : listDir(boHome)) {
+        noSnapshotFile = noSnapshotFile && !contains(name, ".to_update.yaml");
+      }
+      check(noSnapshotFile, "'bo sync' makes no file with the cache snapshot: it goes from the memory");
       RunResult result = runBo({"sync"}, workdir);
       check(result.exitCode == 0 && contains(result.output, "Changes:  0 ,") &&
                 contains(result.output, "Updated 0/0"),
@@ -1186,6 +1253,8 @@ int main() {
       testCliNotInitialized(tmp);
       testIgnorePatterns();
       testIgnoreCommand(workdir, targetDir, boHome);
+      testCachePath(workdir, targetDir, boHome);
+      testCacheBroken(workdir, targetDir, boHome);
       testDiff(workdir, targetDir);
       testRemoteLs(workdir, targetDir);
       testServerCacheFiles(workdir, targetDir, serverCwd, boHome);

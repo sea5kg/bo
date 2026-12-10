@@ -706,6 +706,18 @@ bool jsonParseStringArray(const std::string &text, std::vector<std::string> &ite
   return parser.parse(items, isStringArray);
 }
 
+bool askYesNo(const std::string &question, bool &answered) {
+  std::cout << question << std::flush;
+  std::string answer;
+  answered = static_cast<bool>(std::getline(std::cin, answer));
+  if (!answered) {
+    std::cout << "\n";
+    return false;
+  }
+  answer = toLower(trim(answer));
+  return answer == "y" || answer == "yes";
+}
+
 // ---------------------------------------------------------------------
 // time
 

@@ -76,15 +76,11 @@ BoClientSocketHandler::BoClientSocketHandler(const ServerConfig &server, const s
 
 bool BoClientSocketHandler::runSync(BoFilesCache &cache, std::vector<SkippedFile> &skipped) {
   skipped.clear();
-  std::string snapshotPath = cache.snapshotPath();
-  if (!writeFile(snapshotPath, cache.snapshot())) {
-    fatal(601, "Could not write the cache snapshot " + snapshotPath);
-  }
-  std::string md5;
-  long long size = 0;
-  if (!md5_of_file(snapshotPath, md5) || !fileSize(snapshotPath, size)) {
-    fatal(601, "Could not read the cache snapshot " + snapshotPath);
-  }
+  // The snapshot goes to the server from the memory: no file is made for it — one inside
+  // the project would be synchronized itself
+  std::string snapshot = cache.snapshot();
+  std::string md5 = md5_by_string(snapshot);
+  long long size = static_cast<long long>(snapshot.size());
 
   BoClientSocketProtocol proto(m_server, m_homeDir, 60);
   proto.sendParam("TARGET_DIR", m_server.target_dir);
@@ -92,7 +88,7 @@ bool BoClientSocketHandler::runSync(BoFilesCache &cache, std::vector<SkippedFile
   proto.sendParam("CACHE_SIZE", size);
   proto.sendParam("SEND_BUFFER_SIZE", static_cast<long long>(SEND_BUFFER));
   proto.sendParam("CACHE_SEND", static_cast<long long>(1));
-  if (proto.sendFile(snapshotPath) == FileReply::Skipped) {
+  if (proto.sendData(snapshot, "the cache snapshot") == FileReply::Skipped) {
     fatal(8, "The server could not save the cache snapshot: " + proto.lastSkipReason());
   }
 

@@ -401,6 +401,29 @@ void saveConfig(bo::BoConfig &config) {
   }
 }
 
+// The cache of the client for a server of the workdir: <BO_HOME>/<md5 of the workdir, the
+// target directory and the host>.sqlite — 'bo config init' writes this path into the config
+std::string defaultCachePath(const std::string &home, const std::string &workdir, const bo::ServerConfig &server) {
+  return home + "/" + bo::md5_by_string(workdir + "|" + server.target_dir + "|" + server.host) + ".sqlite";
+}
+
+// The path of the cache of the client for this server. 'cache_path' missing from the config
+// (written by hand, or of an earlier version): the cache gets its usual place, and the path
+// is written into the config — without a question to the user
+std::string cachePathOf(
+    bo::BoConfig &config, const std::string &workdir, const std::string &serverName, bo::ServerConfig &server
+) {
+  if (!server.cache_path.empty()) {
+    return server.cache_path;
+  }
+  server.cache_path = defaultCachePath(config.homeDir(), workdir, server);
+  config.setCachePath(workdir, serverName, server.cache_path);
+  saveConfig(config);
+  std::cout << "The config has no cache_path for this server: the cache is " << server.cache_path
+            << " (the path is written into the config)\n";
+  return server.cache_path;
+}
+
 std::string subdirOf(const std::string &cur, const std::string &workdir) {
   return cur == workdir ? "" : cur.substr(workdir.size() + 1);
 }
@@ -484,8 +507,7 @@ int runConfigCommand(
     bo::ServerConfig server;
     server.host = host;
     server.target_dir = bo::trim(prompt("Target dir: "));
-    server.cache_path =
-        config.homeDir() + "/" + bo::md5_by_string(cur + "|" + server.target_dir + "|" + host) + ".sqlite";
+    server.cache_path = defaultCachePath(config.homeDir(), cur, server);
     config.addWorkdir(cur, server);
     saveConfig(config);
     std::cout << "Done.\n";
@@ -659,6 +681,31 @@ bo::BoIgnore loadIgnore(const bo::BoConfig &config, const std::string &workdir) 
   return ignore;
 }
 
+// Opens the cache of the client. The file is not a base, or is broken, or is of another
+// format: the user is offered to remove it and to make a new one — then everything is sent
+// to the server once. Without 'y' (and without an answer: a script) the program stops
+void loadCache(bo::BoFilesCache &cache) {
+  std::string error;
+  if (cache.load(error)) {
+    return;
+  }
+  if (!bo::isFile(cache.cachePath())) { // nothing to remove: the reason is elsewhere
+    bo::fatal(601, error);
+  }
+  std::cout << error << "\n";
+  bool answered = false;
+  if (!bo::askYesNo("Remove it and make a new one? Everything will be sent to the server again [y/N] ", answered)) {
+    bo::fatal(601, error);
+  }
+  if (!bo::removeFile(cache.cachePath())) {
+    bo::fatal(601, "Could not remove the cache " + cache.cachePath());
+  }
+  if (!cache.load(error)) {
+    bo::fatal(601, error);
+  }
+  std::cout << "The cache is made anew\n";
+}
+
 // 'bo ignore [ls]|add|rm [<pattern>]': the patterns of the workdir — 'ignore' of config.yml.
 // Without a subcommand, or with 'ls': the patterns and what is ignored now
 int runIgnoreCommand(
@@ -805,8 +852,8 @@ int main(int argc, char **argv) {
       if (force) {
         std::cout << "    >forced: the version of the server wins, also over the changes of this machine\n";
       }
-      bo::BoFilesCache cache(server.cache_path);
-      cache.load();
+      bo::BoFilesCache cache(cachePathOf(config, workdir, serverName, server));
+      loadCache(cache);
       cache.rescan(workdir, std::nullopt, ignore); // what is changed here and was not sent yet
       bo::BoClientSocketHandler client(server, config.homeDir());
       client.setWorkdir(workdir);
@@ -844,8 +891,8 @@ int main(int argc, char **argv) {
     if (force) {
       std::cout << "    >forced: the files go to the server even when they did not change\n";
     }
-    bo::BoFilesCache cache(server.cache_path);
-    cache.load();
+    bo::BoFilesCache cache(cachePathOf(config, workdir, serverName, server));
+    loadCache(cache);
     cache.setSyncPath(syncPath);
     cache.rescan(workdir, force ? std::optional<bo::SyncPath>(syncPath) : std::nullopt, ignore);
     std::string cacheError;
@@ -878,8 +925,8 @@ int main(int argc, char **argv) {
     bo::ServerConfig server;
     std::string serverName;
     selectServer(config, workdir, args, 1, "base", server, serverName);
-    bo::BoFilesCache cache(server.cache_path);
-    cache.load();
+    bo::BoFilesCache cache(cachePathOf(config, workdir, serverName, server));
+    loadCache(cache);
     cache.rescan(workdir, std::nullopt, loadIgnore(config, workdir)); // the cache is not saved: it only shows
     std::vector<bo::DiffEntry> entries = bo::localDiff(cache, subdirOf(cur, workdir));
     int changes = bo::printDiff(entries, "What 'bo sync' would do now");

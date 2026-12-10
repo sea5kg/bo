@@ -141,20 +141,6 @@ bool addPinnedHost(const std::string &path, const std::string &address, const st
   return true;
 }
 
-// A question to the user: only "y"/"yes" is yes. When there is no answer (the standard
-// input is not a terminal: a script, cron), the answer is no
-bool askYesNo(const std::string &question, bool &answered) {
-  std::cout << question << std::flush;
-  std::string answer;
-  answered = static_cast<bool>(std::getline(std::cin, answer));
-  if (!answered) {
-    std::cout << "\n";
-    return false;
-  }
-  answer = toLower(trim(answer));
-  return answer == "y" || answer == "yes";
-}
-
 } // namespace
 
 // ---------------------------------------------------------------------
@@ -592,6 +578,18 @@ FileReply BoClientSocketProtocol::sendFile(const std::string &filepath) {
       fatal(600, "Could not send file '" + filepath + "'");
     }
   }
+  return readFileReply();
+}
+
+FileReply BoClientSocketProtocol::sendData(const std::string &data, const char *name) {
+  if (!m_socket.sendAll(data)) {
+    fatal(600, std::string("Could not send ") + name);
+  }
+  return readFileReply();
+}
+
+// the answer of the server to a file: ACCEPTED, SKIPPED with the reason, or the end
+FileReply BoClientSocketProtocol::readFileReply() {
   std::string reply = readReply(1024);
   if (startsWith(reply, "ACCEPTED")) {
     return FileReply::Accepted;

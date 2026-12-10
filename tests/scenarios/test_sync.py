@@ -28,5 +28,17 @@ def test_sync_of_one_directory():
         assert s.server.read() == {"src/main.cpp": "one\n", "docs/readme.md": "one\n"}
 
 
+def test_broken_cache():
+    with Scenario("broken-cache") as s:
+        s.project.write({"hello.txt": "hello\n"})
+        s.bo("sync")
+
+        (s.home / "cache.sqlite").write_text("this is not a database")
+
+        refused = s.bo("sync", input="n\n", ok=False)
+        assert "ERROR (601)" in refused.stderr
+        assert "SEND FILE hello.txt" in s.bo("sync", input="y\n").stdout
+
+
 if __name__ == "__main__":
     run_all(globals())
