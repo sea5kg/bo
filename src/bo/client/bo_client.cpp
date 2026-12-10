@@ -106,8 +106,10 @@ bool BoClientSocketHandler::runSync(BoFilesCache &cache, std::vector<SkippedFile
       completed = true;
       break;
     }
+    // the name of the file goes to the output before it is sent: a big one takes a while
     if (startsWith(action, ACTION_DELETED)) {
       std::string file = action.substr(ACTION_DELETED.size());
+      std::cout << "DELETED " << file << std::endl;
       if (cache.has(file)) {
         cache.remove(file);
       }
@@ -115,6 +117,7 @@ bool BoClientSocketHandler::runSync(BoFilesCache &cache, std::vector<SkippedFile
       printStatistics(start, synced, total, "Updated");
     } else if (startsWith(action, ACTION_SEND_ME_FILE)) {
       std::string file = action.substr(ACTION_SEND_ME_FILE.size());
+      std::cout << "SEND FILE " << file << std::endl;
       if (proto.sendFile((fs::u8path(m_workdir) / fs::u8path(file)).u8string()) == FileReply::Accepted) {
         cache.markSynced(file);
       } else {
@@ -176,6 +179,7 @@ bool BoClientSocketHandler::runPullBack(
   auto start = std::chrono::steady_clock::now();
   int done = 0;
   for (const RemoteFile &file : toTake) {
+    std::cout << "GET FILE " << file.path << std::endl;
     std::string localPath = (fs::u8path(m_workdir) / fs::u8path(file.path)).u8string();
     std::string md5;
     long long size = 0;

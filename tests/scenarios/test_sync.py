@@ -5,13 +5,15 @@ def test_sync():
     with Scenario("sync") as s:
         s.project.write({"hello.txt": "hello\n", "src/main.cpp": "int main() {}\n"})
 
-        s.bo("sync")
+        sent = s.bo("sync")
+        assert "SEND FILE hello.txt" in sent.stdout
         assert s.server.read() == {"hello.txt": "hello\n", "src/main.cpp": "int main() {}\n"}
 
         s.project.write({"hello.txt": "hello again\n", "readme.md": "# bo\n"})
         s.project.remove("src/main.cpp")
 
-        s.bo("sync")
+        synced = s.bo("sync")
+        assert "DELETED src/main.cpp" in synced.stdout
         assert s.server.read() == {"hello.txt": "hello again\n", "readme.md": "# bo\n"}
 
 
