@@ -67,4 +67,16 @@ public:
   virtual int wait() = 0;
 };
 
+// Starts the command in the background, apart from this process: it goes on when this one
+// ends; its standard input is closed, stdout and stderr go to the end of the file logPath
+// (it is made when there is none). pid: the number of the process — the leader of its group,
+// so that the command and everything it starts can be stopped together later
+bool startDetached(
+    const std::vector<std::string> &args, const std::string &workDir, const std::string &logPath, long long &pid,
+    std::string &error
+);
+
+// Is there a process with this number still?
+bool processIsRunning(long long pid);
+
 } // namespace bo

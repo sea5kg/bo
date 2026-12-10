@@ -10,6 +10,8 @@
 //   - server answers FAILED and closes the connection on: invalid cache entry,
 //     path with '..', non-YAML cache
 //   - a command stack runs all its commands (remote-run + local)
+//   - 'bo remote run -b': the command goes on in the background when bo is over, its output
+//     goes to a log (named by the server, or by -o); the list of the started processes
 //   - CLI from a subdirectory and without an initialized directory
 //   - 'bo diff': what 'bo sync' would do now, without the server
 //   - the patterns of 'bo ignore' (the syntax of .gitignore, the matcher), 'bo ignore' add / show /
@@ -44,6 +46,7 @@
 #include "bo/client/bo_ignore.h"
 #include "bo/utils/bo_sqlite.h"
 #include "bo/server/bo_server_cache_files.h"
+#include "bo/server/bo_server_processes.h"
 #include "sqlite3.h"
 
 #ifndef _WIN32
@@ -473,6 +476,86 @@ void testCliNotInitialized(const std::string &tmp) {
   result = runBo({"remote", "run", "echo", "hi"}, emptyDir);
   check(result.exitCode == 6 && contains(result.output, "ERROR (6)") && !contains(result.output, "Traceback"),
         "remote run without init -> error 6");
+}
+
+// ---------------------------------------------------------------------
+// 'bo remote run -b': the command goes on in the background, its output goes to a log
+
+// waits until the file has the text
+bool fileHas(const std::string &path, const std::string &text, double seconds) {
+  std::string content;
+  for (int i = 0; i < static_cast<int>(seconds * 5); i++) {
+    if (readFile(path, content) && contains(content, text)) {
+      return true;
+    }
+    sleepSeconds(0.2);
+  }
+  return false;
+}
+
+void testRemoteRunBackground(const std::string &workdir, const std::string &targetDir, const std::string &serverCwd) {
+  RunResult result = runBo({"remote", "run", "-b"}, workdir);
+  check(result.exitCode == 3 && contains(result.output, "Usage"),
+        "'bo remote run -b' without a command: exit code 3");
+  result = runBo({"remote", "run", "-b", "-o"}, workdir);
+  check(result.exitCode == 3 && contains(result.output, "Expected the file after -o"),
+        "'bo remote run -b -o' without the file: exit code 3");
+  // bo returns at once, the command goes on
+  std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+  result = runBo({"remote", "run", "-b", "sleep 2; echo finished"}, workdir);
+  double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  check(result.exitCode == 0 && elapsed < 1.5 && contains(result.output, "Started on the server: pid ") &&
+                contains(result.output, "    sleep 2; echo finished\n") &&
+                contains(result.output, "The output goes to " + pathJoin(serverCwd, "logs") + "/"),
+        "'bo remote run -b' returns at once with the pid, the command and the log (the command needs 2 sec, bo "
+            "took " + std::to_string(elapsed) + ")");
+  std::vector<std::string> logs = listDir(pathJoin(serverCwd, "logs"));
+  std::string logPath = pathJoin(pathJoin(serverCwd, "logs"), logs.empty() ? "none" : logs[0]);
+  std::string content;
+  bool named = logs.size() == 1 && endsWith(logs[0], ".log") && readFile(logPath, content) &&
+               contains(content, "[bo] command: sleep 2; echo finished\n") &&
+               contains(content, "[bo] directory: " + targetDir);
+  check(named, "'bo remote run -b' without -o: the log is named by the server, in 'logs' next to its settings, "
+               "with a header");
+  check(!contains(content, "\nfinished\n") && fileHas(logPath, "\nfinished\n", 8),
+        "'bo remote run -b': the command was still running when bo was over, its output came into the log");
+  // The file named by the client (absolute here: the other tests count the files of the
+  // target directory; a relative one is relative to the directory of the command — the
+  // protocol test has it): without a header, only the output
+  std::string named2 = pathJoin(prepareTestDir("test_bo_remote/background"), "output.log");
+  result = runBo({"remote", "run", "--background", "--output", named2, "echo to the file"}, workdir);
+  bool written = result.exitCode == 0 && contains(result.output, "The output goes to " + named2) &&
+                 fileHas(named2, "to the file", 8) && readFile(named2, content) && trim(content) == "to the file";
+  check(written, "'bo remote run -b -o <file>': the output goes to the file the client named, nothing else is "
+                 "written into it");
+  result = runBo({"remote", "run", "-b", "-o", named2, "echo again"}, workdir);
+  bool replaced = result.exitCode == 0 && fileHas(named2, "again", 8) && readFile(named2, content) &&
+                  trim(content) == "again";
+  check(replaced, "'bo remote run -b -o <file>' of an existing file: it is started anew (the old output is gone)");
+  // the options are before the command: after it the words are the arguments of the command
+  result = runBo({"remote", "run", "echo", "-b"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "\n-b\n"),
+        "'bo remote run echo -b': the command waits as usual");
+}
+
+// the list of the processes the server started in the background (what 'bo remote ps' will show)
+void testServerProcesses() {
+  BoServerProcesses processes;
+  check(processes.list().empty() && processes.count() == 0, "the list of the background processes is empty at first");
+  StartedProcess system;
+  system.pid = 1; // the system itself: it is there as long as the machine is
+  system.name = "make build";
+  processes.add(system);
+  StartedProcess gone;
+  gone.pid = 2147483646LL; // more than any number of a process has
+  gone.name = "sleep 1";
+  processes.add(gone);
+  std::vector<StartedProcess> list = processes.list();
+  check(processes.count() == 2 && list.size() == 2 && list[0].name == "sleep 1" && list[0].pid == gone.pid &&
+            !list[0].running,
+        "the last started is the first in the list; a process that is not there any more is not running");
+  check(list[1].name == "make build" && list[1].running,
+        "... and one that is there is running (found out at the moment of the listing)");
 }
 
 // ---------------------------------------------------------------------
@@ -1243,6 +1326,8 @@ int main() {
             "a sync without changes has nothing to do (the mtimes survive the cache)");
 
       testRemoteRun(workdir);
+      testRemoteRunBackground(workdir, targetDir, serverCwd);
+      testServerProcesses();
       testSyncCorruptedUpload(workdir, targetDir, boHome);
       testSyncDirsAndCounter(workdir, targetDir);
       testSyncSkippedFile(workdir, targetDir);

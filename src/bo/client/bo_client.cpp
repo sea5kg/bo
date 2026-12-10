@@ -216,6 +216,19 @@ bool BoClientSocketHandler::runCommand(
   return exitStatus >= 0;
 }
 
+bool BoClientSocketHandler::runCommandBackground(
+    const std::string &subdir, const std::vector<std::string> &commands, const std::string &output, long long &pid,
+    std::string &logPath, std::string &error
+) {
+  BoClientSocketProtocol proto(m_server, m_homeDir, 60);
+  proto.sendParam("TARGET_DIR", m_server.target_dir);
+  proto.sendParam("SUB_DIR", subdir);
+  if (!output.empty()) {
+    proto.sendParam("NOWAIT_OUTPUT", output);
+  }
+  return proto.startCommand(commands, pid, logPath, error);
+}
+
 // ---------------------------------------------------------------------
 // the files of the server
 

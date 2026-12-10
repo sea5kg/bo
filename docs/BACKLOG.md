@@ -10,7 +10,6 @@
   nothing changes. Its patterns work together with `ignore` of the config
 - Add new command to client 'bo remote diff' (the local files against the server by md5)
 - Add new client command 'bo remote run'
-- Add new client command 'bo remote nowait-run'
 - Add new client command 'bo remote ps' - look all or only running via bo (server config).
 - Add new client command 'bo remote kill-process <regexp>' (discuss and server config)
 - Add optional bo-config.yml to root of repository (need design of 'bo config init .').

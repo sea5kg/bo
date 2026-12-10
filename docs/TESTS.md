@@ -5,14 +5,15 @@ The tests of bo are written in C++ (`src/tests/`); after the build the binaries 
 socket, against it:
 
 ```text
-test_bo_protocol   the conformance test of the protocol (docs/PROTOCOL.md): 161 checks
+test_bo_protocol   the conformance test of the protocol (docs/PROTOCOL.md): 174 checks
 test_bo_sync       the end-to-end test of 'bo sync': the file trees have to match
 test_bo_remote     remote commands, error handling and the CLI, 'bo diff', 'bo remote ls', the
                    cache of the files of the server, 'bo sync <file|dir>' with and without
                    -f, 'bo sync back', the rights of a file, the cache of the client (the
                    SQLite base of BoFilesCache: without cache_path in the config, a base that
                    is not one — the question about a new one), the patterns of 'bo ignore',
-                   the names of the files in the output of 'bo sync': 150 checks
+                   the names of the files in the output of 'bo sync', 'bo remote run -b'
+                   and the list of the processes started in the background: 161 checks
 test_bo_tls        TLS, the keys of the machines, the fingerprint pinning and the trust question:
                    58 checks
 test_bo_server     the settings of the server (bo-server.yml, 'bo server init', --config-dir), the

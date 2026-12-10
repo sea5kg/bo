@@ -50,6 +50,7 @@
 #include "bo_tls.h"
 #include "bo/server/bo_server_cache_files.h"
 #include "bo/server/bo_server_config.h"
+#include "bo/server/bo_server_processes.h"
 
 namespace bo {
 
@@ -68,6 +69,9 @@ struct ServerSecurity {
 
   // The cache of the files of the server: every file received or deleted goes into it
   std::shared_ptr<BoServerCacheFiles> cacheFiles;
+
+  // The processes the server started in the background (RUN_COMMAND_NOWAIT)
+  std::shared_ptr<BoServerProcesses> processes;
 
   bool tlsAvailable() const {
     return tls != nullptr && tls->isValid();

@@ -74,7 +74,7 @@ fi
 echo "=== 1. the tests with the windows server ($ARCHIVE) ==="
 export BO_TEST_CLIENT="$PWD/bo"
 export BO_TEST_SERVER="wine $BO_EXE"
-KNOWN='remote run |remote command works|output line is not truncated'  # cmd.exe and CRLF under wine
+KNOWN='remote run |remote command works|output line is not truncated|bo remote run -b. returns at once|bo remote run -b. without -o|bo remote run -b.: the command was still running'  # cmd.exe and CRLF under wine; a posix shell for the background command
 for test in test_bo_sync test_bo_remote test_bo_tls test_bo_server test_bo_protocol; do
     if [ ! -x "$TESTS_DIR/$test" ]; then
         echo "FAIL: $TESTS_DIR/$test not found (build it: ./build_simple.sh)"

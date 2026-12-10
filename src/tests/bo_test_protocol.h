@@ -81,6 +81,7 @@ void testTooLongCommand(ProtocolState &state);
 void testRemoteCommand(ProtocolState &state);
 void testListFiles(ProtocolState &state);
 void testFileMode(ProtocolState &state);
+void testBackgroundCommand(ProtocolState &state);
 void testCachedFiles(ProtocolState &state);
 void testTwoClients(ProtocolState &state);
 void testServerAlive(ProtocolState &state);

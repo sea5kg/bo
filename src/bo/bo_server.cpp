@@ -38,11 +38,14 @@
 #include "bo_server.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -163,6 +166,21 @@ std::string parentPath(const std::string &path) {
   return pos == std::string::npos ? "" : path.substr(0, pos);
 }
 
+// The time now in UTC in the given format of strftime. The connections are threads: the
+// time is not taken through the common buffer of gmtime()
+std::string utcNow(const char *format) {
+  std::time_t now = std::time(nullptr);
+  std::tm tmValue = {};
+#ifdef _WIN32
+  gmtime_s(&tmValue, &now);
+#else
+  gmtime_r(&now, &tmValue);
+#endif
+  char text[64] = {0};
+  std::strftime(text, sizeof(text), format, &tmValue);
+  return text;
+}
+
 bool parseInteger(const std::string &text, long long &value) {
   std::string s = trim(text);
   if (s.empty()) {
@@ -280,6 +298,7 @@ private:
   bool m_hasCacheParams = false;
   size_t m_sendBuffer = SEND_BUFFER;
   YamlValue m_cache;
+  std::string m_nowaitOutput; // the file the output of RUN_COMMAND_NOWAIT goes to (NOWAIT_OUTPUT)
 
   void serve() {
     for (;;) {
@@ -311,6 +330,10 @@ private:
         next = onActionRequest();
       } else if (name == "RUN_COMMAND") {
         next = onRunCommand(value);
+      } else if (name == "NOWAIT_OUTPUT") {
+        next = onNowaitOutput(value);
+      } else if (name == "RUN_COMMAND_NOWAIT") {
+        next = onRunCommandNowait(value);
       } else if (name == "LIST_FILES" || name == "LIST_FILES_MD5") {
         next = onListFiles(value, name == "LIST_FILES_MD5");
       } else if (name == "LIST_CACHED_FILES") {
@@ -947,6 +970,90 @@ private:
     return reply("FILES_COMPLETED");
   }
 
+  bool onNowaitOutput(const std::string &value) {
+    m_nowaitOutput = value;
+    return reply("ACCEPTED " + value);
+  }
+
+  // The file the output of a background command goes to — made or emptied here: the one of
+  // NOWAIT_OUTPUT (a relative path is relative to the directory of the command, the place
+  // has to be allowed), or one named by the server in its directory of logs with a header
+  bool backgroundLog(const std::string &cwd, const std::string &name, std::string &logPath, std::string &error) {
+    std::string header;
+    if (m_nowaitOutput.empty()) {
+      static std::atomic<long long> started(0); // the number of the command since the start of the server
+      std::string dir = (fs::u8path(m_security.config.configDir()) / "logs").u8string();
+      if (!isDir(dir) && !makeDirs(dir)) {
+        error = "could not make the directory of the logs " + dir;
+        return false;
+      }
+      logPath = (fs::u8path(dir) / ("bo-" + utcNow("%Y%m%d-%H%M%S") + "-" + std::to_string(++started) + ".log")).u8string();
+      header = "[bo] started " + utcNow("%Y-%m-%d %H:%M:%S") + " UTC by the client " + m_clientKey + "\n[bo] command: " +
+               name + "\n[bo] directory: " + cwd + "\n";
+    } else {
+      fs::path given = fs::u8path(m_nowaitOutput);
+      logPath = (given.is_absolute() ? given : fs::u8path(cwd) / given).u8string();
+      if (!pathAllowed(logPath)) {
+        error = "the log " + logPath + " leads outside allowed-dirs of the server";
+        return false;
+      }
+      std::string parent = parentPath(logPath);
+      if (!parent.empty() && !isDir(parent) && !makeDirs(parent)) {
+        error = "could not make the directory " + parent;
+        return false;
+      }
+    }
+    std::ofstream f(fs::u8path(logPath), std::ios::binary | std::ios::trunc);
+    if (!f) {
+      error = "could not write the log " + logPath;
+      return false;
+    }
+    f << header;
+    return static_cast<bool>(f);
+  }
+
+  // 'bo remote run -b': the command is started in the background and the answer comes at
+  // once — the number of the process and the file its output goes to. The process is
+  // remembered: what 'bo remote ps' will show
+  bool onRunCommandNowait(const std::string &value) {
+    std::vector<std::string> cmds;
+    bool isStringArray = false;
+    if (!jsonParseStringArray(value, cmds, isStringArray) || !isStringArray || cmds.empty()) {
+      return reply("FAILED RUN_COMMAND_NOWAIT must be a non-empty array of strings") && false;
+    }
+    if (!m_hasTargetDir) {
+      throw HandlerError("RUN_COMMAND_NOWAIT requires TARGET_DIR before");
+    }
+    std::string cwd;
+    std::string error;
+    if (!safeJoin(m_targetDir, m_subDir, cwd, error) || !isDir(cwd)) {
+      return reply("FAILED " + (error.empty() ? cwd + " - not found directory" : error)) && false;
+    }
+    std::string name;
+    for (const std::string &cmd : cmds) {
+      name += (name.empty() ? "" : " ") + cmd;
+    }
+    std::string logPath;
+    if (!backgroundLog(cwd, name, logPath, error)) {
+      return reply("FAILED " + error) && false;
+    }
+    long long pid = 0;
+    if (!startDetached(buildLaunchCommand(cmds), cwd, logPath, pid, error)) {
+      return reply("FAILED " + error) && false;
+    }
+    StartedProcess process;
+    process.pid = pid;
+    process.name = name;
+    process.directory = cwd;
+    process.logPath = logPath;
+    process.client = m_clientKey;
+    process.startedAt = utcNow("%Y-%m-%d %H:%M:%S");
+    m_security.processes->add(process);
+    log("Started in the background in " + cwd + ": '" + name + "' (pid " + std::to_string(pid) + ", the client " +
+        m_peer + ", the output: " + logPath + ")");
+    return reply("ACCEPTED " + std::to_string(pid) + " " + logPath);
+  }
+
   bool onRunCommand(const std::string &value) {
     std::vector<std::string> cmds;
     bool isStringArray = false;
@@ -1073,6 +1180,7 @@ std::shared_ptr<BoServerCacheFiles> BoServer::openCacheFiles() {
 void BoServer::start() {
   ServerSecurity security = initSecurity();
   security.cacheFiles = openCacheFiles();
+  security.processes = std::make_shared<BoServerProcesses>();
   BoSocketHandle srv = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
   if (srv == BO_INVALID_SOCKET) {
     fatal(20, "Socket creation failed");

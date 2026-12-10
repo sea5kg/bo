@@ -157,6 +157,65 @@ void testRemoteCommand(ProtocolState &state) {
 }
 
 // ---------------------------------------------------------------------
+// a command in the background: RUN_COMMAND_NOWAIT
+
+// the path with '/' as the separator (the server answers with '\' on windows)
+std::string withSlashes(std::string path) {
+  std::replace(path.begin(), path.end(), '\\', '/');
+  return path;
+}
+
+void testBackgroundCommand(ProtocolState &state) {
+  const std::string &target = state.targetDir;
+  {
+    RawClient client;
+    client.cmd("RUN_COMMAND_NOWAIT", "[\"echo hi\"]");
+    std::string data;
+    bool closed = client.readAll(data);
+    check(closed && !startsWith(data, "ACCEPTED"),
+          "RUN_COMMAND_NOWAIT without TARGET_DIR: not started, the connection is closed");
+  }
+  for (const std::string &value : {"not json", "\"echo hi\"", "[]", "[1]"}) {
+    RawClient client;
+    client.cmd("TARGET_DIR", target);
+    checkReply(
+        client.cmd("RUN_COMMAND_NOWAIT", value), "FAILED RUN_COMMAND_NOWAIT must be a non-empty array of strings",
+        "RUN_COMMAND_NOWAIT " + value + ": FAILED"
+    );
+    checkClosed(client, "RUN_COMMAND_NOWAIT " + value + ": the connection is closed");
+  }
+  {
+    // the file named by the client, relative to the directory of the command
+    RawClient client;
+    client.cmd("TARGET_DIR", target);
+    checkReply(client.cmd("NOWAIT_OUTPUT", "bg/output.log"), "ACCEPTED bg/output.log", "NOWAIT_OUTPUT");
+    std::string reply = client.cmd("RUN_COMMAND_NOWAIT", "[\"echo hi\"]");
+    std::string log = pathJoin(target, "bg/output.log");
+    // the path in the answer is the one of the system of the server: '\' on windows
+    bool ok = startsWith(reply, "ACCEPTED ") && endsWith(withSlashes(reply), "/bg/output.log");
+    std::string content;
+    for (int i = 0; i < 50 && !contains(content, "hi"); i++) {
+      sleepSeconds(0.1);
+      readFile(log, content);
+    }
+    check(ok && trim(content) == "hi",
+          withGot("RUN_COMMAND_NOWAIT: the answer is the pid and the log, the output comes there", reply + " / " +
+                                                                                                        content));
+    reply = client.cmd("RUN_COMMAND_NOWAIT", "[\"echo hi\"]");
+    check(startsWith(reply, "ACCEPTED ") && endsWith(withSlashes(reply), "/bg/output.log"),
+          withGot("RUN_COMMAND_NOWAIT once more in the same connection: the file of NOWAIT_OUTPUT is used again",
+                  reply));
+  }
+  {
+    RawClient client;
+    client.cmd("TARGET_DIR", target);
+    std::string reply = client.cmd("RUN_COMMAND_NOWAIT", "[\"echo hi\"]");
+    bool ok = startsWith(reply, "ACCEPTED ") && withSlashes(reply).find("/logs/bo-") != std::string::npos;
+    check(ok, withGot("RUN_COMMAND_NOWAIT without NOWAIT_OUTPUT: the log is named by the server in its 'logs'", reply));
+  }
+}
+
+// ---------------------------------------------------------------------
 // the list of the files of the server
 
 void testListFiles(ProtocolState &state) {

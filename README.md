@@ -30,7 +30,10 @@ Usage:
         ('ignore' of config.yml, the syntax of .gitignore) and what is ignored now
     'bo ignore add <pattern>' - add the pattern; 'bo ignore rm <pattern>' - remove it. For example:
         bo ignore add build/, bo ignore add '*.log', bo ignore rm build/
-    'bo remote run <cmd> <arg1> <arg2> ... <argN>' - call command on remote host
+    'bo remote run [-b|--background] [-o <log>] <cmd> <arg1> <arg2> ... <argN>' - call command on remote host;
+        -b: start it and return at once, the output goes to a log on the server (-o names the file
+        there, relative to the directory of the command; without it the server names one in the
+        directory 'logs' next to its settings)
     'bo remote ls [-l] [-R] [<path>]' - the files of the server (with the sizes, all levels)
     'bo server' - start server: the settings are read from bo-server.yml in the current directory
     'bo server --config-dir <dir>' - the directory with bo-server.yml
@@ -447,9 +450,20 @@ new file.
 $ cd your-project.git
 $ bo remote run make build
 $ bo remote run "ls -la"
+$ bo remote run -b make build               # start it and return at once
+$ bo remote run -b -o build.log make build  # the output goes to that file on the server
 ```
 
 The exit code of `bo remote run` is the exit code of the remote command.
+
+`-b` (`--background`) starts the command and returns at once — for a long build: the command
+goes on when the connection is over and when the server is stopped. Its output goes to a log
+on the server: `-o <log>` names the file (a relative path is relative to the directory of the
+command; the file is made or emptied), without `-o` the server names it itself in the
+directory `logs` next to `bo-server.yml` and prints the path. The exit code of the command is
+not reported: it is in nobody's hands, the log shows what the command printed. The server
+remembers the processes it started this way — for `bo remote ps` and `bo remote kill-process`,
+which are not made yet.
 
 ### See what would be synchronized
 

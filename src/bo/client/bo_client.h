@@ -85,6 +85,15 @@ public:
   // Returns false if the connection was lost; exitStatus is the exit code of the command (-1 if unknown)
   bool runCommand(const std::string &subdir, const std::vector<std::string> &commands, int &exitStatus);
 
+  // 'bo remote run -b': starts the command in the subdir of the target directory in the
+  // background and returns at once. output: the file on the server the output goes to (""
+  // — the server names one in its directory of logs). pid: the number of the process there,
+  // logPath: the file. Returns false with the reason when the server did not start it
+  bool runCommandBackground(
+      const std::string &subdir, const std::vector<std::string> &commands, const std::string &output, long long &pid,
+      std::string &logPath, std::string &error
+  );
+
   // The files and the directories of a directory of the server (path: relative to
   // target_dir, "" is target_dir itself). Returns false with the error when the server refused
   bool listFiles(const std::string &path, bool withMd5, std::vector<RemoteFile> &files, std::string &error);

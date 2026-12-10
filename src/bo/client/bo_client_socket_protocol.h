@@ -86,6 +86,13 @@ public:
   // Reads the next part of the output of a remote command. Returns true while the output continues
   bool outputRequest();
 
+  // RUN_COMMAND_NOWAIT: the server starts the command in the background. pid: the number of
+  // the process there, logPath: the file its output goes to. Returns false with the reason
+  // when the server did not start it (it does not know the command either)
+  bool startCommand(
+      const std::vector<std::string> &cmd, long long &pid, std::string &logPath, std::string &error
+  );
+
   // The exit status of the last remote command or -1 if it is unknown
   int lastExitStatus() const {
     return m_lastExitStatus;
