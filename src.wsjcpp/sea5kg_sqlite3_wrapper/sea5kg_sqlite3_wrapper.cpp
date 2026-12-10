@@ -80,7 +80,11 @@ bool __make_dir(const std::string &sDirname) {
   const std::filesystem::path dir{sDirname};
   std::filesystem::create_directory(dir);
 
+  #if defined(_WIN32) || defined(_WIN64)
+  int nStatus = mkdir(sDirname.c_str());
+  #else
   int nStatus = mkdir(sDirname.c_str(), S_IRWXU | S_IRWXG | S_IROTH | S_IXOTH);
+  #endif
   if (nStatus == 0) {
     return true;
   }

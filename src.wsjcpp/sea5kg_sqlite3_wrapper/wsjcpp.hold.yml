@@ -24,5 +24,5 @@ distribution:
   - source-file: "src/sea5kg/sqlite3_wrapper/sea5kg_sqlite3_wrapper.cpp"
     target-file: "sea5kg_sqlite3_wrapper.cpp"
     type: "source-code"
-    sha1: "7f435dd665259bb77643c1b5b11aea5736630ac5"
+    sha1: "b5b9dbb36ba094c8f91dcf3e2f36bea45a669d68"
 

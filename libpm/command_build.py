@@ -224,10 +224,17 @@ class CommandBuild:
                 elif os.path.isdir(_file):
                     src_dirs.append(_file)
         sources.append("src/third_party/md5/md5.cpp")
+        sources.append("src.wsjcpp/sea5kg_sqlite3_wrapper/sea5kg_sqlite3_wrapper.cpp")
         sqlite_object = self.__compile_sqlite(root_dir, win_cxx)
         command = [win_cxx, "-std=c++17", "-O2", "-DNDEBUG", "-static", "-pthread"]
         command.append('-DWSJCPP_APP_VERSION="' + self.__config.get_version() + '"')
-        command += ["-I", "src", "-I", "src/include", "-I", "src/third_party/sqlite3/src"] + sources
+        command += [
+            "-I", "src",
+            "-I", "src/include",
+            "-I", "src/third_party/sqlite3/src",
+            "-I", "src.wsjcpp/sea5kg_sqlite3_wrapper",
+        ]
+        command += sources
         if win_res:
             command.append(win_res)
         command.append(sqlite_object)
