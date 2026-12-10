@@ -225,6 +225,15 @@ bool BoConfig::getServer(const std::string &workdir, const std::string &name, Se
   return true;
 }
 
+void BoConfig::setCachePath(const std::string &workdir, const std::string &name, const std::string &cachePath) {
+  YamlValue *node = workdirNode(workdir);
+  YamlValue *servers = node != nullptr ? node->find("servers") : nullptr;
+  YamlValue *item = servers != nullptr ? servers->find(name) : nullptr;
+  if (item != nullptr && item->isMap()) {
+    item->set("cache_path", YamlValue::makeString(cachePath));
+  }
+}
+
 // ---------------------------------------------------------------------
 // modifications
 

@@ -80,6 +80,9 @@ public:
   std::vector<std::string> serverNames(const std::string &workdir) const;
   bool getServer(const std::string &workdir, const std::string &name, ServerConfig &server) const;
 
+  // Writes 'cache_path' of the server into the config (the config has to be saved after it)
+  void setCachePath(const std::string &workdir, const std::string &name, const std::string &cachePath);
+
   void addWorkdir(const std::string &workdir, const ServerConfig &server);
   void removeWorkdir(const std::string &workdir);
 

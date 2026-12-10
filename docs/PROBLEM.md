@@ -60,6 +60,11 @@ The known defects. An item is removed once it is fixed (see `AGENTS.md`).
   changes; which 3 files they were is not found out. What is needed: the skipped files are
   named with the reason (or their number in the line with the changes), and how the symbolic
   links have to be treated is decided.
+- [ ] **The exit codes above 255 do not reach the shell on linux and macOS.** `fatal()`
+  exits with the code as it is (`bo_utils.cpp`), and the status of a process is a byte there:
+  601 (the cache of the client) comes as 89, 551 / 557 / 558 (the socket) as 39 / 45 / 46.
+  The line `ERROR (<code>)` in the output is the only reliable way; on windows the codes are
+  kept.
 - [ ] **Small things:** `.clang-format` is empty; the binary is built into the root of the
   repository.
 

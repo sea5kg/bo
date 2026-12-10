@@ -127,6 +127,9 @@ std::string jsonArray(const std::vector<std::string> &items);
 bool jsonParseStringArray(const std::string &text, std::vector<std::string> &items, bool &isStringArray);
 
 std::string formatCtime(long long unixSeconds); // like time.ctime() without the newline
+// A question to the user: only "y"/"yes" is yes. answered: an answer was given at all (false
+// when the standard input is not a terminal: a script, cron) — without an answer it is no
+bool askYesNo(const std::string &question, bool &answered);
 
 bool isFile(const std::string &path);
 bool isDir(const std::string &path);

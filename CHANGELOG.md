@@ -23,6 +23,13 @@
   the target directory of a client has to be one of them or inside one of them (by the real
   path: `..` and symbolic links do not lead out of them). Without the key any directory is
   allowed; a client outside the list exits with code 13
+- The snapshot of the client goes to the server from the memory: the file
+  `<cache>.to_update.yaml` is not made any more (without `cache_path` in `config.yml` it was
+  made inside the project and was synchronized itself)
+- `cache_path` missing from `config.yml`: the cache gets its usual place
+  (`<BO_HOME>/<md5>.sqlite`) and the path is written into the config — without a question.
+  The cache is not a base, or is broken: the user is offered to remove it and make a new one
+  (`y`: everything is sent once; without `y`, or without an answer — a script — error 601)
 - `bo sync` names every file it sends or deletes (`SEND FILE <path>`, `DELETED <path>`),
   `bo sync back` the files it takes (`GET FILE <path>`) — as in the python version
 - New command of the client: `bo ignore [ls]|add|rm <pattern>` — the patterns of what
