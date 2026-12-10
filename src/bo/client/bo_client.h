@@ -73,10 +73,12 @@ public:
   // server wins. What is taken goes into the cache of the client as in step with the server.
   // skipped: the files the server could not send, with the reasons. leftAlone: the files
   // with changes of this machine that were not sent yet (and were not taken).
+  // ignore: the patterns of 'bo ignore' — a file of the server under them is not taken, and
+  // what is here under that name is not touched; ignored: how many of them the server has
   // Returns false if the connection was lost
   bool runPullBack(
       BoFilesCache &cache, const SyncPath &syncPath, bool force, std::vector<SkippedFile> &skipped,
-      std::vector<std::string> &leftAlone
+      std::vector<std::string> &leftAlone, const BoIgnore &ignore, int &ignored
   );
 
   // Runs the command in the subdir of the target directory.

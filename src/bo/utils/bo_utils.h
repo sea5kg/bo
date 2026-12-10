@@ -149,6 +149,11 @@ void removeEmptyDirs(const std::string &startDir, const std::string &stopDir);
 // all regular files of the dir recursively ('.git' directories are skipped), relative paths with '/'
 std::vector<std::string> listFilesRecursive(const std::string &dir);
 
+class BoIgnore;
+
+// the same, without the files and the directories the patterns ignore ('bo ignore')
+std::vector<std::string> listFilesRecursive(const std::string &dir, const BoIgnore &ignore);
+
 class init_win_sockets {
 public:
   init_win_sockets();

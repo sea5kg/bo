@@ -83,6 +83,15 @@ public:
   void addWorkdir(const std::string &workdir, const ServerConfig &server);
   void removeWorkdir(const std::string &workdir);
 
+  // The patterns of 'bo ignore' of the workdir ('ignore' of the config): the files and the
+  // directories matching them are not synchronized
+  std::vector<std::string> ignores(const std::string &workdir) const;
+
+  // Appends the pattern to 'ignore' of the workdir (false: it is there already). Removes it
+  // (false: there is no such pattern). The config has to be saved after it
+  bool addIgnore(const std::string &workdir, const std::string &pattern, std::string &error);
+  bool removeIgnore(const std::string &workdir, const std::string &pattern, std::string &error);
+
   CommandsConfig commands(const std::string &workdir) const;
   void setCommands(const std::string &workdir, const CommandsConfig &commands);
 

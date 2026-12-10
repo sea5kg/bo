@@ -12,6 +12,9 @@
 //   - a command stack runs all its commands (remote-run + local)
 //   - CLI from a subdirectory and without an initialized directory
 //   - 'bo diff': what 'bo sync' would do now, without the server
+//   - the patterns of 'bo ignore' (the syntax of .gitignore, the matcher), 'bo ignore' add / show /
+//     remove ('ignore' of config.yml); 'bo sync', 'bo sync back' and 'bo diff' do not touch what
+//     is ignored
 //   - 'bo sync <file|dir>' and 'bo sync -f <file|dir>': only the files of the path go to
 //     the server (again), the other changes wait; the mistakes
 //   - 'bo sync back': the files made on the server are taken, an unsent change of this machine
@@ -36,6 +39,7 @@
 #include "bo_test_protocol.h"
 #include "bo_test_utils.h"
 #include "bo/client/bo_client_files_cache.h"
+#include "bo/client/bo_ignore.h"
 #include "bo/utils/bo_sqlite.h"
 #include "bo/server/bo_server_cache_files.h"
 #include "sqlite3.h"
@@ -467,6 +471,210 @@ void testCliNotInitialized(const std::string &tmp) {
   result = runBo({"remote", "run", "echo", "hi"}, emptyDir);
   check(result.exitCode == 6 && contains(result.output, "ERROR (6)") && !contains(result.output, "Traceback"),
         "remote run without init -> error 6");
+}
+
+// ---------------------------------------------------------------------
+// the patterns of 'bo ignore' (the syntax of .gitignore)
+
+void testIgnorePatterns() {
+  struct Case {
+    std::string pattern;
+    std::string text;
+    bool expected;
+  };
+  const std::vector<Case> cases = {
+      {"*.o", "a.o", true},
+      {"*.o", "dir/a.o", false},
+      {"*.o", "a.c", false},
+      {"**/a.o", "a.o", true},
+      {"**/a.o", "x/y/a.o", true},
+      {"a/**/b", "a/b", true},
+      {"a/**/b", "a/x/y/b", true},
+      {"a/**/b", "a/x/b/c", false},
+      {"a/**", "a/x/y", true},
+      {"a/**", "a", false},
+      {"?.txt", "a.txt", true},
+      {"?.txt", "ab.txt", false},
+      {"?.txt", "/.txt", false},
+      {"[abc].txt", "b.txt", true},
+      {"[a-c].txt", "c.txt", true},
+      {"[!abc].txt", "b.txt", false},
+      {"[!abc].txt", "d.txt", true},
+      {"src/*.cpp", "src/a.cpp", true},
+      {"src/*.cpp", "src/x/a.cpp", false},
+      {"a\\*b", "a*b", true},
+      {"a\\*b", "axb", false},
+  };
+  int passed = 0;
+  for (const Case &item : cases) {
+    passed += globMatch(item.pattern, item.text) == item.expected;
+  }
+  check(passed == static_cast<int>(cases.size()),
+        "the patterns of 'bo ignore': " + std::to_string(passed) + "/" + std::to_string(cases.size()) + " cases");
+
+  BoIgnore ignore;
+  ignore.setPatterns({"*.log", "build/", "/top.txt", "!keep.log", "doc/**/*.md"});
+  check(ignore.rules().size() == 5, "'ignore' of the config as the rules: 5 patterns");
+  struct RuleCase {
+    std::string path;
+    bool isDir;
+    bool expected;
+  };
+  const std::vector<RuleCase> ruleCases = {
+      {"x/y/a.log", false, true},     // the name at any level
+      {"keep.log", false, false},     // '!' includes it back
+      {"sub/keep.log", false, false},
+      {"build", true, true},          // 'build/': directories only
+      {"build", false, false},        // ... a file with that name is not ignored
+      {"sub/build", true, true},
+      {"sub/build/x.o", false, true}, // a file of an ignored directory
+      {"sub/build/keep.log", false, true}, // '!' does not help inside an ignored directory
+      {"top.txt", false, true},       // '/top.txt': the root of the project only
+      {"sub/top.txt", false, false},
+      {"doc/a/b/c.md", false, true},  // 'doc/**/*.md'
+      {"doc/x.md", false, true},
+      {"other/x.md", false, false},
+      {"src/main.cpp", false, false},
+  };
+  int ok = 0;
+  for (const RuleCase &item : ruleCases) {
+    ok += ignore.isIgnored(item.path, item.isDir) == item.expected;
+  }
+  check(ok == static_cast<int>(ruleCases.size()),
+        "the rules of the patterns: " + std::to_string(ok) + "/" + std::to_string(ruleCases.size()) + " cases");
+  BoIgnore none;
+  check(none.empty() && !none.isIgnored("anything", false) && !none.isIgnored("a/b/c", true),
+        "without patterns nothing is ignored");
+  BoIgnore nothing;
+  nothing.setPatterns({"", "   ", "!", "/"});
+  check(nothing.rules().empty(), "a pattern that is nothing is passed over");
+  BoIgnore spaced;
+  spaced.setPatterns({"my dir"}); // a pattern with a space
+  check(spaced.isIgnored("a/my dir/x.txt", false) && spaced.isIgnored("top/my dir", true) &&
+            !spaced.isIgnored("a/other/x.txt", false) && !spaced.isIgnored("top/my directory", true),
+        "a pattern may have a space: the name at any level");
+}
+
+// ---------------------------------------------------------------------
+// 'bo ignore': add, show, remove; 'bo sync' and 'bo sync back' do not touch what is ignored
+
+void testIgnoreCommand(const std::string &workdir, const std::string &targetDir, const std::string &boHome) {
+  std::string configFile = pathJoin(boHome, "config.yml");
+  std::string content;
+  std::string emptyDir = prepareTestDir("test_bo_remote/ignore_not_initialized");
+  RunResult result = runBo({"ignore"}, emptyDir);
+  check(result.exitCode == 6 && contains(result.output, "ERROR (6)"), "'bo ignore' without init -> error 6");
+  result = runBo({"ignore"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "The patterns of") && contains(result.output, configFile) &&
+                contains(result.output, "(0)") && contains(result.output, "nothing is ignored") &&
+                contains(result.output, "Ignored now nothing"),
+        "'bo ignore' without patterns: nothing is ignored");
+  result = runBo({"ignore", "add"}, workdir);
+  check(result.exitCode == 3 && contains(result.output, "Expected a pattern"),
+        "'bo ignore add' without a pattern: exit 3");
+  result = runBo({"ignore", "list"}, workdir);
+  check(result.exitCode == 3 && contains(result.output, "Usage: bo ignore ls|add|rm"),
+        "an unknown subcommand of 'bo ignore' is not a pattern: exit 3");
+  result = runBo({"ignore", "add", "*.log"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "Added '*.log'") && readFile(configFile, content) &&
+                contains(content, "\"*.log\""),
+        "'bo ignore add <pattern>' writes the pattern into config.yml");
+  result = runBo({"ignore", "add", "*.log"}, workdir);
+  check(result.exitCode == 3 && contains(result.output, "already"),
+        "'bo ignore add' with a pattern that is there already: exit code 3");
+  runBo({"ignore", "add", "build/"}, workdir);
+  runBo({"ignore", "add", "my dir/"}, workdir); // a pattern with a space: the arguments together
+  result = runBo({"ignore", "ls"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "(3)") && contains(result.output, "  1  *.log") &&
+                contains(result.output, "  2  build/") && contains(result.output, "  3  my dir/"),
+        "'bo ignore ls' shows the patterns as they are written, in their order");
+  writeFile(pathJoin(workdir, "ignored/app.log"), "log\n");
+  writeFile(pathJoin(workdir, "ignored/deep.log"), "log\n");
+  writeFile(pathJoin(workdir, "ignored/keep.txt"), "keep\n");
+  writeFile(pathJoin(workdir, "build/x.o"), "o\n");
+  writeFile(pathJoin(workdir, "my dir/only.txt"), "only\n");
+  result = runBo({"sync"}, workdir);
+  bool skipped = !exists(pathJoin(targetDir, "ignored/app.log")) && !exists(pathJoin(targetDir, "ignored/deep.log")) &&
+                 !exists(pathJoin(targetDir, "build")) && !exists(pathJoin(targetDir, "my dir")) &&
+                 isFile(pathJoin(targetDir, "ignored/keep.txt"));
+  check(result.exitCode == 0 && skipped, "'bo sync' does not send what is ignored");
+  result = runBo({"ignore"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "Ignored now (4)") && contains(result.output, "app.log") &&
+                contains(result.output, "deep.log") && contains(result.output, "build/") &&
+                contains(result.output, "my dir/"),
+        "'bo ignore' shows what is ignored now (a directory as a whole, with '/')");
+  result = runBo({"diff"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "Nothing to synchronize"),
+        "'bo diff' does not count the ignored files");
+  result = runBo({"sync", "-f", "ignored/app.log"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "'ignored/app.log' is ignored") &&
+                !exists(pathJoin(targetDir, "ignored/app.log")),
+        "'bo sync <file>' of an ignored file: it is said, nothing is sent (with -f too)");
+  result = runBo({"sync", "build"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "'build' is ignored"), "... the same for an ignored directory");
+  result = runBo({"ignore", "rm", "build/"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "Removed 'build/'") && readFile(configFile, content) &&
+                !contains(content, "build/") && contains(content, "my dir/"),
+        "'bo ignore rm <pattern>' removes the pattern, the other settings stay");
+  result = runBo({"ignore", "rm", "nothing"}, workdir);
+  check(result.exitCode == 3 && contains(result.output, "There is no pattern"),
+        "'bo ignore rm' with a pattern that is not there: exit code 3");
+  runBo({"ignore", "rm", "*.log"}, workdir);
+  result = runBo({"sync"}, workdir);
+  check(result.exitCode == 0 && isFile(pathJoin(targetDir, "build/x.o")) &&
+                isFile(pathJoin(targetDir, "ignored/app.log")) && isFile(pathJoin(targetDir, "ignored/deep.log")),
+        "without the patterns the files are synchronized");
+  // a file that was synchronized before stays on the server when it gets ignored
+  runBo({"ignore", "add", "*.log"}, workdir);
+  result = runBo({"sync"}, workdir);
+  check(result.exitCode == 0 && isFile(pathJoin(targetDir, "ignored/app.log")) &&
+                isFile(pathJoin(targetDir, "ignored/deep.log")),
+        "a file that was synchronized before stays on the server when it is ignored");
+  writeFile(pathJoin(workdir, "ignored/app.log"), "changed here\n");
+  writeFile(pathJoin(targetDir, "ignored/deep.log"), "changed on the server\n");
+  writeFile(pathJoin(targetDir, "ignored/only_on_server.log"), "from the server\n");
+  result = runBo({"sync"}, workdir);
+  bool left = readFile(pathJoin(targetDir, "ignored/app.log"), content) && content == "log\n";
+  check(result.exitCode == 0 && left, "an ignored file is not sent even when it changed here");
+  result = runBo({"diff"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "Nothing to synchronize"),
+        "an ignored file is not something to delete on the server");
+  // 'bo sync back' of that directory only: the other files of the server are not its business here
+  result = runBo({"sync", "back", "ignored"}, workdir);
+  bool notTaken = readFile(pathJoin(workdir, "ignored/app.log"), content) && content == "changed here\n" &&
+                  readFile(pathJoin(workdir, "ignored/deep.log"), content) && content == "log\n" &&
+                  !exists(pathJoin(workdir, "ignored/only_on_server.log"));
+  check(result.exitCode == 0 && notTaken && contains(result.output, "Ignored: 3 file(s)") &&
+                !contains(result.output, "Downloaded"),
+        "'bo sync back' does not take what is ignored, and what is here is not touched");
+  result = runBo({"sync", "back", "ignored/app.log"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "'ignored/app.log' is ignored"),
+        "'bo sync back <file>' of an ignored file: it is said, nothing is taken");
+  // the file of the server alone is gone by a hand: the server forgets it at the next listing
+  removeFile(pathJoin(targetDir, "ignored/only_on_server.log"));
+  result = runBo({"sync", "back", "ignored"}, workdir);
+  check(result.exitCode == 0 && contains(result.output, "Ignored: 2 file(s)"), "... and its number is what is there");
+  // the pattern is gone and the files are gone: deleted on the server as usual
+  runBo({"ignore", "rm", "*.log"}, workdir);
+  removeRecursively(pathJoin(workdir, "ignored"));
+  removeRecursively(pathJoin(workdir, "build"));
+  removeRecursively(pathJoin(workdir, "my dir"));
+  result = runBo({"sync"}, workdir);
+  bool deleted = !exists(pathJoin(targetDir, "ignored")) && !exists(pathJoin(targetDir, "build")) &&
+                 !exists(pathJoin(targetDir, "my dir"));
+  check(result.exitCode == 0 && deleted, "after the pattern is gone the files are deleted on the server as usual");
+  // 'ignore' has to be the list of the patterns
+  std::string broken = "bo_version: test\nworkdirs:\n  " + yamlQuote(workdir) + ":\n    ignore: \"*.log\"\n" +
+                       "    servers:\n      base:\n        host: " + yamlQuote(SERVER_HOST) +
+                       "\n        port: " + std::to_string(SERVER_PORT) + "\n        target_dir: " +
+                       yamlQuote(targetDir) + "\n        cache_path: " +
+                       yamlQuote(pathJoin(boHome, "cache-broken.sqlite")) + "\n";
+  writeFile(configFile, broken);
+  result = runBo({"ignore", "ls"}, workdir);
+  check(result.exitCode == 2 && contains(result.output, "'ignore' of the workdir") &&
+                contains(result.output, "must be the list"),
+        "'ignore' in config.yml that is not a list: exit code 2, the key is named");
+  writeTestConfig(workdir, targetDir, boHome); // back to the config without patterns
 }
 
 // ---------------------------------------------------------------------
@@ -972,6 +1180,8 @@ int main() {
       testCommandStack(workdir, boHome);
       testCliSubdir(workdir, boHome);
       testCliNotInitialized(tmp);
+      testIgnorePatterns();
+      testIgnoreCommand(workdir, targetDir, boHome);
       testDiff(workdir, targetDir);
       testRemoteLs(workdir, targetDir);
       testServerCacheFiles(workdir, targetDir, serverCwd, boHome);

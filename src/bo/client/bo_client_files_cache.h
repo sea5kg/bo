@@ -41,6 +41,8 @@
 #include <optional>
 #include <string>
 
+#include "bo_ignore.h"
+
 struct sqlite3;
 
 namespace bo {
@@ -102,8 +104,12 @@ public:
   // Rescans the workdir: new, modified and deleted files are marked — and a file whose
   // rights changed (chmod). Returns the number of the changes found in this scan. force: the
   // files of that path are marked for update even when they did not change (everything, with
-  // an empty path)
-  int rescan(const std::string &workdir, const std::optional<SyncPath> &force = std::nullopt);
+  // an empty path). ignore: the patterns of 'bo ignore' — what matches them is neither sent
+  // nor deleted: such a file is not looked for, and its entry in the cache is set to NONE
+  int rescan(
+      const std::string &workdir, const std::optional<SyncPath> &force = std::nullopt,
+      const BoIgnore &ignore = BoIgnore()
+  );
 
   // What goes to the server: only the entries under the path (everything with an empty
   // path). The other entries stay marked in the cache and go with the next synchronization

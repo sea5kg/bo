@@ -140,10 +140,11 @@ bool BoClientSocketHandler::runSync(BoFilesCache &cache, std::vector<SkippedFile
 
 bool BoClientSocketHandler::runPullBack(
     BoFilesCache &cache, const SyncPath &syncPath, bool force, std::vector<SkippedFile> &skipped,
-    std::vector<std::string> &leftAlone
+    std::vector<std::string> &leftAlone, const BoIgnore &ignore, int &ignored
 ) {
   skipped.clear();
   leftAlone.clear();
+  ignored = 0;
   BoClientSocketProtocol proto(m_server, m_homeDir, 60);
   proto.sendParam("TARGET_DIR", m_server.target_dir);
   std::vector<RemoteFile> onServer;
@@ -156,6 +157,10 @@ bool BoClientSocketHandler::runPullBack(
   std::vector<RemoteFile> toTake;
   const std::map<std::string, FileInfo> &here = cache.files();
   for (const RemoteFile &file : onServer) {
+    if (ignore.isIgnored(file.path, false)) {
+      ignored++; // not taken, and what is here under that name is not touched
+      continue;
+    }
     auto known = here.find(file.path);
     if (known != here.end()) {
       if (known->second.required_sync != "DELETE" && known->second.md5 == file.md5) {
@@ -186,6 +191,10 @@ bool BoClientSocketHandler::runPullBack(
     }
     done++;
     printStatistics(start, done, static_cast<int>(toTake.size()), "Downloaded");
+  }
+  if (ignored > 0) {
+    std::cout << "Ignored: " << ignored << " file(s) of the server are under the patterns of 'bo ignore' "
+                 "('bo ignore ls'), they are not taken\n";
   }
   return true;
 }

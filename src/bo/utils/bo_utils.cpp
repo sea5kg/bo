@@ -36,6 +36,7 @@
  ***********************************************************************************/
 
 #include "bo_utils.h"
+#include "bo/client/bo_ignore.h"
 #include "third_party/md5/md5.h"
 
 #include <algorithm>
@@ -909,7 +910,11 @@ void removeEmptyDirs(const std::string &startDir, const std::string &stopDir) {
   }
 }
 
-std::vector<std::string> listFilesRecursive(const std::string &dir) {
+namespace {
+
+// all regular files of the dir recursively, relative paths with '/'; '.git' directories are
+// skipped, and so are the entries the patterns ignore (ignore may be null)
+std::vector<std::string> listFiles(const std::string &dir, const BoIgnore *ignore) {
   std::vector<std::string> files;
   std::error_code ec;
   fs::path root = fs::u8path(dir);
@@ -918,20 +923,33 @@ std::vector<std::string> listFilesRecursive(const std::string &dir) {
   while (!ec && it != end) {
     std::error_code ec2;
     bool isDirEntry = it->is_directory(ec2);
-    if (!ec2 && isDirEntry) {
-      if (it->path().filename() == ".git") {
-        it.disable_recursion_pending();
+    std::error_code ec3;
+    fs::path rel = fs::relative(it->path(), root, ec3);
+    std::string relPath = ec3 ? "" : rel.generic_u8string();
+    bool skip = ec2 || ec3 || relPath.empty();
+    if (!skip && isDirEntry) {
+      // the directory itself is not a file; what is ignored is not even looked into
+      if (it->path().filename() == ".git" || (ignore != nullptr && ignore->matches(relPath, true))) {
+        it.disable_recursion_pending(); // the whole directory is not synchronized
       }
-    } else if (!ec2 && it->is_regular_file(ec2) && !ec2) {
-      std::error_code ec3;
-      fs::path rel = fs::relative(it->path(), root, ec3);
-      if (!ec3) {
-        files.push_back(rel.generic_u8string());
+    } else if (!skip) {
+      if (it->is_regular_file(ec2) && !ec2 && (ignore == nullptr || !ignore->isIgnored(relPath, false))) {
+        files.push_back(relPath);
       }
     }
     it.increment(ec);
   }
   return files;
+}
+
+} // namespace
+
+std::vector<std::string> listFilesRecursive(const std::string &dir) {
+  return listFiles(dir, nullptr);
+}
+
+std::vector<std::string> listFilesRecursive(const std::string &dir, const BoIgnore &ignore) {
+  return listFiles(dir, &ignore);
 }
 
 // ---------------------------------------------------------------------

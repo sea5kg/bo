@@ -198,6 +198,8 @@ new.txt:
 - The snapshot is generated with `yaml.dump(..., indent=2)`: the keys are sorted, non-ASCII
   characters are escaped — `"sub/\u043F\u0440\u043E\u0431\u0435\u043B.txt"`.
 - Nothing to transfer — the snapshot is empty: `{}\n`, that is `CACHE_SIZE` is 3.
+- The files under the patterns of `bo ignore` are never in the snapshot: they are neither
+  sent nor deleted (the server does not know about the patterns).
 - The entries are processed in the order they appear in the document, so `UPDATE` and `DELETE`
   alternate in the order of the paths.
 - Only `required_sync: UPDATE` and `DELETE` are allowed; for `UPDATE` the fields `md5` and
@@ -524,6 +526,9 @@ Reaction of the client `bo`:
   that does not know `LIST_FILES`).
 - `bo diff` exits with code 1 when there is something to synchronize, with 0 when there is
   nothing.
+- `bo ignore`: without a subcommand, or with `ls`, it shows the patterns; `add` and `rm`
+  change `ignore` of the directory in `config.yml` — nothing goes to the server. No
+  pattern, a pattern that is there already or is not there: code 3.
 - TLS errors (the handshake failed, the server did not answer after it, the fingerprint does
   not match `tls_fingerprint`, the key of the server is not trusted) and the refusal of the
   key of this machine by the server — code 12.
