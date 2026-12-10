@@ -280,6 +280,55 @@ BoClientSocketProtocol &BoClientSocketProtocol::operator=(BoClientSocketProtocol
   return *this;
 }
 
+// The server refused the command: the client has not the right for it ('rights' of the
+// settings of the server) — the program stops with the code 15
+[[noreturn]] void explainRefusedRights(const std::string &reply) {
+  std::string reason = trim(reply);
+  if (startsWith(reason, "FAILED ")) {
+    reason = reason.substr(7);
+  }
+  size_t tail = reason.find(" by the rights of the server");
+  if (tail != std::string::npos) {
+    reason = reason.substr(0, tail);
+  }
+  fatal(15, "The server refused: " + reason + " ('rights' in bo-server.yml of the server)");
+}
+
+bool BoClientSocketProtocol::listProcesses(
+    const std::string &scope, std::vector<std::string> &lines, std::string &error
+) {
+  lines.clear();
+  if (!m_socket.sendAll("LIST_PROCESSES " + scope + "\n")) {
+    fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
+  }
+  std::string reply = trim(readReply(4096));
+  if (!startsWith(reply, "ACCEPTED")) {
+    if (reply.find("by the rights of the server") != std::string::npos) {
+      explainRefusedRights(reply);
+    }
+    error = "The server did not list the processes: " + reply;
+    if (reply.find("unknown command") != std::string::npos) {
+      error += " (a server of bo that does not know LIST_PROCESSES yet?)";
+    }
+    return false;
+  }
+  for (;;) {
+    if (!m_socket.sendAll("PROCESS_REQUEST\n")) {
+      fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
+    }
+    reply = trim(readReply(OUTPUT_READ_SIZE));
+    if (reply == "PROCESSES_COMPLETED") {
+      return true;
+    }
+    if (startsWith(reply, "PROCESS ")) {
+      lines.push_back(reply.substr(8));
+      continue;
+    }
+    error = "The server did not list the processes: " + reply;
+    return false;
+  }
+}
+
 bool BoClientSocketProtocol::startCommand(
     const std::vector<std::string> &cmd, long long &pid, std::string &logPath, std::string &error
 ) {
@@ -289,6 +338,9 @@ bool BoClientSocketProtocol::startCommand(
     fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
   }
   std::string reply = trim(readReply(4096));
+  if (reply.find("by the rights of the server") != std::string::npos) {
+    explainRefusedRights(reply);
+  }
   if (startsWith(reply, "ACCEPTED ")) {
     std::string rest = trim(reply.substr(9));
     size_t space = rest.find(' ');
@@ -348,6 +400,9 @@ void BoClientSocketProtocol::sendParam(const std::string &name, const std::strin
   if (!startsWith(reply, "ACCEPTED")) {
     if (reply.find("public key of this client is not in") != std::string::npos) {
       explainRefusedKey();
+    }
+    if (reply.find("by the rights of the server") != std::string::npos) {
+      explainRefusedRights(reply);
     }
     if (reply.find("not in allowed-dirs") != std::string::npos) {
       fatal(

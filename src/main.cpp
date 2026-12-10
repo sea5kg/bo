@@ -166,6 +166,8 @@ void printHelp() {
                "        there, relative to the directory of the command; without it the server names one in the\n"
                "        directory 'logs' next to its settings)\n"
                "    'bo remote ls [-l] [-R] [<path>]' - the files of the server (with the sizes, all levels)\n"
+               "    'bo remote ps [-a] [-l]' - the processes started by bo on the server; -l: with their logs;\n"
+               "        -a: every process of the server (the right remote-ps: all is needed for it)\n"
                "    'bo server' - start server: the settings are read from bo-server.yml in the current directory\n"
                "    'bo server --config-dir <dir>' - the directory with bo-server.yml\n"
                "    'bo server init [--config-dir <dir>]' - create bo-server.yml, the directory clients and the keys\n"
@@ -998,6 +1000,30 @@ int main(int argc, char **argv) {
       int status = -1;
       client.runCommand(subdirOf(cur, workdir), command, status);
       return status >= 0 ? status : 1; // the exit code of bo is the exit code of the remote command
+    }
+    if (args.getArg(1) == "ps") {
+      bool all = false;
+      bool withLogs = false;
+      for (const std::string &arg : args.after(2)) {
+        if (arg == "-a" || arg == "--all") {
+          all = true;
+        } else if (arg == "-l" || arg == "--logs") {
+          withLogs = true;
+        } else {
+          bo::fatal(3, "Usage: bo remote ps [-a] [-l]");
+        }
+      }
+      std::vector<std::string> lines;
+      std::string error;
+      bo::BoClientSocketHandler client(server, config.homeDir());
+      if (!client.listProcesses(all ? "all" : withLogs ? "bo-long" : "bo", lines, error)) {
+        bo::fatal(1, error);
+      }
+      std::cout << (all ? "The processes of the server:\n" : "The processes bo started on the server:\n");
+      for (const std::string &line : lines) {
+        std::cout << line << "\n";
+      }
+      return 0;
     }
     if (args.getArg(1) == "ls") {
       bool withSizes = false;

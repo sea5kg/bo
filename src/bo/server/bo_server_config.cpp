@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 
 #include "bo/bo_tls.h"
 #include "bo/utils/bo_utils.h"
@@ -135,6 +136,87 @@ bool isInside(const std::string &target, const std::string &root) {
   return root.back() == '/' || target[root.size()] == '/';
 }
 
+// 'remote-ps' and 'remote-kill' of 'rights': none, bo or all
+bool parseScope(const YamlValue &value, RemoteScope &scope) {
+  if (!value.isScalar()) {
+    return false;
+  }
+  std::string text = toLower(trim(value.scalar));
+  if (text == "none") {
+    scope = RemoteScope::None;
+  } else if (text == "bo") {
+    scope = RemoteScope::Bo;
+  } else if (text == "all") {
+    scope = RemoteScope::All;
+  } else {
+    return false;
+  }
+  return true;
+}
+
+// 'remote-run' of 'rights': true or false
+bool parseFlag(const YamlValue &value, bool &flag) {
+  if (!value.isScalar()) {
+    return false;
+  }
+  std::string text = toLower(trim(value.scalar));
+  if (text != "true" && text != "false") {
+    return false;
+  }
+  flag = text == "true";
+  return true;
+}
+
+// The rights as one section of 'rights' gives them: a field that is not there is not set, it
+// comes from 'default' then
+struct RightsFields {
+  std::optional<bool> run;
+  std::optional<RemoteScope> ps;
+  std::optional<RemoteScope> kill;
+};
+
+// One section of 'rights': 'default', or a machine in 'clients'. where names the place for
+// the messages: "'default' of 'rights'" or "'build-bot' of 'clients' in 'rights'"
+bool parseRights(
+    const YamlValue &section, const std::string &where, const std::string &configPath, RightsFields &fields,
+    std::string &error
+) {
+  if (!section.isMap()) {
+    error = where + " (" + configPath + ") must be the mapping with remote-run, remote-ps and remote-kill";
+    return false;
+  }
+  for (const auto &item : section.map) {
+    bool flag = false;
+    RemoteScope scope = RemoteScope::None;
+    if (item.first == "remote-run") {
+      if (!parseFlag(item.second, flag)) {
+        error = "'remote-run' in " + where + " (" + configPath + ") must be true or false";
+        return false;
+      }
+      fields.run = flag;
+    } else if (item.first == "remote-ps" || item.first == "remote-kill") {
+      if (!parseScope(item.second, scope)) {
+        error = "'" + item.first + "' in " + where + " (" + configPath + ") must be none, bo or all";
+        return false;
+      }
+      (item.first == "remote-ps" ? fields.ps : fields.kill) = scope;
+    } else {
+      error = "Unknown key '" + item.first + "' in " + where + " (" + configPath +
+              ") (allowed: remote-run, remote-ps, remote-kill)";
+      return false;
+    }
+  }
+  return true;
+}
+
+RemoteRights rightsOfFields(const RightsFields &fields, const RemoteRights &fallback) {
+  RemoteRights rights;
+  rights.run = fields.run.value_or(fallback.run);
+  rights.ps = fields.ps.value_or(fallback.ps);
+  rights.kill = fields.kill.value_or(fallback.kill);
+  return rights;
+}
+
 const char *DEFAULT_SETTINGS_TEXT =
     "# bo-server.yml: the settings of 'bo server' and of the windows service\n"
     "\n"
@@ -162,7 +244,19 @@ const char *DEFAULT_SETTINGS_TEXT =
     "# the directories of your projects. An empty list lets nobody work anywhere.\n"
     "# allowed-dirs:\n"
     "#   - C:/develop\n"
-    "#   - D:/projects\n";
+    "#   - D:/projects\n"
+    "\n"
+    "# What the clients may do besides the synchronization. Without 'rights' everything is\n"
+    "# allowed to every client. 'default' is for the machines that are not named in 'clients';\n"
+    "# a machine there is named by the file of its key (build-bot is build-bot.pub):\n"
+    "# rights:\n"
+    "#   default:\n"
+    "#     remote-run: true     # 'bo remote run' (also with -b)\n"
+    "#     remote-ps: bo        # none | bo (only what bo started) | all (every process)\n"
+    "#     remote-kill: none    # none | bo | all — for 'bo remote kill-process', a command to come\n"
+    "#   clients:\n"
+    "#     build-bot:\n"
+    "#       remote-ps: all\n";
 
 } // namespace
 
@@ -182,6 +276,9 @@ bool BoServerConfig::load(std::string &error) {
   bool clientsListed = false; // 'clients' is in the file: an empty list means "nobody"
   bool allowedDirsListed = false; // 'allowed-dirs' is in the file: an empty list means "nobody"
   std::vector<std::string> allowedDirs;
+  bool rightsListed = false; // 'rights' is in the file
+  RightsFields defaultFields;
+  std::map<std::string, RightsFields> clientFields;
   YamlValue root;
   std::string yamlError;
   if (!yamlParse(content, root, yamlError) || !root.isMap()) {
@@ -248,9 +345,38 @@ bool BoServerConfig::load(std::string &error) {
         error = "'allowed-dirs' in " + m_configPath + " must be the list of the directories the clients may work in";
         return false;
       }
+    } else if (key == "rights") {
+      rightsListed = true;
+      if (!value.isMap()) {
+        error = "'rights' in " + m_configPath + " must be the mapping with 'default' and 'clients'";
+        return false;
+      }
+      for (const auto &section : value.map) {
+        if (section.first == "default") {
+          if (!parseRights(section.second, "'default' of 'rights'", m_configPath, defaultFields, error)) {
+            return false;
+          }
+        } else if (section.first == "clients") {
+          if (!section.second.isMap()) {
+            error = "'clients' of 'rights' in " + m_configPath + " must be the mapping of the machines";
+            return false;
+          }
+          for (const auto &machine : section.second.map) {
+            RightsFields fields;
+            if (!parseRights(machine.second, "'" + machine.first + "' of 'clients' in 'rights'", m_configPath, fields,
+                             error)) {
+              return false;
+            }
+            clientFields[machine.first] = fields;
+          }
+        } else {
+          error = "Unknown key '" + section.first + "' in 'rights' of " + m_configPath + " (allowed: default, clients)";
+          return false;
+        }
+      }
     } else {
       error = "Unknown key '" + key + "' in " + m_configPath +
-              " (allowed: port, clients, server-key-private, server-key-public, allowed-dirs)";
+              " (allowed: port, clients, server-key-private, server-key-public, allowed-dirs, rights)";
       return false;
     }
   }
@@ -267,6 +393,14 @@ bool BoServerConfig::load(std::string &error) {
   m_publicKeyPath = publicKeyPath;
   m_allowedDirs = allowedDirs;
   m_allowedDirsListed = allowedDirsListed;
+  RemoteRights builtIn; // a field that is nowhere: the command may be run, only the processes
+                       // of bo may be seen, nothing may be killed
+  m_defaultRights = rightsOfFields(defaultFields, builtIn);
+  m_clientRights.clear();
+  for (const auto &item : clientFields) {
+    m_clientRights[item.first] = rightsOfFields(item.second, m_defaultRights);
+  }
+  m_rightsListed = rightsListed;
   return true;
 }
 
@@ -283,8 +417,31 @@ bool BoServerConfig::isDirAllowed(const std::string &dir) const {
   return false;
 }
 
+RemoteRights BoServerConfig::rightsOf(const std::string &clientName) const {
+  if (!m_rightsListed) {
+    RemoteRights all;
+    all.ps = RemoteScope::All;
+    all.kill = RemoteScope::All;
+    return all;
+  }
+  auto found = m_clientRights.find(clientName);
+  return found != m_clientRights.end() ? found->second : m_defaultRights;
+}
+
 bool BoServerConfig::readClientKeys(std::vector<std::string> &hashes, int &missing, std::string &error) const {
+  std::vector<ClientKey> keys;
+  if (!readClientKeys(keys, missing, error)) {
+    return false;
+  }
   hashes.clear();
+  for (const ClientKey &key : keys) {
+    hashes.push_back(key.hash);
+  }
+  return true;
+}
+
+bool BoServerConfig::readClientKeys(std::vector<ClientKey> &keys, int &missing, std::string &error) const {
+  keys.clear();
   missing = 0;
   std::vector<std::string> files;
   for (const std::string &client : m_clients) {
@@ -300,7 +457,10 @@ bool BoServerConfig::readClientKeys(std::vector<std::string> &hashes, int &missi
     if (!Tls::publicKeyHashesFromFile(file, ofFile, error)) {
       return false;
     }
-    hashes.insert(hashes.end(), ofFile.begin(), ofFile.end());
+    std::string name = fs::path(file).stem().u8string(); // the machine is named by its file
+    for (const std::string &hash : ofFile) {
+      keys.push_back({hash, name});
+    }
   }
   return true;
 }

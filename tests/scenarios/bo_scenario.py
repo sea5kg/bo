@@ -34,6 +34,20 @@ def quoted(text):
     return '"' + str(text).replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def rights_text(rights):
+    """'rights' of bo-server.yml as its text: {"default": {"remote-ps": "bo"}, "clients": {"bot": {...}}}"""
+    lines = ["rights:"]
+    for section, value in rights.items():
+        lines.append("  " + section + ":")
+        for name, fields in value.items():
+            if isinstance(fields, dict):
+                lines.append("    " + name + ":")
+                lines += ["      " + field + ": " + str(flag).lower() for field, flag in fields.items()]
+            else:
+                lines.append("    " + name + ": " + str(fields).lower())
+    return "\n".join(lines) + "\n"
+
+
 def free_port():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -77,7 +91,10 @@ class Files:
 
 
 class Scenario:
-    def __init__(self, name="bo"):
+    def __init__(self, name="bo", rights=None, client="key"):
+        # rights: 'rights' of bo-server.yml; client: the name of the file of the key of this machine
+        self.rights = rights
+        self.client = client
         self.dir = Path(tempfile.mkdtemp(prefix="bo-scenario-" + name + "-"))
         self.project = Files(self.dir / "project")
         self.server = Files(self.dir / "server")
@@ -94,9 +111,11 @@ class Scenario:
         bo_server.write_text(
             bo_server.read_text(encoding="utf-8").replace("port: 4319", "port: " + str(self.port)), encoding="utf-8"
         )
+        if self.rights is not None:
+            bo_server.write_text(bo_server.read_text(encoding="utf-8") + rights_text(self.rights), encoding="utf-8")
         self.home.mkdir()
         self.bo("config", "pubkey")
-        shutil.copy(self.home / "id.pub", self.settings / "clients" / "key.pub")
+        shutil.copy(self.home / "id.pub", self.settings / "clients" / (self.client + ".pub"))
         (self.home / "config.yml").write_text(
             "bo_version: test\n"
             "workdirs:\n"

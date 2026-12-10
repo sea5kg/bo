@@ -126,6 +126,44 @@ constexpr int THREAD_START_SECONDS = 5;
 constexpr int THREAD_START_RESTARTS = 3;
 
 // what the log says about the directories the clients may work in
+std::string padLeft(const std::string &text, size_t width) {
+  std::string out(text);
+  while (out.size() < width) {
+    out.insert(out.begin(), ' ');
+  }
+  return out;
+}
+
+std::string padRight(const std::string &text, size_t width) {
+  std::string out(text);
+  while (out.size() < width) {
+    out += ' ';
+  }
+  return out;
+}
+
+std::string scopeText(RemoteScope scope) {
+  return scope == RemoteScope::None ? "none" : scope == RemoteScope::Bo ? "bo" : "all";
+}
+
+std::string rightsText(const RemoteRights &rights) {
+  return std::string("run ") + (rights.run ? "yes" : "no") + ", ps " + scopeText(rights.ps) + ", kill " +
+         scopeText(rights.kill);
+}
+
+// one line of the log: what the clients may do ('rights' of the settings)
+std::string rightsSummary(const BoServerConfig &config) {
+  if (!config.rightsListed()) {
+    return "Rights: 'rights' is not set in bo-server.yml — every client may run commands and see every process of "
+           "the server";
+  }
+  std::string text = "Rights (rights): a client that is not named — " + rightsText(config.defaultRights());
+  for (const auto &item : config.clientRights()) {
+    text += "; '" + item.first + "' — " + rightsText(item.second);
+  }
+  return text;
+}
+
 std::string allowedDirsSummary(const BoServerConfig &config) {
   if (!config.allowedDirsListed()) {
     return "Allowed directories: any (allowed-dirs is not set in bo-server.yml): a client may name any directory "
@@ -290,6 +328,7 @@ private:
   std::string m_peer;
   ServerSecurity m_security;
   std::string m_clientKey; // sha-256 of the public key of the client ("" until it is accepted)
+  std::string m_clientName; // the file its key lies in, without the extension: what names it in 'rights'
   std::string m_targetDir;
   std::string m_subDir;
   std::string m_cacheMd5;
@@ -334,6 +373,8 @@ private:
         next = onNowaitOutput(value);
       } else if (name == "RUN_COMMAND_NOWAIT") {
         next = onRunCommandNowait(value);
+      } else if (name == "LIST_PROCESSES") {
+        next = onListProcesses(value);
       } else if (name == "LIST_FILES" || name == "LIST_FILES_MD5") {
         next = onListFiles(value, name == "LIST_FILES_MD5");
       } else if (name == "LIST_CACHED_FILES") {
@@ -395,12 +436,16 @@ private:
       return false;
     }
     std::string hash;
-    std::vector<std::string> authorized;
+    std::vector<ClientKey> authorized;
     int missing = 0;
     bool shown = m_socket.peerPublicKeyHash(hash);
     bool loaded = m_security.config.readClientKeys(authorized, missing, error);
-    if (shown && loaded && std::find(authorized.begin(), authorized.end(), hash) != authorized.end()) {
+    auto known = std::find_if(authorized.begin(), authorized.end(), [&hash](const ClientKey &key) {
+      return key.hash == hash;
+    });
+    if (shown && loaded && known != authorized.end()) {
       m_clientKey = hash;
+      m_clientName = known->name; // its rights are named by the file of its key
       log("TLS established with " + m_peer + ", the client public key sha256 " + hash);
       return true;
     }
@@ -415,6 +460,17 @@ private:
     );
     m_socket.sendAll("FAILED the public key of this client is not in the keys file of the server");
     return false;
+  }
+
+  // The rights of this client ('rights' of the settings); refused: what the client is told
+  // when the right for the command is not there
+  RemoteRights rights() const {
+    return m_security.config.rightsOf(m_clientName);
+  }
+
+  bool refuse(const std::string &what) {
+    log("Refused " + m_peer + ": " + what + " (the rights of the server)");
+    return reply("FAILED " + what + " by the rights of the server") && false;
   }
 
   bool reply(const std::string &text) {
@@ -1016,6 +1072,9 @@ private:
   // once — the number of the process and the file its output goes to. The process is
   // remembered: what 'bo remote ps' will show
   bool onRunCommandNowait(const std::string &value) {
+    if (!rights().run) {
+      return refuse("remote run is not allowed for this client");
+    }
     std::vector<std::string> cmds;
     bool isStringArray = false;
     if (!jsonParseStringArray(value, cmds, isStringArray) || !isStringArray || cmds.empty()) {
@@ -1054,7 +1113,88 @@ private:
     return reply("ACCEPTED " + std::to_string(pid) + " " + logPath);
   }
 
+  // 'bo remote ps': the processes bo started — the list (bo), or with the log of every one
+  // (bo-long) — or the processes of the whole system (all); what the rights of the client
+  // allow. Every line is the answer to a PROCESS_REQUEST of the client, ready to print
+  bool onListProcesses(const std::string &value) {
+    std::string scope = value.empty() ? "bo" : value;
+    RemoteRights rights = m_security.config.rightsOf(m_clientName);
+    std::string refusal;
+    if (scope == "all") {
+      if (rights.ps != RemoteScope::All) {
+        refusal = "the processes of the whole system are not for this client (remote-ps must be all)";
+      }
+    } else if (scope == "bo" || scope == "bo-long") {
+      if (rights.ps == RemoteScope::None) {
+        refusal = "remote ps is not allowed for this client";
+      }
+    } else {
+      return reply("FAILED LIST_PROCESSES must be bo, bo-long or all") && false;
+    }
+    if (!refusal.empty()) {
+      return refuse(refusal);
+    }
+    std::vector<std::string> lines;
+    std::string error;
+    bool listed = scope == "all" ? systemProcesses(lines, error) : boProcesses(scope == "bo-long", lines);
+    if (!reply("ACCEPTED " + scope)) {
+      return false;
+    }
+    if (!listed) {
+      log("LIST_PROCESSES " + scope + " from " + m_peer + ": " + error);
+      return reply("FAILED " + error) && false;
+    }
+    for (const std::string &line : lines) {
+      if (!readProcessRequest()) {
+        return false;
+      }
+      if (!m_socket.sendAll("PROCESS " + line)) {
+        return false;
+      }
+    }
+    if (!readProcessRequest()) {
+      return false;
+    }
+    return reply("PROCESSES_COMPLETED");
+  }
+
+  // the processes bo started, as 'bo remote ps' prints them
+  bool boProcesses(bool withLog, std::vector<std::string> &lines) {
+    std::vector<StartedProcess> processes = m_security.processes->list();
+    lines.push_back("  PID  STATE    STARTED              CLIENT      COMMAND");
+    if (processes.empty()) {
+      lines.push_back("        (nothing was started by bo yet)");
+    }
+    for (const StartedProcess &item : processes) {
+      std::string client = item.client.empty() ? "-" : item.client.substr(0, 10);
+      lines.push_back(padLeft(std::to_string(item.pid), 5) + "  " + padRight(item.running ? "running" : "exited", 7) +
+                      "  " + item.startedAt + "  " + padRight(client, 10) + "  " + item.name);
+      if (withLog) {
+        lines.push_back("        log: " + item.logPath);
+      }
+    }
+    return true;
+  }
+
+  // waits for the request of the client for the next line of the list of the processes
+  bool readProcessRequest() {
+    std::string name;
+    std::string value;
+    if (readCommand(name, value) == 0) {
+      return false;
+    }
+    if (name != "PROCESS_REQUEST") {
+      log("Expected PROCESS_REQUEST from " + m_peer + ", got '" + name + "', close connection");
+      reply("FAILED");
+      return false;
+    }
+    return true;
+  }
+
   bool onRunCommand(const std::string &value) {
+    if (!rights().run) {
+      return refuse("remote run is not allowed for this client");
+    }
     std::vector<std::string> cmds;
     bool isStringArray = false;
     if (!jsonParseStringArray(value, cmds, isStringArray)) {
@@ -1155,6 +1295,7 @@ ServerSecurity BoServer::initSecurity() {
   log("TLS is required: every client has to show the certificate of its key");
   log(clientsSummary(m_config));
   log(allowedDirsSummary(m_config));
+  log(rightsSummary(m_config));
   return security;
 }
 

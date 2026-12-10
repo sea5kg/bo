@@ -216,6 +216,66 @@ void testBackgroundCommand(ProtocolState &state) {
 }
 
 // ---------------------------------------------------------------------
+// the processes of the server: LIST_PROCESSES
+
+// reads the list: one PROCESS_REQUEST per line, until PROCESSES_COMPLETED
+std::vector<std::string> readProcesses(RawClient &client) {
+  std::vector<std::string> lines;
+  for (int i = 0; i < 10000; i++) {
+    std::string reply = client.cmd("PROCESS_REQUEST");
+    if (reply == "PROCESSES_COMPLETED") {
+      return lines;
+    }
+    if (!startsWith(reply, "PROCESS ")) {
+      lines.push_back("STRANGE " + reply);
+      return lines;
+    }
+    lines.push_back(reply.substr(8));
+  }
+  return lines;
+}
+
+void testProcesses(ProtocolState &state) {
+  (void)state;
+  {
+    RawClient client;
+    checkReply(client.cmd("LIST_PROCESSES", "everybody"), "FAILED LIST_PROCESSES must be bo, bo-long or all",
+               "LIST_PROCESSES with a wrong scope");
+    checkClosed(client, "LIST_PROCESSES with a wrong scope: the connection is closed");
+  }
+  {
+    RawClient client;
+    checkReply(client.cmd("LIST_PROCESSES"), "ACCEPTED bo", "LIST_PROCESSES without a value: the processes of bo");
+    checkReply(client.cmd("LIST_FILES"), "FAILED", "not PROCESS_REQUEST after LIST_PROCESSES: FAILED");
+    checkClosed(client, "not PROCESS_REQUEST after LIST_PROCESSES: the connection is closed");
+  }
+  const std::string header = "  PID  STATE    STARTED              CLIENT      COMMAND";
+  std::vector<std::string> ofBo;
+  {
+    RawClient client;
+    checkReply(client.cmd("LIST_PROCESSES", "bo"), "ACCEPTED bo", "LIST_PROCESSES bo");
+    ofBo = readProcesses(client);
+  }
+  bool started = ofBo.size() >= 4 && ofBo[0] == header && contains(ofBo[1], "echo hi") &&
+                 (contains(ofBo[1], "running") || contains(ofBo[1], "exited"));
+  check(started, "LIST_PROCESSES bo: the processes started before are there (the last first) with the state");
+  {
+    RawClient client;
+    checkReply(client.cmd("LIST_PROCESSES", "bo-long"), "ACCEPTED bo-long", "LIST_PROCESSES bo-long");
+    std::vector<std::string> lines = readProcesses(client);
+    check(lines.size() == ofBo.size() * 2 - 1 && startsWith(lines[2], "        log: "),
+          "LIST_PROCESSES bo-long: after every process comes the line with its log");
+  }
+  {
+    RawClient client;
+    checkReply(client.cmd("LIST_PROCESSES", "all"), "ACCEPTED all", "LIST_PROCESSES all");
+    std::vector<std::string> lines = readProcesses(client);
+    bool every = lines.size() > 3 && contains(lines[0], "PID");
+    check(every, "LIST_PROCESSES all: the processes of the whole system, as the system tells them");
+  }
+}
+
+// ---------------------------------------------------------------------
 // the list of the files of the server
 
 void testListFiles(ProtocolState &state) {
