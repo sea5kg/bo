@@ -38,12 +38,12 @@
 #pragma once
 
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 
 #include "bo/bo_ignore.h"
-
-struct sqlite3;
+#include "bo_client_database.h"
 
 namespace bo {
 
@@ -77,12 +77,14 @@ struct FileInfo {
 // config, 'bo config init' writes <BO_HOME>/<md5>.sqlite) with what is known about every
 // file of the project — and the snapshot of the files that need syncing (the format of the
 // protocol, see docs/PROTOCOL.md) is made from it.
-// The whole cache is in the memory; load() reads it from the base, save() writes it back
-// after a rescan, and remove() / markSynced() / markDownloaded() write their one row at once
+// The base is reached through bo_client_database (the table, the updates and the
+// transactions are the business of sea5kg-sqlite3-wrapper); the whole cache is in the
+// memory: load() reads it from the base, save() writes it back after a rescan, and
+// remove() / markSynced() / markDownloaded() write their one row at once
 class BoFilesCache {
 public:
   explicit BoFilesCache(const std::string &cachePath);
-  ~BoFilesCache();
+  ~BoFilesCache() = default; // the base is closed when the last reference to it goes
 
   BoFilesCache(const BoFilesCache &) = delete;
   BoFilesCache &operator=(const BoFilesCache &) = delete;
@@ -141,14 +143,12 @@ public:
   void markSynced(const std::string &file);
 
 private:
-  void closeCache();
-
   // writes the one row (or removes it); calls fatal() when the base can not be written
   void writeRow(const std::string &file);
   void deleteRow(const std::string &file);
 
   std::string m_cachePath;
-  sqlite3 *m_db = nullptr;
+  std::shared_ptr<client_database> m_db; // nullptr until the base is opened
   std::map<std::string, FileInfo> m_files;
   SyncPath m_syncPath; // "" — everything
 };

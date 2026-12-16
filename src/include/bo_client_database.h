@@ -81,6 +81,9 @@ public:
         const std::string &db_dir, const std::string &filename, std::string &error
     );
 
+    // The same by the full path of the base: the directory and the file name are taken from it
+    static std::shared_ptr<client_database> create_by_path(const std::string &filepath, std::string &error);
+
     virtual ~client_database() = default;
 
     // All the files of the base, sorted by the path

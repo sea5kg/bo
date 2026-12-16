@@ -1180,7 +1180,7 @@ void testCacheBroken(const std::string &workdir, const std::string &targetDir, c
   writeFile(cacheFile, "this is not a database\n");
   RunResult result = runBo({"sync"}, workdir, "n\n");
   // the code 601 does not fit into the exit status of a process (it is 89): the line is checked
-  bool refused = contains(result.output, "ERROR (601)") && contains(result.output, "is not a base or is broken") &&
+  bool refused = contains(result.output, "ERROR (601)") && contains(result.output, "Could not open the base") &&
                  contains(result.output, "Remove it and make a new one?") &&
                  contains(result.output, "not a database") && readFile(cacheFile, content) &&
                  contains(content, "not a database");
@@ -1312,9 +1312,10 @@ void testFilesCache() {
   }
   BoFilesCache cache(foreign);
   error.clear();
-  bool refused = !cache.load(error) && contains(error, "another format") && isFile(foreign);
-  check(refused, "a base of another format under the name of the cache: load() refuses it, names the reason, "
-                 "the file stays");
+  bool refused = !cache.load(error) && contains(error, "Could not open the base") &&
+                 contains(error, "another program") && isFile(foreign);
+  check(refused, withGot("a base of another format under the name of the cache: load() refuses it, names the "
+                        "reason (the wrapper refuses the base), the file stays", error));
   removeFile(foreign);
   check(cache.load(error) && cache.files().empty() && cache.rescan(work) == 3,
         "... once the file is removed the cache is made anew in its place (everything is new)");
