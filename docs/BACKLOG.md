@@ -3,12 +3,9 @@
 
 ## [v0.2.1]
 
-- Add new command to client 'bo remote diff' (the local files against the server by md5)
 - Add new client command 'bo remote run'
 - Add new client command 'bo remote ps' - look all or only running via bo (server config).
 - Add new client command 'bo remote kill-process <regexp>' (discuss and server config)
-- Add optional bo-config.yml to root of repository (need design of 'bo config init .').
-- Add new optimization if hash match send to check ok.
 - Fix 'bo sycn back' only which files not ignored.
 
 ## [v0.2.2]
