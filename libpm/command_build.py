@@ -36,14 +36,17 @@
 #
 ##################################################################################
 
-""" subcommand build: the windows build (--win) """
+""" subcommand build: the windows build (--win), the macos build (--mac) """
 
 import hashlib
+import io
 import logging
 import os
+import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 import urllib.error
 import urllib.request
 import zipfile
@@ -89,6 +92,62 @@ The configuration and the identity of the client live in %USERPROFILE%\\.bo-by-s
 (the environment variable BO_HOME points bo to another directory).
 """
 
+# The macos build: natively on a mac (by CMake) or, from another system, the cross build with
+# zig — its clang brings the headers of macOS, its own libc++ and the linker for Mach-O, so
+# the SDK of Apple is not needed. The TLS libraries are a part of the archives, like the ones
+# of windows (MAC_OPENSSL_PACKAGES)
+# The version of macOS is a part of the target for zig: without it the binary is made for
+# macOS 15 and newer, and -mmacosx-version-min is ignored
+MAC_TARGETS = [
+    ("arm64", "aarch64-macos"),  # Apple silicon
+    ("x86_64", "x86_64-macos"),  # Intel
+]
+MAC_MIN_VERSION = "11.0"  # the oldest macOS the binary is made for
+
+# The TLS libraries for macos: ready-made OpenSSL 3 (it is not built here) from the packages
+# of conda-forge, one package per processor. bo loads them at run time from its directory, as
+# the ones of windows. The libraries are relocatable and for macOS 11 and newer. A fixed
+# version, checked by sha256. They are always a part of the archives: when they can not be
+# had, the build fails and the archives are not made
+MAC_OPENSSL_VERSION = "3.6.5"
+MAC_OPENSSL_URL = "https://conda.anaconda.org/conda-forge/"
+MAC_OPENSSL_PACKAGES = {
+    "arm64": {
+        "dir": "osx-arm64",
+        "name": "openssl-3.6.5-h55eecbc_0.conda",
+        "sha256": "44fbc526456571a9fb8fa18157f6f269d4d4bd40eef20183a93b9c9296f94497",
+    },
+    "x86_64": {
+        "dir": "osx-64",
+        "name": "openssl-3.6.5-h332eb6d_0.conda",
+        "sha256": "d992d27aec2f1beac81f792c85b449546c030f06937b5b3ea7cf58431861dde4",
+    },
+}
+MAC_README = """bo @VERSION@ for macos (@ARCH@)
+
+Files:
+  bo                       the program
+  libssl.3.dylib, libcrypto.3.dylib
+                           OpenSSL @OPENSSL_VERSION@ (Apache-2.0, see LICENSE-openssl.txt);
+                           needed for TLS only. Keep them in the same directory as bo.
+  README.txt               this file
+  LICENSE.txt              the license of bo
+
+Usage:
+  ./bo help
+  ./bo config init         register the current directory for syncing, then: ./bo sync
+  ./bo config pubkey       the public key of this machine: a file in the directory 'clients'
+                           of the server that must accept this machine
+  ./bo server init         the settings, the keys of the server and the directory 'clients'
+  ./bo server              the server (the settings are in bo-server.yml)
+
+If macos refuses to start bo after the archive was downloaded (the program is not signed):
+  xattr -d com.apple.quarantine bo
+
+The configuration and the identity of the client live in ~/.bo-by-sea5kg
+(the environment variable BO_HOME points bo to another directory).
+"""
+
 
 class CommandBuild:
     """ CommandBuild """
@@ -111,12 +170,19 @@ class CommandBuild:
         """ registering sub command """
         _parser_build = subparsers.add_parser(
             name=self.__subcommand_name,
-            description='Build (the windows build: --win)'
+            description='Build (the windows build: --win; the macos build: --mac)'
         )
         _parser_build.add_argument(
             '--win',
             dest='win',
             help='build bo.exe for windows and pack bo-win-<version>.zip (the cross build)',
+            action='store_true',
+        )
+        _parser_build.add_argument(
+            '--mac',
+            dest='mac',
+            help='build bo for macos (natively on a mac, or the cross build with zig) and pack '
+                 'bo-mac-<arch>-<version>.zip',
             action='store_true',
         )
         _parser_build.set_defaults(subparser=self.__subcommand_name)
@@ -125,13 +191,16 @@ class CommandBuild:
         """ executing """
         self.__log.info("Start...")
         if args.win:
-            self.__build_windows()
-            return
-        self.__log.info(
-            "Nothing to do: 'pm.py build --win' builds bo.exe for windows, "
-            "the linux build is ./build_simple.sh"
-        )
-        sys.exit(0)
+            self.__build_windows()  # a skip does not stop the macos build
+        if args.mac:
+            self.__build_macos()
+        if not args.win and not args.mac:
+            self.__log.info(
+                "Nothing to do: 'pm.py build --win' builds bo.exe for windows, "
+                "'pm.py build --mac' builds bo for macos (on a mac), "
+                "the linux build is ./build_simple.sh"
+            )
+            sys.exit(0)
 
     # ---------------------------------------------------------------------
     # the windows build
@@ -153,7 +222,7 @@ class CommandBuild:
                     "details: README.md, 'Windows (MinGW-w64)'",
                 ]
             )
-            sys.exit(0)
+            return
         tmp_dir = os.path.join(root_dir, "tmp")
         os.makedirs(tmp_dir, exist_ok=True)
         win_res = self.__compile_manifest(root_dir, tmp_dir, win_cxx)
@@ -190,25 +259,9 @@ class CommandBuild:
         self.__success("windows manifest (activeCodePage UTF-8)")
         return win_res
 
-    def __compile_sqlite(self, root_dir, win_cxx):
-        """ SQLite (the cache of the files of the server) is in C: it is made into an object
-        file by the C compiler of the toolchain. Returns the path of the object file """
-        win_prefix = win_cxx[:-len("-g++-posix")] if win_cxx.endswith("-g++-posix") else win_cxx[:-len("-g++")]
-        win_cc = win_prefix + "-gcc"
-        sqlite_object = os.path.join(root_dir, "tmp", "win-sqlite3.o")
-        try:
-            code = subprocess.call(
-                [win_cc, "-O2", "-c", "src/third_party/sqlite3/src/sqlite3.c", "-o", sqlite_object],
-                cwd=root_dir
-            )
-        except OSError as err:
-            self.__fail(1, "windows cross build: could not start " + win_cc + " (SQLite for bo.exe)", [str(err)])
-        if code != 0:
-            self.__fail(code, "windows cross build (" + win_cc + ") -> SQLite for bo.exe")
-        return sqlite_object
-
-    def __compile(self, root_dir, win_cxx, win_res):
-        """ bo.exe: the same sources as CMakeLists.txt; -static: only the system DLLs are needed """
+    @staticmethod
+    def __sources():
+        """ the sources of bo: the same as CMakeLists.txt (the paths are relative to the root) """
         sources = ["src/main.cpp"]
         src_dirs = [
             os.path.join("src", "bo")
@@ -225,16 +278,44 @@ class CommandBuild:
                     src_dirs.append(_file)
         sources.append("src/third_party/md5/md5.cpp")
         sources.append("src.wsjcpp/sea5kg_sqlite3_wrapper/sea5kg_sqlite3_wrapper.cpp")
-        sqlite_object = self.__compile_sqlite(root_dir, win_cxx)
-        command = [win_cxx, "-std=c++17", "-O2", "-DNDEBUG", "-static", "-pthread"]
-        command.append('-DWSJCPP_APP_VERSION="' + self.__config.get_version() + '"')
-        command += [
+        return sources
+
+    @staticmethod
+    def __include_dirs():
+        """ the same as CMakeLists.txt (the paths are relative to the root) """
+        return [
             "-I", "src",
             "-I", "src/include",
             "-I", "src/third_party/sqlite3/src",
             "-I", "src.wsjcpp/sea5kg_sqlite3_wrapper",
         ]
-        command += sources
+
+    def __compile_sqlite(self, root_dir, cc, sqlite_object, what):
+        """ SQLite (the cache of the files of the server) is in C: it is made into an object
+        file by the C compiler of the toolchain (cc is the command). Returns the path of the
+        object file; what names the step in the messages """
+        try:
+            code = subprocess.call(
+                cc + ["-O2", "-c", "src/third_party/sqlite3/src/sqlite3.c", "-o", sqlite_object],
+                cwd=root_dir
+            )
+        except OSError as err:
+            self.__fail(1, what + ": could not start " + cc[0] + " (SQLite)", [str(err)])
+        if code != 0:
+            self.__fail(code, what + " -> SQLite")
+        return sqlite_object
+
+    def __compile(self, root_dir, win_cxx, win_res):
+        """ bo.exe: the same sources as CMakeLists.txt; -static: only the system DLLs are needed """
+        win_prefix = win_cxx[:-len("-g++-posix")] if win_cxx.endswith("-g++-posix") else win_cxx[:-len("-g++")]
+        win_cc = win_prefix + "-gcc"
+        sqlite_object = self.__compile_sqlite(
+            root_dir, [win_cc], os.path.join(root_dir, "tmp", "win-sqlite3.o"), "windows cross build (" + win_cc + ")"
+        )
+        command = [win_cxx, "-std=c++17", "-O2", "-DNDEBUG", "-static", "-pthread"]
+        command.append('-DWSJCPP_APP_VERSION="' + self.__config.get_version() + '"')
+        command += self.__include_dirs()
+        command += self.__sources()
         if win_res:
             command.append(win_res)
         command.append(sqlite_object)
@@ -338,13 +419,224 @@ class CommandBuild:
         with open(os.path.join(package_dir, "README.txt"), "w", encoding="utf-8") as file:
             file.write(readme)
         archive = "bo-win-" + self.__config.get_version() + ".zip"
+        self.__write_archive(root_dir, package_dir, archive)
+        self.__success("windows archive -> " + archive + " (with the TLS libraries)")
+
+    @staticmethod
+    def __write_archive(root_dir, package_dir, archive):
+        """ the files of the directory as the zip archive in the root of the repository """
         archive_path = os.path.join(root_dir, archive)
         if os.path.exists(archive_path):
             os.remove(archive_path)
         with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as zipper:
             for name in sorted(os.listdir(package_dir)):
                 zipper.write(os.path.join(package_dir, name), arcname=name)
-        self.__success("windows archive -> " + archive + " (with the TLS libraries)")
+
+    # ---------------------------------------------------------------------
+    # the macos build
+
+    def __build_macos(self):
+        """ bo for macos and its archives: natively on a mac (by CMake), or as the cross
+        build with zig from another system """
+        root_dir = self.__config.get_root_dir()
+        if sys.platform == "darwin":
+            self.__build_macos_native(root_dir)
+            return
+        zig = shutil.which("zig")
+        if zig is None:
+            # without zig the build is skipped with a hint
+            self.__skipped(
+                "macos build (bo): the cross build is done by zig, it is not installed",
+                [
+                    "download it from https://ziglang.org/download/ and unpack it, for example into /opt/zig",
+                    "then: sudo ln -s /opt/zig/zig /usr/local/bin/zig",
+                    "details: README.md, 'macOS (not verified yet)'",
+                ]
+            )
+            return
+        for arch, target in MAC_TARGETS:
+            self.__build_macos_cross(root_dir, zig, arch, target)
+
+    def __build_macos_native(self, root_dir):
+        """ on a mac: bo by CMake (into tmp/macos) and one archive, for the processor of this mac """
+        if shutil.which("cmake") is None:
+            self.__skipped(
+                "macos build (bo): cmake is not installed",
+                ["brew install cmake", "the compiler and the SDK: xcode-select --install"]
+            )
+            return
+        build_dir = os.path.join(root_dir, "tmp", "macos")
+        steps = [
+            ("configure", ["cmake", "-S", root_dir, "-B", build_dir, "-DCMAKE_BUILD_TYPE=Release"]),
+            ("build", ["cmake", "--build", build_dir, "--config", "Release", "-j", str(os.cpu_count() or 1)]),
+        ]
+        for step, command in steps:
+            code = subprocess.call(command, cwd=root_dir)
+            if code != 0:
+                self.__fail(code, "macos build: " + step + " (" + build_dir + ")")
+        self.__success("macos build -> " + os.path.join(root_dir, "bo"))
+        self.__ship_macos(root_dir, platform.machine(), os.path.join(root_dir, "bo"))
+
+    def __build_macos_cross(self, root_dir, zig, arch, target):
+        """ the cross build with zig: bo for one processor of the mac (into tmp/mac-<arch>)
+        and its archive """
+        out_dir = os.path.join(root_dir, "tmp", "mac-" + arch)
+        os.makedirs(out_dir, exist_ok=True)
+        what = "macos cross build (" + target + ")"
+        zig_cc = [zig, "cc", "-target", target + "." + MAC_MIN_VERSION]
+        zig_cxx = [zig, "c++", "-target", target + "." + MAC_MIN_VERSION]
+        sqlite_object = self.__compile_sqlite(root_dir, zig_cc, os.path.join(out_dir, "sqlite3.o"), what)
+        command = zig_cxx + ["-std=c++17", "-O2", "-DNDEBUG", "-pthread"]
+        command.append('-DWSJCPP_APP_VERSION="' + self.__config.get_version() + '"')
+        command += self.__include_dirs()
+        command += self.__sources()
+        command.append(sqlite_object)
+        command += ["-o", os.path.join(out_dir, "bo")]
+        code = subprocess.call(command, cwd=root_dir)
+        if code != 0:
+            self.__fail(code, what + " -> bo")
+        self.__success(what + " -> " + os.path.join(out_dir, "bo"))
+        self.__ship_macos(root_dir, arch, os.path.join(out_dir, "bo"))
+
+    def __ship_macos(self, root_dir, arch, binary):
+        """ the TLS libraries for that processor go next to bo, then the archive is made """
+        libs_dir = os.path.join(root_dir, "tmp", "mac-libs", arch)
+        self.__download_macos_tls_libs(arch, libs_dir)
+        self.__pack_macos(root_dir, arch, binary, libs_dir)
+
+    def __download_macos_tls_libs(self, arch, libs_dir):
+        """ the TLS libraries for macos (the processor arch) in the directory (downloaded
+        once): libssl.3.dylib, libcrypto.3.dylib and LICENSE.txt out of the package of
+        conda-forge. Without them the build stops: bo is shipped only together with them """
+        package = MAC_OPENSSL_PACKAGES.get(arch)
+        ssl_lib = os.path.join(libs_dir, "libssl.3.dylib")
+        crypto_lib = os.path.join(libs_dir, "libcrypto.3.dylib")
+        not_shipped = (
+            "the archive bo-mac-" + arch + "-<version>.zip is not made: bo is shipped only with the TLS libraries"
+        )
+        if package is None:
+            self.__fail(1, "the TLS libraries for macos: there is no package for the processor " + arch, [not_shipped])
+        libs = [ssl_lib, crypto_lib, os.path.join(libs_dir, "LICENSE.txt")]
+        if all(os.path.isfile(path) for path in libs):
+            print("macos TLS libraries (" + arch + "): already downloaded (" + ssl_lib + ", " + crypto_lib + ")")
+            return
+        shutil.rmtree(libs_dir, ignore_errors=True)
+        os.makedirs(libs_dir)
+        url = MAC_OPENSSL_URL + package["dir"] + "/" + package["name"]
+        package_path = os.path.join(libs_dir, package["name"])
+        error = self.__download(url, package_path)
+        if error is not None:
+            self.__fail(
+                1,
+                "the TLS libraries for macos (" + arch + "): could not download " + package["name"],
+                [
+                    not_shipped,
+                    "download it yourself from " + url + " and put it into " + libs_dir + "/",
+                    "the error: " + error,
+                ]
+            )
+        with open(package_path, "rb") as file:
+            digest = hashlib.sha256(file.read()).hexdigest()
+        if digest != package["sha256"]:
+            shutil.rmtree(libs_dir, ignore_errors=True)
+            self.__fail(
+                1,
+                "the TLS libraries for macos (" + arch + "): the sha256 of " + package["name"] + " is not as expected",
+                [
+                    not_shipped,
+                    "expected " + package["sha256"],
+                    "the file was removed; check the source or update MAC_OPENSSL_PACKAGES "
+                    "in libpm/command_build.py",
+                ]
+            )
+        try:
+            with zipfile.ZipFile(package_path) as archive:
+                members = {name: archive.read(name) for name in archive.namelist()}
+        except (zipfile.BadZipFile, OSError):
+            members = {}
+        what = "the TLS libraries for macos (" + arch + ")"
+        if not self.__unpack_macos_tls_libs(members, libs_dir, what, not_shipped):
+            shutil.rmtree(libs_dir, ignore_errors=True)
+            self.__fail(1, what + ": could not unpack " + package["name"], [not_shipped])
+        os.remove(package_path)
+        self.__success(what + " -> " + ssl_lib + ", " + crypto_lib)
+
+    def __unpack_macos_tls_libs(self, members, libs_dir, what, not_shipped):
+        """ out of the members of the package of conda-forge (a zip of zstd tarballs): the
+        two libraries and the license into the directory. Returns false when they are not
+        there; stops the build when there is nothing to unpack zstd with """
+        wanted = {
+            "pkg-": {"lib/libssl.3.dylib": "libssl.3.dylib", "lib/libcrypto.3.dylib": "libcrypto.3.dylib"},
+            "info-": {"info/licenses/LICENSE.txt": "LICENSE.txt"},
+        }
+        for prefix, files in wanted.items():
+            names = [name for name in members if name.startswith(prefix)]
+            if len(names) != 1:
+                return False
+            raw = self.__unpack_zstd(members[names[0]])
+            if raw is None:
+                shutil.rmtree(libs_dir, ignore_errors=True)  # the package is of no use here
+                self.__fail(
+                    1,
+                    what + ": could not unpack the package, zstd is needed",
+                    [
+                        not_shipped,
+                        "python 3.14 or newer, or the module 'zstandard' (pip install zstandard), "
+                        "or the program 'zstd'",
+                    ]
+                )
+            with tarfile.open(fileobj=io.BytesIO(raw), mode="r:") as tar:
+                for member, target in files.items():
+                    source = tar.extractfile(member)
+                    if source is None:
+                        return False
+                    target = os.path.join(libs_dir, target)
+                    with source, open(target, "wb") as out:
+                        shutil.copyfileobj(source, out)
+                    os.chmod(target, 0o755 if target.endswith(".dylib") else 0o644)
+        return True
+
+    @staticmethod
+    def __unpack_zstd(data):
+        """ the unpacked bytes of a zstd stream, or None when there is nothing here to do
+        it: python 3.14+, the module 'zstandard' or the program 'zstd' is needed """
+        try:
+            from compression import zstd  # python 3.14+
+            return zstd.decompress(data)
+        except ImportError:
+            pass
+        try:
+            import zstandard
+            return zstandard.ZstdDecompressor().stream_reader(io.BytesIO(data)).read()
+        except ImportError:
+            pass
+        if shutil.which("zstd") is not None:
+            return subprocess.run(["zstd", "-d", "-c"], input=data, stdout=subprocess.PIPE, check=False).stdout
+        return None
+
+    def __pack_macos(self, root_dir, arch, binary, libs_dir):
+        """ bo-mac-<arch>-<version>.zip in the root of the repository: bo, the license, the
+        README and the TLS libraries (always together: see __download_macos_tls_libs) """
+        package_dir = os.path.join(root_dir, "tmp", "mac-package-" + arch)
+        shutil.rmtree(package_dir, ignore_errors=True)
+        os.makedirs(package_dir)
+        shutil.copy(binary, package_dir)
+        shutil.copy(os.path.join(root_dir, "LICENSE"), os.path.join(package_dir, "LICENSE.txt"))
+        for name in ("libssl.3.dylib", "libcrypto.3.dylib"):
+            shutil.copy(os.path.join(libs_dir, name), package_dir)
+        shutil.copy(os.path.join(libs_dir, "LICENSE.txt"), os.path.join(package_dir, "LICENSE-openssl.txt"))
+        readme = MAC_README
+        for old, new in [
+            ("@VERSION@", self.__config.get_version()),
+            ("@OPENSSL_VERSION@", MAC_OPENSSL_VERSION),
+            ("@ARCH@", arch),
+        ]:
+            readme = readme.replace(old, new)
+        with open(os.path.join(package_dir, "README.txt"), "w", encoding="utf-8") as file:
+            file.write(readme)
+        archive = "bo-mac-" + arch + "-" + self.__config.get_version() + ".zip"
+        self.__write_archive(root_dir, package_dir, archive)
+        self.__success("macos archive -> " + archive + " (with the TLS libraries)")
 
     # ---------------------------------------------------------------------
     # the messages, like the ones of build_simple.sh

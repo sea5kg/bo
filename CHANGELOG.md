@@ -63,6 +63,16 @@
   `bo_client_database` (sea5kg-sqlite3-wrapper). A YAML cache of an earlier version is not
   read, and a base of another format under that name is put aside as `.old`: the first
   `bo sync` sends the whole project once
+- The macos build is `./pm.py build --mac` (`libpm/command_build.py`). From linux, or
+  another system, it is the cross build with zig: `zig c++` has the headers of macOS, its own
+  libc++ and the linker for Mach-O, the SDK of Apple is not needed — `bo` for Apple silicon
+  and for Intel (macOS 11 and newer), the archives `bo-mac-arm64-<version>.zip` and
+  `bo-mac-x86_64-<version>.zip`. On a mac the same command builds natively by CMake and packs
+  one archive. The TLS libraries are always in the macos archives, as in the windows one:
+  ready-made OpenSSL 3 from the packages of conda-forge (a fixed version, checked by sha256).
+  Without zig on another system the step is skipped with a hint; `./build_simple.sh` calls it
+  after the windows build. Not verified on a real mac yet: README.md, 'macOS (not verified
+  yet)', says what has to be checked
 
 ## [v0.2.0] - (2026 Dec 06)
 

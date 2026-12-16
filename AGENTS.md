@@ -27,8 +27,14 @@ Guidance for AI coding agents working in this repository.
 - `./build_simple.sh` - configure (`tmp/release`), build, the optional windows cross build
   (`./pm.py build --win`: `bo.exe`, skipped with a hint when `x86_64-w64-mingw32-g++` is not
   installed; it also downloads the OpenSSL 3 libraries for windows and packs
-  `bo-win-<version>.zip`) and run ctest.
+  `bo-win-<version>.zip`), the macos build (`./pm.py build --mac`: the cross build with zig,
+  skipped with a hint without zig) and run ctest.
 - `./pm.py build --win` - only the windows build (`libpm/command_build.py`).
+- `./pm.py build --mac` - only the macos build (`libpm/command_build.py`): not on a mac it is
+  the cross build with zig (`bo` for Apple silicon and Intel), on a mac the native build by
+  CMake. The archives `bo-mac-<arch>-<version>.zip` always carry the TLS libraries (OpenSSL 3
+  from the packages of conda-forge, checked by sha256). Not verified on a real mac yet
+  (README.md, 'macOS (not verified yet)').
 - Incremental build: `cmake --build tmp/release -j$(nproc)`, then `cd tmp/release && ctest --output-on-failure`.
 - `./pm.py check` - the license headers and the version in the files (a new file in `src/`,
   a script or a `CMakeLists.txt` starts with the same license header as its neighbours).
