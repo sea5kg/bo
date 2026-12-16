@@ -27,16 +27,46 @@
 
 #include "sea5kg_sqlite3_wrapper.h"
 #include <algorithm>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sqlite3.h>
-#include <sys/stat.h>
-#include <sys/types.h>
 
 namespace sea5kg {
 
 namespace sqlite3_wrapper {
+
+query_param::query_param(std::nullptr_t) : m_type(query_param_type::QPT_NULL) {
+}
+query_param::query_param(long long value) : m_type(query_param_type::QPT_NUMBER), m_number(value) {
+}
+query_param::query_param(int value) : m_type(query_param_type::QPT_NUMBER), m_number(value) {
+}
+query_param::query_param(const std::string &value) : m_type(query_param_type::QPT_TEXT), m_text(value) {
+}
+query_param::query_param(const char *value) : m_type(query_param_type::QPT_TEXT), m_text(value) {
+}
+
+bool query_param::is_null() const {
+  return m_type == query_param_type::QPT_NULL;
+}
+
+bool query_param::is_number() const {
+  return m_type == query_param_type::QPT_NUMBER;
+}
+
+bool query_param::is_text() const {
+  return m_type == query_param_type::QPT_TEXT;
+}
+
+long long query_param::number() const {
+  return m_number;
+}
+
+const std::string &query_param::text() const {
+  return m_text;
+}
 
 database_update_info::database_update_info(
   const std::string &version_from, const std::string &version_to, const std::string &description
@@ -57,43 +87,19 @@ const std::string &database_update_info::description() const {
 }
 
 bool __file_exists(const std::string &filepath) {
-  struct stat st;
-  bool _exists = (stat(filepath.c_str(), &st) == 0);
-  if (_exists) {
-    return (st.st_mode & S_IFDIR) == 0;
-  }
-  return false;
+  std::error_code ec;
+  return std::filesystem::is_regular_file(std::filesystem::u8path(filepath), ec);
 }
 
 bool __dir_exists(const std::string &sDirname) {
-  struct stat st;
-  bool bExists = (stat(sDirname.c_str(), &st) == 0);
-  if (bExists) {
-    return (st.st_mode & S_IFDIR) != 0;
-  }
-  return false;
+  std::error_code ec;
+  return std::filesystem::is_directory(std::filesystem::u8path(sDirname), ec);
 }
 
 bool __make_dir(const std::string &sDirname) {
-  struct stat st;
-
-  const std::filesystem::path dir{sDirname};
-  std::filesystem::create_directory(dir);
-
-  #if defined(_WIN32) || defined(_WIN64)
-  int nStatus = mkdir(sDirname.c_str());
-  #else
-  int nStatus = mkdir(sDirname.c_str(), S_IRWXU | S_IRWXG | S_IROTH | S_IXOTH);
-  #endif
-  if (nStatus == 0) {
-    return true;
-  }
-  if (nStatus == EACCES) {
-    std::cout << "FAILED create folder " << sDirname << std::endl;
-    return false;
-  }
-  // std::cout << "nStatus: " << nStatus << std::endl;
-  return true;
+  std::error_code ec;
+  std::filesystem::create_directories(std::filesystem::u8path(sDirname), ec);
+  return !ec; // true also when the directory is there already
 }
 
 bool __copy_file(const std::string &sSourceFilename, const std::string &sTargetFilename) {
@@ -107,13 +113,13 @@ bool __copy_file(const std::string &sSourceFilename, const std::string &sTargetF
     return false;
   }
 
-  std::ifstream src(sSourceFilename, std::ios::binary);
+  std::ifstream src(std::filesystem::u8path(sSourceFilename), std::ios::binary);
   if (!src.is_open()) {
     // WsjcppLog::err("copyFile", "Could not open file '" + sSourceFilename + "' for read");
     return false;
   }
 
-  std::ofstream dst(sTargetFilename, std::ios::binary);
+  std::ofstream dst(std::filesystem::u8path(sTargetFilename), std::ios::binary);
   if (!dst.is_open()) {
     // WsjcppLog::err("copyFile", "Could not open file '" + sTargetFilename + "' for write");
     return false;
@@ -156,6 +162,13 @@ void global::add_opened_database_file(const std::string &name, database_file *db
 }
 
 // static
+void global::remove_opened_database_file(const std::string &name) {
+  if (g_opened_database_files != nullptr) {
+    g_opened_database_files->erase(name); // not there any more: the pointer must not stay in the list
+  }
+}
+
+// static
 bool global::init_driver_sqlite3(int &ret) {
   ret = sqlite3_initialize();
   return SQLITE_OK == ret;
@@ -165,8 +178,11 @@ bool global::init_driver_sqlite3(int &ret) {
 void global::shutdown_driver_sqlite3() {
   // will be automatically closed all opened databases
   if (g_opened_database_files != nullptr) {
-    for (const auto &pair : *g_opened_database_files) {
-      pair.second->close();
+    // close() takes the base out of the list itself: so every one leaves it before it is closed
+    for (auto it = g_opened_database_files->begin(); it != g_opened_database_files->end();) {
+      database_file *db = it->second;
+      it = g_opened_database_files->erase(it);
+      db->close();
     }
   }
   sqlite3_shutdown();
@@ -189,14 +205,6 @@ const std::string &database_update::db_name() const {
   return m_db_name;
 };
 
-void database_update::set_weight(int weight) {
-  m_weight = weight;
-}
-
-int database_update::weight() {
-  return m_weight;
-}
-
 class impl_rows_iterator : public rows_iterator {
 public:
   impl_rows_iterator();
@@ -204,8 +212,12 @@ public:
   void set_stmt(sqlite3_stmt *stmt);
   void *stmt();
   virtual bool next() override;
+  virtual bool is_null(int column_idx) override;
   virtual std::string as_string(int column_idx) override;
   virtual long as_long(int column_idx) override;
+  virtual long long as_int64(int column_idx) override;
+  virtual double as_double(int column_idx) override;
+  virtual int column_count() override;
 
 private:
   sqlite3_stmt *m_stmt;
@@ -233,18 +245,157 @@ bool impl_rows_iterator::next() {
   return sqlite3_step(m_stmt) == SQLITE_ROW;
 }
 
+bool impl_rows_iterator::is_null(int column_idx) {
+  return sqlite3_column_type(m_stmt, column_idx) == SQLITE_NULL;
+}
+
 std::string impl_rows_iterator::as_string(int column_idx) {
-  return std::string((const char *)sqlite3_column_text(m_stmt, column_idx));
+  const unsigned char *value = sqlite3_column_text(m_stmt, column_idx);
+  return value != nullptr ? std::string((const char *)value) : "";
 }
 
 long impl_rows_iterator::as_long(int column_idx) {
   return sqlite3_column_int64(m_stmt, column_idx);
 }
 
-// ---------------------------------------------------------------------
-// database_file
+long long impl_rows_iterator::as_int64(int column_idx) {
+  return sqlite3_column_int64(m_stmt, column_idx);
+}
 
-database_file::database_file(
+double impl_rows_iterator::as_double(int column_idx) {
+  return sqlite3_column_double(m_stmt, column_idx);
+}
+
+int impl_rows_iterator::column_count() {
+  return sqlite3_column_count(m_stmt);
+}
+
+namespace {
+
+std::string sql_for_error(const std::string &sql) {
+  const size_t nMax = 200;
+  return sql.size() > nMax ? sql.substr(0, nMax) + "..." : sql;
+}
+
+bool bind_params(sqlite3_stmt *stmt, const std::vector<query_param> &params, std::string &error) {
+  int expected = sqlite3_bind_parameter_count(stmt);
+  if (expected != (int)params.size()) {
+    error =
+      "The query has " + std::to_string(expected) + " '?' and got " + std::to_string(params.size()) + " parameter(s)";
+    return false;
+  }
+  for (int i = 0; i < (int)params.size(); i++) {
+    const query_param &param = params[i];
+    int ret = SQLITE_OK;
+    if (param.is_null()) {
+      ret = sqlite3_bind_null(stmt, i + 1);
+    } else if (param.is_number()) {
+      ret = sqlite3_bind_int64(stmt, i + 1, param.number());
+    } else {
+      const std::string &text = param.text();
+      ret = sqlite3_bind_text(stmt, i + 1, text.c_str(), (int)text.size(), SQLITE_TRANSIENT);
+    }
+    if (ret != SQLITE_OK) {
+      error = "Could not bind the parameter " + std::to_string(i + 1) + ": " + sqlite3_errmsg(sqlite3_db_handle(stmt));
+      return false;
+    }
+  }
+  return true;
+}
+
+// prepares the one statement of the sql with its parameters; the statement is finalized by the caller
+bool prepare_with_params(
+  sqlite3 *db, const std::string &sql, const std::vector<query_param> &params, sqlite3_stmt **stmt, std::string &error
+) {
+  const char *tail = nullptr;
+  if (sqlite3_prepare_v2(db, sql.c_str(), -1, stmt, &tail) != SQLITE_OK) {
+    error = "Failed to prepare the query with parameters: '" + std::string(sqlite3_errmsg(db)) + "'. SQL: '" +
+            sql_for_error(sql) + "'";
+    return false;
+  }
+  while (tail != nullptr && *tail != '\0' && (std::isspace(static_cast<unsigned char>(*tail)) != 0 || *tail == ';')) {
+    tail++;
+  }
+  if (tail != nullptr && *tail != '\0') {
+    error = "A query with parameters is one statement. SQL: '" + sql_for_error(sql) + "'";
+    sqlite3_finalize(*stmt);
+    *stmt = nullptr;
+    return false;
+  }
+  if (!bind_params(*stmt, params, error)) {
+    sqlite3_finalize(*stmt);
+    *stmt = nullptr;
+    return false;
+  }
+  return true;
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------
+// database_file_impl
+
+class database_file_impl : public database_file {
+public:
+  database_file_impl(
+    const std::string &db_name, const std::string &db_dir = "./", const std::string &filename = "", long backup_freq = 0
+  );
+  database_file_impl(const std::string &db_name, bool in_memory, bool temporary);
+  ~database_file_impl();
+  virtual bool is_in_memory() const override;
+  virtual bool is_temporary() const override;
+  virtual const std::string &filename() const override;
+  virtual const std::string &filepath() const override;
+  virtual bool open(std::string &error) override;
+  virtual bool is_opened() const override;
+  virtual void close() override;
+  virtual bool begin_transaction(std::string &error) override;
+  virtual bool commit(std::string &error) override;
+  virtual bool rollback(std::string &error) override;
+  virtual bool is_in_transaction() const override;
+  virtual bool contains_table(const std::string &table_name, std::string &error) override;
+  virtual bool execute_queries(const std::string &sql, std::string &error) override;
+  virtual bool execute_queries_in_transaction(const std::string &sql, std::string &error) override;
+  virtual bool
+  execute_query(const std::string &sql, const std::vector<query_param> &params, std::string &error) override;
+  virtual bool select_sum_or_count(
+    const std::string &sql, const std::vector<query_param> &params, long long &value, std::string &error
+  ) override;
+  virtual std::shared_ptr<rows_iterator>
+  select_rows(const std::string &sql, const std::vector<query_param> &params, std::string &error) override;
+  virtual bool copy_database_to_backup(std::string &error) override;
+  virtual bool has_error(std::string &error) override;
+
+private:
+  void find_updates();
+  bool create_table_db_version(std::string &error);
+  bool install_updates(std::string &error);
+  bool insert_db_version(const database_update_info &info, std::string &error);
+
+  std::mutex m_mutex;
+  sqlite3 *m_db;
+  std::string m_db_name;
+  bool m_in_memory = false;
+  bool m_temporary = false;
+  std::string m_filename;
+  std::string m_initial_version;
+  std::string m_filepath;
+  std::string m_basename_backup_filepath;
+  std::string m_last_error;
+  long m_last_backup_time;
+  long m_backup_freq_in_seconds;
+  std::vector<std::shared_ptr<database_update>> m_db_updates;
+};
+
+database_file_impl::database_file_impl(const std::string &db_name, bool in_memory, bool temporary)
+    : m_db(nullptr), m_backup_freq_in_seconds(0), m_last_backup_time(0), m_initial_version("initial"),
+      m_db_name(db_name), m_in_memory(in_memory), m_temporary(temporary) {
+  m_filename = in_memory ? ":memory:" : ""; // SQLite: ':memory:' is the base in the memory, '' is a temporary one
+  m_filepath = m_filename;
+  find_updates();
+}
+
+database_file_impl::database_file_impl(
   const std::string &db_name, const std::string &db_dir, const std::string &filename, long backup_freq
 )
     : m_db(nullptr), m_backup_freq_in_seconds(backup_freq), m_last_backup_time(0), m_initial_version("initial"),
@@ -275,46 +426,97 @@ database_file::database_file(
     }
   }
 
+  // check chain updates
+  for (const auto &upd : m_db_updates) {
+    const std::string &sVersionFrom = upd->info().version_from();
+    bool bHasPredecessor = sVersionFrom == m_initial_version;
+    for (const auto &other : m_db_updates) {
+      bHasPredecessor = bHasPredecessor || other->info().version_to() == sVersionFrom;
+    }
+    if (!bHasPredecessor) {
+      m_last_error = "The update " + sVersionFrom + " -> " + upd->info().version_to() +
+                     " can not be applied: no update brings the base to " + sVersionFrom;
+      return;
+    }
+  }
+
   if (!__dir_exists(db_dir)) {
     m_last_error = "Not found db dir: " + db_dir;
     return;
   }
 };
 
-database_file::~database_file() {
+database_file_impl::~database_file_impl() {
   close();
 }
 
-const std::string &database_file::filename() const {
+bool database_file_impl::is_in_memory() const {
+  return m_in_memory;
+}
+
+bool database_file_impl::is_temporary() const {
+  return m_temporary;
+}
+
+const std::string &database_file_impl::filename() const {
   return m_filename;
 }
 
-const std::string &database_file::filepath() const {
+const std::string &database_file_impl::filepath() const {
   return m_filepath;
 }
 
-bool database_file::contains_table(const std::string &table_name) {
+bool database_file_impl::contains_table(const std::string &table_name, std::string &error) {
   sqlite3 *db = (sqlite3 *)m_db;
-  std::string sSqlCheckVersionTable =
-    "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='" + table_name + "';";
-  std::string error;
-  int cnt = select_sum_or_count(sSqlCheckVersionTable.c_str(), error);
+  long long cnt = 0;
+  if (!select_sum_or_count(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name = ?", {table_name}, cnt, error
+      )) {
+    error = "Could not say whether the table " + table_name + " is there: " + error;
+    return false;
+  }
   return cnt == 1;
 }
 
-bool database_file::open(std::string &error) {
+bool database_file_impl::open(std::string &error) {
+  error.clear();
+  if (!m_last_error.empty()) {
+    // the constructor could not do something: it is said here, and not by a strange failure further on
+    error = m_last_error;
+    return false;
+  }
   m_db = nullptr;
   // TODO if could not open but has backup try open backup
-  sqlite3 *db = (sqlite3 *)m_db;
-  int nRet = sqlite3_open_v2(m_filepath.c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL);
+  // sqlite3 *db = (sqlite3 *)m_db;
+  sqlite3 *db = nullptr;
+  int nRet =
+    sqlite3_open_v2(m_filepath.c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, NULL);
   if (nRet != SQLITE_OK) {
-    error = "Failed to open database: " + std::to_string(nRet);
+    error = "Failed to open database " + m_filepath + ": " +
+            (db != nullptr ? sqlite3_errmsg(db) : "code " + std::to_string(nRet));
+    sqlite3_close_v2(db); // even a handle that failed has to be closed
     m_db = nullptr;
     return false;
   }
   m_db = db;
 
-  if (!create_table_db_version(error)) {
+  sqlite3_busy_timeout(db, 5000);
+
+  // Everything the opening changes goes in one transaction: when an update fails, the
+  // file stays as it was - also a file of another program (it would get db_version otherwise)
+  if (!this->begin_transaction(error)) {
+    close();
+    return false;
+  }
+
+  bool bReady = create_table_db_version(error) && install_updates(error);
+  if (bReady) {
+    bReady = this->commit(error);
+  }
+
+  if (!bReady) {
+    std::string error_of_rollback;
+    this->rollback(error_of_rollback);
     close();
     return false;
   }
@@ -324,27 +526,53 @@ bool database_file::open(std::string &error) {
     return false;
   }
 
-  if (!install_updates(error)) {
-    close();
-    return false;
-  }
-
   sea5kg::sqlite3_wrapper::global::add_opened_database_file(m_filepath, this);
   return true;
 }
 
-bool database_file::is_opened() const {
+bool database_file_impl::is_opened() const {
   return m_db != nullptr;
 }
 
-void database_file::close() {
+void database_file_impl::close() {
   if (is_opened()) {
-    sqlite3_close((sqlite3 *)m_db);
+    sqlite3_close_v2((sqlite3 *)m_db);
     m_db = nullptr;
   }
+  sea5kg::sqlite3_wrapper::global::remove_opened_database_file(m_filepath);
 }
 
-bool database_file::execute_query(const std::string &sql, std::string &error) {
+bool database_file_impl::begin_transaction(std::string &error) {
+  error.clear();
+  if (is_in_transaction()) {
+    error = "The transaction is open already";
+    return false;
+  }
+  return this->execute_query("BEGIN IMMEDIATE;", {}, error);
+}
+
+bool database_file_impl::commit(std::string &error) {
+  error.clear();
+  if (!is_in_transaction()) {
+    error = "There is no transaction to commit";
+    return false;
+  }
+  return this->execute_query("COMMIT;", {}, error);
+}
+
+bool database_file_impl::rollback(std::string &error) {
+  error.clear();
+  if (!is_in_transaction()) {
+    return true; // there is nothing to undo
+  }
+  return this->execute_query("ROLLBACK;", {}, error);
+}
+
+bool database_file_impl::is_in_transaction() const {
+  return is_opened() && sqlite3_get_autocommit((sqlite3 *)m_db) == 0;
+}
+
+bool database_file_impl::execute_queries(const std::string &sql, std::string &error) {
   if (!is_opened()) {
     error = "Database not opened";
     return false;
@@ -354,59 +582,103 @@ bool database_file::execute_query(const std::string &sql, std::string &error) {
   }
   char *errMsg = 0;
   sqlite3 *db = (sqlite3 *)m_db;
+  bool wasInTransaction = sqlite3_get_autocommit(db) == 0;
   int ret = sqlite3_exec(db, sql.c_str(), 0, 0, &errMsg);
   if (ret != SQLITE_OK) {
-    error = "Problem with execute sql=query: '" + std::string(errMsg) + "'. Incoming SQL: " + sql;
+    error = "Problem with execute sql=query: '" + std::string(errMsg != nullptr ? errMsg : sqlite3_errmsg(db)) +
+            "'. Incoming SQL: " + sql_for_error(sql);
     sqlite3_free(errMsg);
+    if (!wasInTransaction && sqlite3_get_autocommit(db) == 0) {
+      // the query opened a transaction by its own "BEGIN" and did not get to its "COMMIT":
+      // it is undone here, otherwise it would stay open and lock the base for the others
+      sqlite3_exec(db, "ROLLBACK;", 0, 0, 0);
+    }
     return false;
   }
   return true;
 }
 
-int database_file::select_sum_or_count(const std::string &sql, std::string &error) {
+bool database_file_impl::execute_queries_in_transaction(const std::string &sql, std::string &error) {
+  if (!this->begin_transaction(error)) {
+    return false;
+  }
+  if (!this->execute_queries(sql, error)) {
+    std::string error_of_rollback;
+    this->rollback(error_of_rollback); // the reason of the script is kept, not of the rollback
+    return false;
+  }
+  return this->commit(error);
+}
+
+bool database_file_impl::execute_query(
+  const std::string &sql, const std::vector<query_param> &params, std::string &error
+) {
   if (!is_opened()) {
     error = "Database not opened";
-    return -1;
+    return false;
+  }
+  if (!copy_database_to_backup(error)) {
+    return false;
   }
   sqlite3 *db = (sqlite3 *)m_db;
   sqlite3_stmt *stmt = nullptr;
-  int ret = sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, NULL);
-  // prepare the statement
-  if (ret != SQLITE_OK) {
-    error = "Failed to prepare select count: '" + std::string(sqlite3_errmsg(db)) + "'. SQL: '" + sql + "'";
-    return -1;
+  if (!prepare_with_params(db, sql, params, &stmt, error)) {
+    return false;
   }
-  // step to 1st row of data
-  ret = sqlite3_step(stmt);
-  if (ret != SQLITE_ROW) { // see documentation, this can return more values as success
-    error = "Failed to step for select count or sum: '" + std::string(sqlite3_errmsg(db)) + "'. SQL: '" + sql + "'";
-    return -1;
+  int ret = sqlite3_step(stmt);
+  bool ok = ret == SQLITE_DONE; // a row would be a SELECT: select_rows is for it
+  if (!ok) {
+    error = ret == SQLITE_ROW ? "The query with parameters returns rows: select_rows is for such a query. SQL: '" +
+                                  sql_for_error(sql) + "'"
+                              : "Problem with execute the query with parameters: '" + std::string(sqlite3_errmsg(db)) +
+                                  "'. SQL: '" + sql_for_error(sql) + "'";
   }
-  int nRet = sqlite3_column_int(stmt, 0);
-  if (stmt != nullptr)
-    sqlite3_finalize(stmt);
-  return nRet;
+  sqlite3_finalize(stmt);
+  return ok;
 }
 
-std::shared_ptr<rows_iterator> database_file::select_rows(const std::string &sql, std::string &error) {
+bool database_file_impl::select_sum_or_count(
+  const std::string &sql, const std::vector<query_param> &params, long long &value, std::string &error
+) {
+  value = 0;
+  error.clear();
   if (!is_opened()) {
-    // error = "Database not opened";
+    error = "Database not opened";
+    return false;
+  }
+  sqlite3 *db = (sqlite3 *)m_db;
+  sqlite3_stmt *stmt = nullptr;
+  if (!prepare_with_params(db, sql, params, &stmt, error)) {
+    return false;
+  }
+  if (sqlite3_step(stmt) != SQLITE_ROW) {
+    error = "Failed to step for select count or sum: '" + std::string(sqlite3_errmsg(db)) + "'. SQL: '" +
+            sql_for_error(sql) + "'";
+    sqlite3_finalize(stmt);
+    return false;
+  }
+  value = sqlite3_column_int64(stmt, 0);
+  sqlite3_finalize(stmt);
+  return true;
+}
+
+std::shared_ptr<rows_iterator>
+database_file_impl::select_rows(const std::string &sql, const std::vector<query_param> &params, std::string &error) {
+  if (!is_opened()) {
+    error = "Database not opened";
     return nullptr;
   }
   sqlite3 *db = (sqlite3 *)m_db;
   sqlite3_stmt *stmt = nullptr;
-  int res = sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, NULL);
-  // prepare the statement
-  if (res != SQLITE_OK) {
-    error = "Failed to prepare select rows: '" + std::string(sqlite3_errmsg(db)) + "'. SQL: " + sql;
+  if (!prepare_with_params(db, sql, params, &stmt, error)) {
     return nullptr;
   }
   auto ret = std::make_shared<impl_rows_iterator>();
-  ret->set_stmt(stmt);
+  ret->set_stmt(stmt); // the iterator finalizes the statement in its destructor
   return ret;
 }
 
-bool database_file::install_updates(std::string &error) {
+bool database_file_impl::install_updates(std::string &error) {
   if (!is_opened()) {
     error = "Database not opened";
     return false;
@@ -417,11 +689,10 @@ bool database_file::install_updates(std::string &error) {
   std::vector<database_update_info> installedUpdates;
   {
     sqlite3_stmt *pQuery = nullptr;
-    const std::string sSqlCurrentVersion =
-      "SELECT version_from, version_to, description FROM db_version ORDER BY rowid";
-    int ret = sqlite3_prepare_v2(db, sSqlCurrentVersion.c_str(), -1, &pQuery, NULL);
+    const std::string sql = "SELECT version_from, version_to, description FROM db_version ORDER BY rowid";
+    int ret = sqlite3_prepare_v2(db, sql.c_str(), -1, &pQuery, NULL);
     if (ret != SQLITE_OK) {
-      error = "Failed to prepare: " + std::string(sqlite3_errmsg(db)) + "\n SQL-query: " + sSqlCurrentVersion;
+      error = "Failed to prepare: " + std::string(sqlite3_errmsg(db)) + "\n SQL-query: " + sql_for_error(sql);
       return false;
     }
     ret = sqlite3_step(pQuery);
@@ -458,12 +729,26 @@ bool database_file::install_updates(std::string &error) {
         if (sVersionFrom == installedVersionsTo[iv]) {
           auto it = std::find(installedVersionsTo.begin(), installedVersionsTo.end(), sVersionTo);
           if (it == installedVersionsTo.end()) {
-            if (!upd->apply_update(this, error)) {
-              error +=
-                " (Could not install update " + upd->info().version_from() + " -> " + upd->info().version_to() + ")";
+            std::string sSavepoint = "update_"; // the name: letters and digits only
+            for (char c : sVersionTo) {
+              if (std::isalnum(static_cast<unsigned char>(c)) != 0) {
+                sSavepoint += c;
+              }
+            }
+            if (!this->execute_query("SAVEPOINT " + sSavepoint + ";", {}, error)) {
+              error += " (Could not start the transaction for the update " + sVersionFrom + " -> " + sVersionTo + ")";
               return false;
             }
-            if (!insert_db_version(upd->info(), error)) {
+            bool installed = upd->apply_update(this, error) && insert_db_version(upd->info(), error);
+            if (installed) {
+              installed = this->execute_query("RELEASE " + sSavepoint + ";", {}, error);
+            }
+            if (!installed) {
+              std::string error_of_rollback;
+              // the update is undone as a whole
+              this->execute_query("ROLLBACK TO " + sSavepoint + ";", {}, error_of_rollback);
+              this->execute_query("RELEASE " + sSavepoint + ";", {}, error_of_rollback);
+              error += " (Could not install update " + sVersionFrom + " -> " + sVersionTo + ")";
               return false;
             }
             installedNewUpdates.push_back(sVersionTo);
@@ -482,26 +767,21 @@ bool database_file::install_updates(std::string &error) {
   return true;
 }
 
-bool database_file::insert_db_version(const database_update_info &info, std::string &error) {
+bool database_file_impl::insert_db_version(const database_update_info &info, std::string &error) {
   if (!is_opened()) {
     error = "Database not opened";
     return false;
   }
-  // TODO escaping
-  long nCurrentTime =
+  long long nCurrentTime =
     std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-  std::string sql = "INSERT INTO "
-                    "db_version(version_from, version_to, description, dt) "
-                    "VALUES(\"" +
-                    info.version_from() + "\", \"" + info.version_to() + "\", \"" + info.description() + "\", " +
-                    std::to_string(nCurrentTime) + ")";
-  if (!this->execute_query(sql, error)) {
-    return false;
-  }
-  return true;
+  return this->execute_query(
+    "INSERT INTO db_version (version_from, version_to, description, dt) VALUES (?, ?, ?, ?)",
+    {info.version_from(), info.version_to(), info.description(), nCurrentTime},
+    error
+  );
 }
 
-bool database_file::copy_database_to_backup(std::string &error) {
+bool database_file_impl::copy_database_to_backup(std::string &error) {
   if (m_backup_freq_in_seconds <= 0) {
     return true;
   }
@@ -518,7 +798,7 @@ bool database_file::copy_database_to_backup(std::string &error) {
   int nMaxBackupsFiles = 9;
   std::string sFilebackup = m_basename_backup_filepath + "." + std::to_string(nMaxBackupsFiles);
   if (__file_exists(sFilebackup)) {
-    if (!std::filesystem::remove(sFilebackup)) {
+    if (!std::filesystem::remove(std::filesystem::u8path(sFilebackup))) {
       error = "Could not remove file " + sFilebackup;
       return false;
     }
@@ -527,7 +807,11 @@ bool database_file::copy_database_to_backup(std::string &error) {
     std::string sFilebackupFrom = m_basename_backup_filepath + "." + std::to_string(i);
     std::string sFilebackupTo = m_basename_backup_filepath + "." + std::to_string(i + 1);
     if (__file_exists(sFilebackupFrom)) {
-      if (std::rename(sFilebackupFrom.c_str(), sFilebackupTo.c_str())) {
+      std::error_code ecOfRename;
+      std::filesystem::rename(
+        std::filesystem::u8path(sFilebackupFrom), std::filesystem::u8path(sFilebackupTo), ecOfRename
+      );
+      if (ecOfRename) {
         error = "Could not rename from " + sFilebackupFrom + " to " + sFilebackupTo;
         return false;
       }
@@ -541,20 +825,29 @@ bool database_file::copy_database_to_backup(std::string &error) {
   return true;
 }
 
-bool database_file::has_error(std::string &error) {
+bool database_file_impl::has_error(std::string &error) {
   if (m_last_error != "") {
-    m_last_error = error;
+    error = m_last_error;
     return true;
   }
   return false;
 }
 
-bool database_file::create_table_db_version(std::string &error) {
+void database_file_impl::find_updates() {
+  if (g_database_updates_fabric != nullptr && g_database_updates_fabric->count(m_db_name)) {
+    std::vector<std::shared_ptr<database_update_fabric_base>> fabs = g_database_updates_fabric->at(m_db_name);
+    for (auto it : fabs) {
+      m_db_updates.push_back(it->create_update());
+    }
+  }
+}
+
+bool database_file_impl::create_table_db_version(std::string &error) {
   if (!is_opened()) {
     error = "Database not opened";
     return false;
   }
-  if (!contains_table("db_version")) {
+  if (!contains_table("db_version", error)) {
     // create db_version
     sqlite3 *db = (sqlite3 *)m_db;
     const std::string sql = "CREATE TABLE IF NOT EXISTS db_version ( "
@@ -572,6 +865,43 @@ bool database_file::create_table_db_version(std::string &error) {
     }
   }
   return true;
+}
+
+// ---------------------------------------------------------------------
+// static database_file
+
+std::shared_ptr<database_file> database_file::create(
+  const std::string &db_name, const std::string &db_dir, const std::string &filename, long backup_freq
+) {
+  return std::make_shared<database_file_impl>(db_name, db_dir, filename, backup_freq);
+}
+
+
+std::shared_ptr<database_file>
+database_file::create_by_path(const std::string &db_name, const std::string &filepath, long backup_freq) {
+  std::filesystem::path p = std::filesystem::u8path(filepath);
+  return std::make_shared<database_file_impl>(
+    db_name, p.parent_path().u8string(), p.filename().u8string(), backup_freq
+  );
+}
+
+std::shared_ptr<database_file> database_file::create_in_temp_dir(const std::string &db_name, long backup_freq) {
+  std::error_code ec;
+  std::filesystem::path dir = std::filesystem::temp_directory_path(ec);
+  long long nNow =
+    std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+  std::filesystem::path p = (ec ? std::filesystem::path(".") : dir) / (db_name + "_" + std::to_string(nNow) + ".db");
+  return std::make_shared<database_file_impl>(
+    db_name, p.parent_path().u8string(), p.filename().u8string(), backup_freq
+  );
+}
+
+std::shared_ptr<database_file> database_file::create_in_memory(const std::string &db_name) {
+  return std::make_shared<database_file_impl>(db_name, true, false);
+}
+
+std::shared_ptr<database_file> database_file::create_temporary(const std::string &db_name) {
+  return std::make_shared<database_file_impl>(db_name, false, true);
 }
 
 } // namespace sqlite3_wrapper

@@ -41,6 +41,32 @@ namespace sea5kg {
 
 namespace sqlite3_wrapper {
 
+enum class query_param_type {
+  QPT_NULL,
+  QPT_NUMBER,
+  QPT_TEXT,
+};
+
+class query_param {
+public:
+  query_param(std::nullptr_t);
+  query_param(long long value);
+  query_param(int value);
+  query_param(const std::string &value);
+  query_param(const char *value);
+
+  bool is_null() const;
+  bool is_number() const;
+  bool is_text() const;
+  long long number() const;
+  const std::string &text() const;
+
+private:
+  query_param_type m_type;
+  long long m_number = 0;
+  std::string m_text;
+};
+
 class database_update_info {
 public:
   database_update_info(const std::string &version_from, const std::string &version_to, const std::string &description);
@@ -76,6 +102,7 @@ class global {
 public:
   static void registry_database_update_fabric(const std::string &db_name, std::shared_ptr<database_update_fabric_base>);
   static void add_opened_database_file(const std::string &name, database_file *db);
+  static void remove_opened_database_file(const std::string &name);
   static bool init_driver_sqlite3(int &ret);
   static void shutdown_driver_sqlite3();
 };
@@ -90,8 +117,6 @@ public:
   );
   const database_update_info &info();
   const std::string &db_name() const;
-  void set_weight(int weight);
-  int weight();
   virtual bool apply_update(database_file *db, std::string &error) = 0;
 
 protected:
@@ -100,7 +125,6 @@ protected:
 private:
   database_update_info m_update_info;
   std::string m_db_name;
-  int m_weight;
 };
 
 #define CLASS_DATABASE_UPDATE_BEGIN(class_name, ver_from, ver_to, description) \
@@ -129,45 +153,49 @@ private:
 
 class rows_iterator {
 public:
+  virtual ~rows_iterator() = default;
   virtual bool next() = 0;
+  virtual bool is_null(int column_idx) = 0;
   virtual std::string as_string(int column_idx) = 0;
   virtual long as_long(int column_idx) = 0;
+  virtual long long as_int64(int column_idx) = 0; // long is 32 bits on windows
+  virtual double as_double(int column_idx) = 0;
+  virtual int column_count() = 0; // how many columns the select gives
 };
 
 class database_file {
 public:
-  database_file(
+  static std::shared_ptr<database_file> create(
     const std::string &db_name, const std::string &db_dir = "./", const std::string &filename = "", long backup_freq = 0
   );
-  ~database_file();
-  const std::string &filename() const;
-  const std::string &filepath() const;
-  bool open(std::string &error);
-  bool is_opened() const;
-  void close();
-  bool contains_table(const std::string &table_name);
-  bool execute_query(const std::string &sql, std::string &error);
-  int select_sum_or_count(const std::string &sql, std::string &error);
-  std::shared_ptr<rows_iterator> select_rows(const std::string &sql, std::string &error);
-  bool copy_database_to_backup(std::string &error);
-  bool has_error(std::string &error);
+  static std::shared_ptr<database_file>
+  create_by_path(const std::string &db_name, const std::string &filepath, long backup_freq = 0);
+  static std::shared_ptr<database_file> create_in_temp_dir(const std::string &db_name, long backup_freq = 0);
+  static std::shared_ptr<database_file> create_in_memory(const std::string &db_name);
+  static std::shared_ptr<database_file> create_temporary(const std::string &db_name);
 
-private:
-  bool create_table_db_version(std::string &error);
-  bool install_updates(std::string &error);
-  bool insert_db_version(const database_update_info &info, std::string &error);
-
-  std::mutex m_mutex;
-  void *m_db; // hidden type 'sqlite3 *'
-  std::string m_db_name;
-  std::string m_filename;
-  std::string m_initial_version;
-  std::string m_filepath;
-  std::string m_basename_backup_filepath;
-  std::string m_last_error;
-  long m_last_backup_time;
-  long m_backup_freq_in_seconds;
-  std::vector<std::shared_ptr<database_update>> m_db_updates;
+  virtual bool is_in_memory() const = 0;
+  virtual bool is_temporary() const = 0;
+  virtual const std::string &filename() const = 0;
+  virtual const std::string &filepath() const = 0;
+  virtual bool open(std::string &error) = 0;
+  virtual bool is_opened() const = 0;
+  virtual void close() = 0;
+  virtual bool begin_transaction(std::string &error) = 0; // BEGIN IMMEDIATE
+  virtual bool commit(std::string &error) = 0;
+  virtual bool rollback(std::string &error) = 0; // return true, if transaction not exists
+  virtual bool is_in_transaction() const = 0;
+  virtual bool contains_table(const std::string &table_name, std::string &error) = 0;
+  virtual bool execute_queries(const std::string &sql, std::string &error) = 0;
+  virtual bool execute_queries_in_transaction(const std::string &sql, std::string &error) = 0;
+  virtual bool execute_query(const std::string &sql, const std::vector<query_param> &params, std::string &error) = 0;
+  virtual bool select_sum_or_count(
+    const std::string &sql, const std::vector<query_param> &params, long long &value, std::string &error
+  ) = 0;
+  virtual std::shared_ptr<rows_iterator>
+  select_rows(const std::string &sql, const std::vector<query_param> &params, std::string &error) = 0;
+  virtual bool copy_database_to_backup(std::string &error) = 0;
+  virtual bool has_error(std::string &error) = 0;
 };
 
 } // namespace sqlite3_wrapper

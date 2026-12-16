@@ -9,8 +9,10 @@
 # Needs wine (wine64), the built ./bo and the tests (./build_simple.sh makes both; to unpack
 # the archive: unzip or python3). Run it from anywhere:
 #   tests/wine_check.sh
-# The wine prefix (about 1 GB) and the logs live in $BO_WINE_CHECK_DIR (default:
-# /tmp/bo-wine-check); the prefix is kept between the runs, BO_WINE_CHECK_FRESH=1 recreates it.
+# The wine prefix (about 1.2 GB) and the logs live in $BO_WINE_CHECK_DIR (default:
+# /tmp/bo-wine-check). The prefix is made anew for every run and is removed when the script
+# ends: where /tmp is tmpfs it would keep 1.2 GB of the RAM between the runs otherwise.
+# BO_WINE_CHECK_KEEP=1 keeps it, to look into it.
 # The exit code is 0 when everything expected passes. Under wine the windows server runs the
 # commands through cmd.exe with CRLF line ends: the checks of the suites that compare the
 # output of a remote command with a posix shell are known to fail there and are ignored.
@@ -29,7 +31,10 @@ fi
 
 WORK="${BO_WINE_CHECK_DIR:-${TMPDIR:-/tmp}/bo-wine-check}"
 # the prefix of the previous run is removed first: its space counts as free below
-[ -z "${BO_WINE_CHECK_FRESH:-}" ] && rm -rf "$WORK/prefix"
+rm -rf "$WORK/prefix"
+# ... and this one goes when the script ends, however it ends (the wineserver of it is
+# stopped first: it writes the registry files of the prefix on its way out)
+trap 'wineserver -k > /dev/null 2>&1; sleep 2; [ -z "${BO_WINE_CHECK_KEEP:-}" ] && rm -rf "$WORK/prefix"' EXIT
 # the wine prefix takes about 1.2 GB: without the space wine breaks in random ways
 # (a wineserver that "can't map error: Disk quota exceeded"), so it is checked first
 FREE_KB=$(df -Pk "$(dirname "$WORK")" 2> /dev/null | awk 'NR==2 {print $4}')

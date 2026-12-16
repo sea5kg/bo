@@ -1,5 +1,5 @@
 name: "sea5kg-sqlite3-wrapper"
-version: v0.1.1
+version: v0.2.0
 cmake_minimum_required: "3.0"
 cmake_cxx_standard: "17"
 description: "C++ Class-helper for build SQL queries"
@@ -20,9 +20,9 @@ distribution:
   - source-file: "src/sea5kg/sqlite3_wrapper/sea5kg_sqlite3_wrapper.h"
     target-file: "sea5kg_sqlite3_wrapper.h"
     type: "source-code"
-    sha1: "f4722e53092ca0076e30aa377e5ef2ff4f7b17e1"
+    sha1: "cf664f5a1914e95277570a1e0ab24de1ba02f9fd"
   - source-file: "src/sea5kg/sqlite3_wrapper/sea5kg_sqlite3_wrapper.cpp"
     target-file: "sea5kg_sqlite3_wrapper.cpp"
     type: "source-code"
-    sha1: "b5b9dbb36ba094c8f91dcf3e2f36bea45a669d68"
+    sha1: "3c07b75aa16e1ea6d2ea41fee2c7fd74c449a974"
 
