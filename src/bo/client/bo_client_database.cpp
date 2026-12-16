@@ -241,4 +241,15 @@ std::shared_ptr<client_database> client_database::create(
     return std::make_shared<client_database_impl>(db);
 }
 
+std::shared_ptr<client_database> client_database::create_by_path(const std::string &filepath, std::string &error) {
+    error.clear();
+    std::shared_ptr<sea5kg::sqlite3_wrapper::database_file> db =
+        sea5kg::sqlite3_wrapper::database_file::create_by_path(CLIENT_DATABASE_NAME, filepath);
+    if (!db->open(error)) {
+        error = "Could not open the base " + db->filepath() + ": " + shortError(error);
+        return nullptr;
+    }
+    return std::make_shared<client_database_impl>(db);
+}
+
 } // namespace bo

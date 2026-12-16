@@ -23,9 +23,10 @@
   the target directory of a client has to be one of them or inside one of them (by the real
   path: `..` and symbolic links do not lead out of them). Without the key any directory is
   allowed; a client outside the list exits with code 13
-- `bo_client_database`: the base of the client on sea5kg-sqlite3-wrapper (the cache of the
-  files is not moved to it yet): the files are written, read, replaced in one transaction and
-  removed; `required_sync` is a number in the base. The changes of the tables are the updates
+- `bo_client_database`: the base of the client on sea5kg-sqlite3-wrapper (v0.2.0) — the cache
+  of the client (`BoFilesCache`) works through it now, its own sql is gone: the files are
+  written, read, replaced in one transaction and removed; `required_sync` is a number in the
+  base. The changes of the tables are the updates
   of the wrapper: v001 makes the table, v002 turns `required_sync` into a number and refuses
   a base of another program. The base is created through `database_file::create`, the values
   go through the parameters of the wrapper (`query_param`), `set_file_infos` — through the
@@ -58,10 +59,10 @@
 - New command of the client: `bo ignore [ls]|add|rm <pattern>` — the patterns of what
   `bo sync` does not touch (`ignore` of the directory in `config.yml`, the syntax of
   `.gitignore`); `bo diff` and `bo sync back` follow them too
-- The cache of the client is an SQLite base too — `<BO_HOME>/<md5>.sqlite` (the helpers of
-  SQLite are shared with the server, `src/bo/utils/bo_sqlite`). A YAML cache of an earlier
-  version is not read, and a base of another format under that name is put aside as `.old`:
-  the first `bo sync` sends the whole project once
+- The cache of the client is an SQLite base too — `<BO_HOME>/<md5>.sqlite`, through
+  `bo_client_database` (sea5kg-sqlite3-wrapper). A YAML cache of an earlier version is not
+  read, and a base of another format under that name is put aside as `.old`: the first
+  `bo sync` sends the whole project once
 
 ## [v0.2.0] - (2026 Dec 06)
 

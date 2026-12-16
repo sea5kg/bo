@@ -44,32 +44,12 @@
 #include <iostream>
 #include <set>
 
-#include "bo/utils/bo_sqlite.h"
 #include "bo/utils/bo_utils.h"
 #include "bo/utils/bo_yaml.h"
-#include "sqlite3.h"
 
 namespace bo {
 
 namespace {
-
-constexpr const char *CREATE_TABLE_SQL =
-    "CREATE TABLE IF NOT EXISTS files ("
-    "path TEXT PRIMARY KEY, "
-    "required_sync TEXT NOT NULL, "
-    "md5 TEXT NOT NULL, "
-    "size INTEGER NOT NULL, "
-    "last_modify_sec INTEGER NOT NULL, "
-    "last_modify_ns INTEGER NOT NULL, "
-    "version INTEGER NOT NULL, "
-    "mode INTEGER NOT NULL DEFAULT -1);";
-
-constexpr const char *SELECT_FILE_SQL =
-    "SELECT path, required_sync, md5, size, last_modify_sec, last_modify_ns, version, mode FROM files";
-
-constexpr const char *INSERT_FILE_SQL =
-    "INSERT OR REPLACE INTO files (path, required_sync, md5, size, last_modify_sec, last_modify_ns, version, mode) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
 
 // "seconds.nanoseconds": all 9 digits of the fraction, so that the value survives the round
 // trip through the snapshot without a loss (a double is not precise enough for it)
@@ -79,36 +59,40 @@ std::string formatLastModify(long long seconds, long long nanoseconds) {
   return std::string(buf);
 }
 
-bool bindFile(SqliteStatement &statement, const std::string &path, const FileInfo &info) {
-  return statement.bindText(1, path) && statement.bindText(2, info.required_sync) &&
-         statement.bindText(3, info.md5) && statement.bindNumber(4, info.size) &&
-         statement.bindNumber(5, info.lastModifySec) && statement.bindNumber(6, info.lastModifyNs) &&
-         statement.bindNumber(7, info.version) && statement.bindNumber(8, info.mode);
+// The entry of the cache as the base keeps it ('required_sync' is a number there)
+file_info toBase(const std::string &path, const FileInfo &file) {
+    file_info info;
+    info.path = path;
+    info.required_sync = file.required_sync == "UPDATE" ? required_sync_state::update
+                      : file.required_sync == "DELETE" ? required_sync_state::remove
+                                                       : required_sync_state::none;
+    info.md5 = file.md5;
+    info.size = static_cast<uint64_t>(file.size);
+    info.last_modify_sec = static_cast<uint64_t>(file.lastModifySec);
+    info.last_modify_ns = static_cast<uint64_t>(file.lastModifyNs);
+    info.version = file.version;
+    info.mode = file.mode;
+    return info;
 }
 
-// Has the table of the files the columns of this version of bo? A base without the table is
-// fine: the table is made. A base of another format may be under the name of the cache (the
-// python version kept its own there) — then the error says so
-bool baseIsCompatible(sqlite3 *db, const std::string &cachePath, std::string &error) {
-  SqliteStatement table(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'files'");
-  if (table.prepared() && sqlite3_step(table.get()) == SQLITE_ROW) {
-    SqliteStatement statement(db, (std::string(SELECT_FILE_SQL) + " LIMIT 1").c_str());
-    if (!statement.prepared()) {
-      error = "The cache " + cachePath + " is a base of another format: its table 'files' has not the columns "
-              "of this version of bo";
-      return false;
-    }
-  }
-  return true;
+// the row of the base as the entry of the cache
+FileInfo fromBase(const file_info &info) {
+    FileInfo file;
+    file.required_sync = info.required_sync == required_sync_state::update ? "UPDATE"
+                         : info.required_sync == required_sync_state::remove ? "DELETE"
+                                                                           : "NONE";
+    file.md5 = info.md5;
+    file.size = static_cast<long long>(info.size);
+    file.lastModifySec = static_cast<long long>(info.last_modify_sec);
+    file.lastModifyNs = static_cast<long long>(info.last_modify_ns);
+    file.version = info.version;
+    file.mode = info.mode;
+    return file;
 }
 
 } // namespace
 
 BoFilesCache::BoFilesCache(const std::string &cachePath) : m_cachePath(cachePath) {
-}
-
-BoFilesCache::~BoFilesCache() {
-  closeCache();
 }
 
 // ---------------------------------------------------------------------
@@ -117,44 +101,21 @@ BoFilesCache::~BoFilesCache() {
 bool BoFilesCache::load(std::string &error) {
   m_files.clear();
   error.clear();
-  if (m_db == nullptr && !openSqlite(m_cachePath, m_db, error)) {
+  if (m_db == nullptr) {
+    // The base is made when there is none and its tables are brought up to date by the
+    // wrapper. A file that is not a base, or a base of another program, is refused
+    m_db = client_database::create_by_path(m_cachePath, error);
+    if (m_db == nullptr) {
+      return false;
+    }
+  }
+  std::vector<file_info> rows;
+  if (!m_db->get_file_infos(rows, error)) {
+    error = "The cache " + m_cachePath + " can not be read: " + error;
     return false;
   }
-  if (!baseIsCompatible(m_db, m_cachePath, error)) {
-    closeCache();
-    return false;
-  }
-  char *sqliteError = nullptr;
-  if (sqlite3_exec(m_db, CREATE_TABLE_SQL, nullptr, nullptr, &sqliteError) != SQLITE_OK) {
-    error = "The cache " + m_cachePath + " is not a base or is broken: " +
-            (sqliteError != nullptr ? sqliteError : sqlite3_errmsg(m_db));
-    sqlite3_free(sqliteError);
-    closeCache();
-    return false;
-  }
-  SqliteStatement statement(m_db, SELECT_FILE_SQL);
-  if (!statement.prepared()) {
-    error = "The cache " + m_cachePath + " can not be read: " + statement.errorText();
-    closeCache();
-    return false;
-  }
-  int result = 0;
-  while ((result = sqlite3_step(statement.get())) == SQLITE_ROW) {
-    FileInfo file;
-    file.required_sync = sqliteColumnText(statement.get(), 1);
-    file.md5 = sqliteColumnText(statement.get(), 2);
-    file.size = sqlite3_column_int64(statement.get(), 3);
-    file.lastModifySec = sqlite3_column_int64(statement.get(), 4);
-    file.lastModifyNs = sqlite3_column_int64(statement.get(), 5);
-    file.version = static_cast<int>(sqlite3_column_int64(statement.get(), 6));
-    file.mode = static_cast<int>(sqlite3_column_int64(statement.get(), 7));
-    m_files[sqliteColumnText(statement.get(), 0)] = file;
-  }
-  if (result != SQLITE_DONE) {
-    error = "The cache " + m_cachePath + " is broken: " + sqlite3_errmsg(m_db);
-    m_files.clear(); // a part of the cache is not a cache
-    closeCache();
-    return false;
+  for (const file_info &info : rows) {
+    m_files[info.path] = fromBase(info);
   }
   return true;
 }
@@ -166,42 +127,22 @@ void BoFilesCache::load() {
   }
 }
 
-void BoFilesCache::closeCache() {
-  if (m_db != nullptr) {
-    sqlite3_close_v2(m_db);
-    m_db = nullptr;
-  }
-}
-
 bool BoFilesCache::save(std::string &error) {
+  error.clear();
   if (m_db == nullptr) {
     error = "The cache is not opened";
     return false;
   }
-  // everything in one transaction: a half of the cache is not written
-  SqliteTransaction transaction(m_db);
-  if (!transaction.started()) {
-    error = std::string("Could not start writing the cache: ") + sqlite3_errmsg(m_db);
-    return false;
-  }
-  SqliteStatement clear(m_db, "DELETE FROM files");
-  SqliteStatement insert(m_db, INSERT_FILE_SQL);
-  if (!clear.prepared() || !insert.prepared()) {
-    error = std::string("Could not prepare the writing of the cache: ") + sqlite3_errmsg(m_db);
-    return false; // the transaction is undone by its destructor
-  }
-  if (!clear.run(error)) {
-    return false;
-  }
+  // everything in one transaction of the wrapper: a half of the cache is not written
+  std::vector<file_info> rows;
+  rows.reserve(m_files.size());
   for (const auto &item : m_files) {
-    if (!bindFile(insert, item.first, item.second) || !insert.run(error)) {
-      error = "Could not write the file " + item.first + " into the cache: " + error;
-      return false;
-    }
-    insert.reset();
-    error.clear();
+    rows.push_back(toBase(item.first, item.second));
   }
-  transaction.commit();
+  if (!m_db->set_file_infos(rows, error)) {
+    error = "Could not save the cache " + m_cachePath + ": " + error;
+    return false;
+  }
   return true;
 }
 
@@ -213,9 +154,8 @@ void BoFilesCache::writeRow(const std::string &file) {
   if (m_db == nullptr || it == m_files.end()) {
     return;
   }
-  SqliteStatement statement(m_db, INSERT_FILE_SQL);
   std::string error;
-  if (!bindFile(statement, file, it->second) || !statement.run(error)) {
+  if (!m_db->add_file_info(toBase(file, it->second), error)) {
     fatal(601, "Could not write the file " + file + " into the cache " + m_cachePath + ": " + error);
   }
 }
@@ -224,9 +164,8 @@ void BoFilesCache::deleteRow(const std::string &file) {
   if (m_db == nullptr) {
     return;
   }
-  SqliteStatement statement(m_db, "DELETE FROM files WHERE path = ?");
   std::string error;
-  if (!statement.bindText(1, file) || !statement.run(error)) {
+  if (!m_db->remove_file_info(file, error)) {
     fatal(601, "Could not remove the file " + file + " from the cache " + m_cachePath + ": " + error);
   }
 }
