@@ -65,8 +65,12 @@ it is loaded at run time and only for TLS (see Security).
 ```sh
 $ ./build_simple.sh                 # configures (tmp/release), builds ./bo and runs the tests;
                                     # with the cross compiler installed it also builds bo.exe
-                                    # and packs bo-win-<version>.zip (see Windows below)
+                                    # and packs bo-win-<version>.zip (see Windows below); with
+                                    # zig installed it also packs bo-mac-<arch>-<version>.zip
+                                    # (see macOS below)
 $ ./pm.py build --win               # only the windows part: bo.exe and bo-win-<version>.zip
+$ ./pm.py build --mac               # only the macos part: the cross build with zig (on a mac
+                                    # the native one) and bo-mac-<arch>-<version>.zip
 $ sudo ln -s "$(pwd)/bo" /usr/local/bin/bo
 ```
 
@@ -138,6 +142,63 @@ The tests are not registered by CMake for a cross build (the binary can not be r
 run them yourself, see [docs/TESTS.md](docs/TESTS.md).
 
 The build was verified with MinGW-w64 GCC 13 and run under Wine 10, see `docs/PROBLEM.md`.
+
+### macOS (not verified yet)
+
+`bo` for macOS is built with Zig: `zig c++` is clang with the headers of macOS, its own
+libc++ and the linker for Mach-O, so the SDK of Apple is not needed and the build goes from
+linux. This part is written without a mac at hand: the archives are made, but whether `bo`
+starts and works on a real mac has not been checked yet.
+
+What to install for the cross build — Zig from [ziglang.org/download](https://ziglang.org/download/)
+(verified with 0.17.1):
+
+```sh
+$ sudo tar -xJf zig-x86_64-linux-<version>.tar.xz -C /opt
+$ sudo mv /opt/zig-x86_64-linux-<version> /opt/zig
+$ sudo ln -s /opt/zig/zig /usr/local/bin/zig     # zig is in the PATH
+```
+
+The build:
+
+```sh
+$ ./build_simple.sh             # the usual one; with zig installed the macos archives are
+                                # made as well
+$ ./pm.py build --mac           # only the macos part: the cross build into tmp/mac-<arch> and
+                                # bo-mac-arm64-<version>.zip, bo-mac-x86_64-<version>.zip
+```
+
+On a mac `./pm.py build --mac` builds natively by CMake (into `tmp/macos`) and packs one
+archive, for the processor of that mac. On another system it needs zig: without it the step
+is skipped with a hint. The binaries are for macOS 11 and newer. The first build takes a few
+minutes longer: zig compiles its libc++ for the target (the cache is `~/.cache/zig`).
+
+The TLS libraries are always in the archives, as in the windows one: ready-made OpenSSL 3
+from the packages of conda-forge — a fixed version, checked by sha256, downloaded once and
+kept in `tmp/mac-libs/`. `bo` loads them at run time from its directory. The package is packed
+with zstd: python 3.14 or newer unpacks it itself, otherwise the module `zstandard` or the
+program `zstd` is needed. When the libraries can not be had, the archives are not made.
+
+```text
+bo-mac-arm64-v0.2.1.zip         Apple silicon; bo-mac-x86_64-v0.2.1.zip is for Intel
+  bo                       the program (not signed: macOS may ask before the first start)
+  libssl.3.dylib           OpenSSL, needed for TLS only: keep them next to bo
+  libcrypto.3.dylib
+  README.txt, LICENSE.txt, LICENSE-openssl.txt
+```
+
+What is not verified or not done yet:
+
+* The archives have never been run on a real mac: whether `bo` starts and works there is not
+  checked (the code has its branches for macOS, `__APPLE__`)
+* TLS: the libraries of the archives are relocatable (`@rpath`), but that macOS loads them
+  next to `bo` has not been seen on a real mac. Without them `bo` looks for the libraries of
+  the system, and the OpenSSL of Homebrew is not in the paths of the loader
+  (`/opt/homebrew/opt/openssl@3/lib`, or `/usr/local/opt/openssl@3/lib` on a mac with an
+  Intel processor)
+* Remote commands: the server starts them through `sh -c` on linux only
+  (`buildLaunchCommand` in `src/bo/bo_server.cpp`) — on macOS a command would go without a
+  shell, so `|`, `>` and `&&` do not work in it yet
 
 ## Tests
 

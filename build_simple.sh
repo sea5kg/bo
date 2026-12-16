@@ -36,8 +36,10 @@
 #
 ##################################################################################
 
-# configure (tmp/release), build, ctest, then the windows cross build (optional:
-# './pm.py build --win' makes bo.exe, the TLS libraries for it and bo-win-<version>.zip)
+# configure (tmp/release), build, ctest, then the optional builds for other systems: the
+# windows cross build ('./pm.py build --win' makes bo.exe, the TLS libraries for it and
+# bo-win-<version>.zip) and the macos build, on a mac only ('./pm.py build --mac' makes
+# bo-mac-<version>.zip)
 
 check_ret() {
     if [ $1 -ne 0 ]; then
@@ -58,7 +60,7 @@ if [ ! -d tmp ]; then
 	mkdir -p tmp
 fi
 
-cmake -H. -B./tmp/release -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B./tmp/release -DCMAKE_BUILD_TYPE=Release
 check_ret $? "configure"
 
 cmake --build ./tmp/release --config Release
@@ -79,4 +81,13 @@ fi
 WIN_RET=$?
 if [ $WIN_RET -ne 0 ]; then
     check_ret $WIN_RET "windows build (bo.exe, bo-win-<version>.zip)"
+fi
+
+# ---- macos build (on a mac only): bo-mac-<version>.zip ----
+# './pm.py build --mac' builds bo by CMake into tmp/macos and packs bo-mac-<version>.zip.
+# On another system the step is skipped with a hint: it needs the SDK of macOS
+./pm.py build --mac
+MAC_RET=$?
+if [ $MAC_RET -ne 0 ]; then
+    check_ret $MAC_RET "macos build (bo-mac-<version>.zip)"
 fi

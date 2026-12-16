@@ -177,6 +177,7 @@ cython_debug/
 /bo.pdb
 /.wsjcpp
 /bo-win-*.zip
+/bo-mac-*.zip
 
 # the cache of the files of the server: made by bo server in its config directory
 bo-server-cache-files.sqlite
