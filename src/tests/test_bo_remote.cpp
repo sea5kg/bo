@@ -732,8 +732,9 @@ void testIgnoreCommand(
   result = runBo({"sync", "build"}, workdir);
   check(result.exitCode == 0 && contains(result.output, "'build' is ignored"), "... the same for an ignored directory");
   result = runBo({"ignore", "rm", "build/"}, workdir);
+  // the patterns are quoted in the file: the workdir itself may have 'build/' in its path
   check(result.exitCode == 0 && contains(result.output, "Removed 'build/'") && readFile(configFile, content) &&
-                !contains(content, "build/") && contains(content, "my dir/"),
+            !contains(content, "\"build/\"") && contains(content, "\"my dir/\""),
         "'bo ignore rm <pattern>' removes the pattern, the other settings stay");
   result = runBo({"ignore", "rm", "nothing"}, workdir);
   check(result.exitCode == 3 && contains(result.output, "There is no pattern"),
