@@ -82,23 +82,24 @@ $ sudo apt-get install g++-mingw-w64-x86-64
 
 This one package brings the compiler (`x86_64-w64-mingw32-g++` and its `-posix` variant),
 binutils, the headers and the runtime of mingw-w64, and the import library of winsock
-(`ws2_32`) that `bo` links with. Nothing else is needed: OpenSSL is not linked, and for the
-direct build CMake is not needed either. Other distributions ship the same toolchain under
+(`ws2_32`) that `bo` links with. Nothing else is needed: OpenSSL is not linked, and CMake is
+not needed for the windows build either. Other distributions ship the same toolchain under
 the name mingw-w64.
 
-Build:
+The build is `./pm.py build --win` (`./build_simple.sh` calls it too; the commands are in
+`libpm/command_build.py`): the compiler gets the same sources as CMakeLists.txt, with
+`-static` and the manifest of `bo.exe` as a resource. Then the TLS libraries are downloaded
+(a fixed version of ready-made OpenSSL 3 for windows, checked by sha256) and everything is
+packed into `bo-win-<version>.zip` in the root of the repository. Without the cross compiler
+the build is skipped with a hint:
 
-```sh
-$ (cd src && x86_64-w64-mingw32-windres -i bo-win.rc -O coff -o ../bo-manifest.res)
-$ x86_64-w64-mingw32-gcc -O2 -c src/third_party/sqlite3/src/sqlite3.c -o sqlite3.o
-$ x86_64-w64-mingw32-g++ -std=c++17 -O2 -static -pthread -I src -I src/include \
-    -I src/third_party/sqlite3/src src/main.cpp src/bo/utils/*.cpp src/bo/client/*.cpp src/bo/server/*.cpp \
-    src/bo/*.cpp \
-    src/third_party/md5/md5.cpp bo-manifest.res sqlite3.o -o bo.exe -lws2_32
+```text
+bo-win-v0.2.1.zip
+  bo.exe                   needs only the system DLLs of windows
+  libssl-3-x64.dll         OpenSSL, needed for TLS only: keep them next to bo.exe
+  libcrypto-3-x64.dll
+  README.txt, LICENSE.txt, LICENSE-openssl.txt
 ```
-
-`windres` is run from `src/`: the resource script names the manifest without a directory,
-and older versions of `windres` look it up in the current directory only.
 
 `-static` makes `bo.exe` depend on the system DLLs only (otherwise it needs the
 MinGW runtime DLLs next to it).
@@ -115,19 +116,6 @@ Cyrillic names is synced as is, and `%USERPROFILE%` with non-ASCII letters is fi
 `BO_HOME`. The output of `bo` is UTF-8 too: `bo` switches the console to UTF-8. One thing is
 left as Windows makes it: the output of remote commands (a build run by `cmd.exe`) comes in
 the code page of the console of that machine, see `docs/PROBLEM.md`.
-
-`./pm.py build --win` does this build (`./build_simple.sh` calls it), then downloads
-the TLS libraries (a fixed version of ready-made OpenSSL 3 for windows, checked by sha256)
-and packs everything into `bo-win-<version>.zip` in the root of the repository. Without the
-cross compiler the build is skipped with a hint:
-
-```text
-bo-win-v0.2.1.zip
-  bo.exe                   needs only the system DLLs of windows
-  libssl-3-x64.dll         OpenSSL, needed for TLS only: keep them next to bo.exe
-  libcrypto-3-x64.dll
-  README.txt, LICENSE.txt, LICENSE-openssl.txt
-```
 
 The TLS libraries are always in the archive: they are downloaded once and kept in
 `tmp/win-libs/`. When they can not be downloaded (no network) or their sha256 is not the

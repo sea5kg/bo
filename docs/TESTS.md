@@ -14,7 +14,8 @@ test_bo_remote     remote commands, error handling and the CLI, 'bo diff', 'bo r
                    is not one — the question about a new one), the patterns of 'bo ignore',
                    the names of the files in the output of 'bo sync', 'bo remote run -b',
                    the list of the processes started in the background, 'bo remote ps', the
-                   patterns of the client on the server: 167 checks
+                   patterns of the client on the server, the base of the client on the wrapper
+                   of sea5kg: 180 checks
 test_bo_tls        TLS, the keys of the machines, the fingerprint pinning and the trust question:
                    58 checks
 test_bo_server     the settings of the server (bo-server.yml, 'bo server init', --config-dir), the

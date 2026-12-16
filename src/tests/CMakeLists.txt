@@ -41,6 +41,8 @@ set(BO_TEST_CACHE_SOURCES
 )
 add_executable(test_bo_remote test_bo_remote.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES} ${BO_TEST_CACHE_SOURCES}
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/client/bo_client_files_cache.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/client/bo_client_database.cpp" # on the wrapper of sea5kg
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../src.wsjcpp/sea5kg_sqlite3_wrapper/sea5kg_sqlite3_wrapper.cpp"
 )
 add_executable(test_bo_tls test_bo_tls.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
 # the test of the settings uses the configuration of the server itself and its cache of the

@@ -14,6 +14,7 @@ Guidance for AI coding agents working in this repository.
 - The maintainer pushes commits from another checkout while you work, so expect the
   remote to be ahead and re-check files before editing them.
 - Keep `docs/PROBLEM.md` in sync: remove an item once it is fixed.
+- Database: Not change already committed updates create a new one `CLASS_DATABASE_UPDATE_BEGIN`, `CLASS_DATABASE_UPDATE_NEXT`, `CLASS_DATABASE_UPDATE_END`
 
 ## Language
 
