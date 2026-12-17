@@ -652,6 +652,10 @@ In a subdirectory of the project `bo diff` and `bo remote ls` work for that dire
 - **Evgenii Sopov (sea5kg)** — author, maintainer — [github.com/sea5kg](https://github.com/sea5kg)
 - **zai (AI assistant, GLM)** — pair programming: binary protocol implementation, client code generator, smoke tests
 
+### Special Thanks
+
+- **https://github.com/kondorbrn**
+
 ### Third-party
 
 - [SQLITE](https://www.sqlite.org/download.html) (v3.53.1) - SQLite is in the Public Domain
