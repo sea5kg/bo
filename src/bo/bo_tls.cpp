@@ -275,6 +275,15 @@ bool loadOnce(std::string &error) {
         // not next to the executable: try the system ones
         crypto = openLibrary(names->crypto);
         ssl = crypto != nullptr ? openLibrary(names->ssl) : nullptr;
+#ifdef __APPLE__
+        // the OpenSSL of Homebrew is not in the paths of the loader
+        static const char *brewDirs[] = {"/opt/homebrew/opt/openssl@3/lib", "/usr/local/opt/openssl@3/lib"};
+        for (size_t i = 0; (crypto == nullptr || ssl == nullptr) && i < 2; i++) {
+          std::string dir = brewDirs[i];
+          crypto = openLibrary(dir + "/" + names->crypto);
+          ssl = crypto != nullptr ? openLibrary(dir + "/" + names->ssl) : nullptr;
+        }
+#endif
       }
     }
     if (crypto == nullptr || ssl == nullptr) {
