@@ -20,10 +20,11 @@ test_bo_tls        TLS, the keys of the machines, the fingerprint pinning and th
                    58 checks
 test_bo_server     the settings of the server (bo-server.yml, 'bo server init', --config-dir), the
                    clients directories and the keys of the server (server.key, server-key-private),
-                   the cache of the files (the base of the server: the scan, the refresh, a base of
-                   an earlier version), 'allowed-dirs', the stop on SIGTERM, 'bo win-service'
-                   the rights of the clients (rights: remote-run, remote-ps), 'bo win-service'
-                   without the service manager: 169 checks
+                   the cache of the files (the scan, the refresh, a base of an earlier version), the
+                   base of the server on the wrapper of sea5kg (bo_server_database: the files, the
+                   disk in one transaction, the patterns, a base of another program), 'allowed-dirs',
+                   the stop on SIGTERM, the rights of the clients (rights: remote-run, remote-ps),
+                   'bo win-service' without the service manager: 185 checks
 ```
 
 ## Running

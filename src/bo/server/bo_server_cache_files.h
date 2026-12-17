@@ -41,7 +41,7 @@
 #include <string>
 #include <vector>
 
-struct sqlite3;
+#include "bo_server_database.h"
 
 namespace bo {
 
@@ -60,6 +60,9 @@ struct CachedFile {
 // by which machine. A target directory is kept exactly as the clients give it (TARGET_DIR).
 // The synchronizations fill it in (updated / deleted) and refresh() brings it in line with
 // the disk: the files made on the server itself are read into it too.
+// The base is reached through bo_server_database (the tables, the updates and the
+// transactions are the business of sea5kg-sqlite3-wrapper); the disk is the business of this
+// class.
 // The connections are served in their own threads: every method may be called from any
 // thread, the database is used by one thread at a time
 class BoServerCacheFiles {
@@ -70,7 +73,8 @@ public:
   BoServerCacheFiles &operator=(const BoServerCacheFiles &) = delete;
 
   // Opens the database (it is made with its tables when there is none; a base of an earlier
-  // version gets the columns it lacks). Returns false with the error
+  // version gets the columns it lacks — a base of another program is refused). Returns false
+  // with the error
   bool open(const std::string &dbPath, std::string &error);
 
   // Closes the database; the methods below answer false until it is opened again
@@ -154,8 +158,14 @@ public:
   bool count(int &files, int &targets) const;
 
 private:
+  // Brings the listed files of the disk into the cache (the lock of the cache is held by the
+  // caller). markRead: the target directory is marked as read from the disk at this moment
+  bool applyDisk(
+      const std::string &targetDir, const std::vector<server_disk_file> &files, bool markRead, std::string &error
+  );
+
   mutable std::mutex m_mutex;
-  sqlite3 *m_db = nullptr;
+  std::shared_ptr<server_database> m_db; // nullptr while the cache is closed
   std::string m_path;
 };
 

@@ -49,7 +49,6 @@
 #include "bo/client/bo_client_files_cache.h"
 #include "bo_client_database.h"
 #include "bo/bo_ignore.h"
-#include "bo/utils/bo_sqlite.h"
 #include "bo/server/bo_server_cache_files.h"
 #include "bo/server/bo_server_processes.h"
 #include "sqlite3.h"
@@ -1303,8 +1302,7 @@ void testFilesCache() {
   std::string foreign = pathJoin(dir, "foreign.sqlite");
   {
     sqlite3 *db = nullptr;
-    std::string error;
-    openSqlite(foreign, db, error);
+    sqlite3_open(foreign.c_str(), &db); // by hand, without the wrapper
     char *sqliteError = nullptr;
     sqlite3_exec(db, "CREATE TABLE files (path TEXT, some_other_column TEXT); INSERT INTO files VALUES ('a', 'b');",
                  nullptr, nullptr, &sqliteError);
@@ -1334,8 +1332,7 @@ void testFilesCache() {
 // makes a base by hand, without the wrapper (a base of another version or another program)
 void makeRawBase(const std::string &path, const std::string &sql) {
   sqlite3 *raw = nullptr;
-  std::string error;
-  openSqlite(path, raw, error);
+  sqlite3_open(path.c_str(), &raw);
   char *sqliteError = nullptr;
   sqlite3_exec(raw, sql.c_str(), nullptr, nullptr, &sqliteError);
   sqlite3_free(sqliteError);

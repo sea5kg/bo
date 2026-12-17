@@ -33,16 +33,17 @@ add_executable(test_bo_protocol
 )
 add_executable(test_bo_sync test_bo_sync.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
 # The cache of the files of the server and the cache of the client are SQLite databases: the
-# tests of them look into the base with the classes themselves (the helpers of SQLite are
-# shared by both)
+# tests of them work with the bases through the classes themselves — both are on the wrapper
+# of sea5kg (bo_server_database, bo_client_database)
+set(BO_TEST_WRAPPER "${CMAKE_CURRENT_SOURCE_DIR}/../../src.wsjcpp/sea5kg_sqlite3_wrapper/sea5kg_sqlite3_wrapper.cpp")
 set(BO_TEST_CACHE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/server/bo_server_cache_files.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/utils/bo_sqlite.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/server/bo_server_database.cpp"
+    ${BO_TEST_WRAPPER}
 )
 add_executable(test_bo_remote test_bo_remote.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES} ${BO_TEST_CACHE_SOURCES}
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/client/bo_client_files_cache.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/client/bo_client_database.cpp" # on the wrapper of sea5kg
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../src.wsjcpp/sea5kg_sqlite3_wrapper/sea5kg_sqlite3_wrapper.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/client/bo_client_database.cpp"
 )
 add_executable(test_bo_tls test_bo_tls.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
 # the test of the settings uses the configuration of the server itself and its cache of the
