@@ -3,10 +3,7 @@
 
 ## [v0.2.1]
 
-- Add new client command 'bo remote run'
-- Add new client command 'bo remote ps' - look all or only running via bo (server config).
 - Add new client command 'bo remote kill-process <regexp>' (discuss and server config)
-- Fix 'bo sycn back' only which files not ignored.
 
 ## [v0.2.2]
 
