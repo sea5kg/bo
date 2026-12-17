@@ -5,7 +5,7 @@ The tests of bo are written in C++ (`src/tests/`); after the build the binaries 
 socket, against it:
 
 ```text
-test_bo_protocol   the conformance test of the protocol (docs/PROTOCOL.md): 196 checks
+test_bo_protocol   the conformance test of the protocol (docs/PROTOCOL.md): 200 checks
 test_bo_sync       the end-to-end test of 'bo sync': the file trees have to match
 test_bo_remote     remote commands, error handling and the CLI, 'bo diff', 'bo remote ls', the
                    cache of the files of the server, 'bo sync <file|dir>' with and without
@@ -16,15 +16,17 @@ test_bo_remote     remote commands, error handling and the CLI, 'bo diff', 'bo r
                    the list of the processes started in the background, 'bo remote ps', the
                    patterns of the client on the server, the base of the client on the wrapper
                    of sea5kg: 180 checks
-test_bo_tls        TLS, the keys of the machines, the fingerprint pinning and the trust question:
-                   58 checks
+test_bo_tls        TLS, the keys of the machines, the fingerprint pinning and the trust question,
+                   'tls_impl' of the client: 62 checks
 test_bo_server     the settings of the server (bo-server.yml, 'bo server init', --config-dir), the
                    clients directories and the keys of the server (server.key, server-key-private),
                    the cache of the files (the scan, the refresh, a base of an earlier version), the
                    base of the server on the wrapper of sea5kg (bo_server_database: the files, the
                    disk in one transaction, the patterns, a base of another program), 'allowed-dirs',
                    the stop on SIGTERM, the rights of the clients (rights: remote-run, remote-ps),
-                   'bo win-service' without the service manager: 185 checks
+                   'tls-impl', 'bo remote kill-process' with the right remote-kill (KILL_PROCESS /
+                   KILL_APPLY: the list, the question, exactly one or --all, SIGTERM and -9),
+                   'bo win-service' without the service manager: 224 checks
 ```
 
 ## Running

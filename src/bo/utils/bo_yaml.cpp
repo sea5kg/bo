@@ -718,8 +718,8 @@ private:
     if (!splitKey(text, key, rest, restPos)) {
       return true; // a plain key without a colon yet
     }
-    if (rest.empty() || rest[0] == '"' || rest[0] == '\'') {
-      return false;
+    if (rest.empty() || rest[0] == '"' || rest[0] == '\'' || rest[0] == '#') {
+      return false; // no value, a quoted one, or a comment: the next line is not its continuation
     }
     return true; // a plain value
   }
@@ -751,6 +751,10 @@ private:
           return node;
         }
         key = unquoted;
+      }
+      // a comment right after 'key:': the value is the block that follows, or nothing
+      if (!rest.empty() && rest[0] == '#') {
+        rest.clear();
       }
       YamlValue value;
       if (rest.empty()) {
@@ -784,6 +788,9 @@ private:
       std::string rest = line.text.size() > 1 ? ltrim(line.text.substr(1)) : "";
       i++;
       YamlValue value;
+      if (!rest.empty() && rest[0] == '#') { // a comment instead of the item: there is nothing in it
+        rest.clear();
+      }
       if (rest.empty()) {
         if (i < m_lines.size() && m_lines[i].indent > indent) {
           value = parseNode(i, m_lines[i].indent);
@@ -825,6 +832,9 @@ private:
       }
       value.scalar = content;
       value.quoted = true;
+      return value;
+    }
+    if (text[0] == '#') { // the whole text is a comment: the scalar says nothing
       return value;
     }
     for (size_t k = 1; k < text.size(); k++) {

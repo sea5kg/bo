@@ -91,6 +91,15 @@ public:
   // with their logs) or of the whole system ("all"). lines: ready to print
   bool listProcesses(const std::string &scope, std::vector<std::string> &lines, std::string &error);
 
+  // 'bo remote kill-process': the processes of the server whose command matches the
+  // expression are listed and shown (nothing is stopped yet), then — when confirm says so —
+  // they are stopped; hard: at once. several: every match, otherwise the server wants exactly
+  // one. Returns false with the reason when the server refused; result tells the rest
+  bool killProcesses(
+      const std::string &expression, bool several, bool hard, const ShowProcessLines &show, const ConfirmKill &confirm,
+      KillResult &result, std::string &error
+  );
+
   // 'bo remote run -b': starts the command in the subdir of the target directory in the
   // background and returns at once. output: the file on the server the output goes to (""
   // — the server names one in its directory of logs). pid: the number of the process there,

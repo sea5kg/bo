@@ -37,6 +37,9 @@ Usage:
     'bo remote ls [-l] [-R] [<path>]' - the files of the server (with the sizes, all levels)
     'bo remote ps [-a] [-l]' - the processes started by bo on the server; -l: with their logs;
         -a: every process of the server (the right remote-ps: all is needed for it)
+    'bo remote kill-process [-9] [-y] [--all] <regexp>' - stop the processes of the server whose
+        command matches <regexp> (by the right remote-kill): the list is shown first; exactly one has
+        to match, or every match with --all; -9: at once (SIGKILL); -y: without the question
     'bo server' - start server: the settings are read from bo-server.yml in the current directory
     'bo server --config-dir <dir>' - the directory with bo-server.yml
     'bo server init [--config-dir <dir>]' - create bo-server.yml, the directory clients and the keys
@@ -316,8 +319,8 @@ clients:
   - ./clients
   # - D:/bo/keys/team          # as many directories as you like
 
-# The implementation of the secure connection: openssl — TLS of the library of OpenSSL,
-# loaded at run time (the default); self-crypto — the own crypto of bo (it is being made:
+# The implementation of the secure connection: openssl is TLS of the library of OpenSSL,
+# loaded at run time (the default); self-crypto is the own crypto of bo (it is being made:
 # the server does not start with it yet). The two do not understand each other: a client
 # names the same one in its config (tls_impl).
 # tls-impl: openssl
@@ -330,7 +333,7 @@ clients:
 # server-key-public: D:/bo/keys/server.pub
 
 # The directories the clients may work in: the target directory of a client has to be one
-# of them or inside one of them — only there the files are updated and the remote commands
+# of them or inside one of them: only there the files are updated and the remote commands
 # run. A relative path is relative to the directory of this file. Without 'allowed-dirs' a
 # client may name any directory of this server (the system directories too): better list
 # the directories of your projects. An empty list lets nobody work anywhere.
@@ -339,13 +342,14 @@ clients:
 #   - D:/projects
 
 # What the clients may do besides the synchronization. Without 'rights' everything is
-# allowed to every client. 'default' is for the machines that are not named in 'clients';
+# allowed to every client, except stopping processes: 'bo remote kill-process' needs
+# 'remote-kill' in 'rights'. 'default' is for the machines that are not named in 'clients';
 # a machine there is named by the file of its key (build-bot is build-bot.pub):
 # rights:
 #   default:
 #     remote-run: true     # 'bo remote run' (also with -b)
 #     remote-ps: bo        # none | bo (only what bo started) | all (every process)
-#     remote-kill: none    # none | bo | all — for 'bo remote kill-process', a command to come
+#     remote-kill: none    # none | bo (only what bo started) | all ('bo remote kill-process')
 #   clients:
 #     build-bot:
 #       remote-ps: all
@@ -396,15 +400,16 @@ In a console the server is stopped with Ctrl+C or `kill`: the open connections g
 ### The rights of the clients
 
 Without `rights` in `bo-server.yml` every client may run commands and see every process of
-the server. With it the server refuses what is not allowed: the client shows the reason and
-exits with code 15.
+the server — but no process may be stopped: `bo remote kill-process` works only when `rights`
+allows it. With `rights` the server refuses what is not allowed: the client shows the reason
+and exits with code 15.
 
 ```yaml
 rights:
   default:              # every machine that is not named in clients
     remote-run: true    # 'bo remote run' (also with -b)
     remote-ps: bo       # none | bo (only what bo started) | all (every process of the server)
-    remote-kill: none   # none | bo | all — for 'bo remote kill-process', a command to come
+    remote-kill: none   # none | bo (only what bo started) | all — 'bo remote kill-process'
   clients:
     build-bot:          # the machine whose key lies in clients/build-bot.pub
       remote-ps: all
@@ -573,7 +578,36 @@ not reported: it is in nobody's hands, the log shows what the command printed.
 `exited`), the time, the machine and the command; `-l` adds the log of every one. The list is
 in the memory of the server: a restart empties it, the processes go on. `bo remote ps -a`
 shows every process of the server as the system tells them — the right `remote-ps: all` is
-needed for it. `bo remote kill-process` is not made yet.
+needed for it.
+
+### Stop processes on the server
+
+```sh
+$ bo remote kill-process 'make build'           # what matches is listed, then the question
+$ bo remote kill-process -y 'make build'        # without the question
+$ bo remote kill-process --all -y 'gcc'         # every match, not only one
+$ bo remote kill-process -9 -y 'ping 8.8.8.8'   # at once: SIGKILL instead of SIGTERM
+```
+
+The regular expression is looked for in the command line of the processes, not in their
+numbers. What may be stopped is set by the right `remote-kill` of `bo-server.yml`: `bo` — the
+processes bo started with `bo remote run -b`, together with everything they started; `all` —
+the processes of the whole system, one by one. Without the right the client is refused with
+exit code 15.
+
+Nothing is stopped at once: first the server answers with the list of what matches and the
+client asks `Kill N process(es)? [y/N]` (`-y` answers yes). Exactly one process has to match;
+when several do, the list is shown and nothing is stopped — make the expression more precise
+or name `--all`. The server itself is never stopped. By default the processes are asked to
+end (SIGTERM) and get two seconds; `-9` is the hard stop. On Windows there are no signals
+and no process groups: the process itself is ended at once.
+
+The exit code is 0 when everything is stopped, 1 when nothing matched, the question was
+answered with no, or a process goes on (then `-9` is named), 15 when the server refused and
+3 for a wrong usage.
+
+When the client runs on the server itself, its own command line contains the expression too
+and it gets into the list: anchor it, like `'^sleep 60$'`.
 
 ### See what would be synchronized
 

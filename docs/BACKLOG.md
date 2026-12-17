@@ -1,10 +1,5 @@
 # Backlog
 
-
-## [v0.2.1]
-
-- Add new client command 'bo remote kill-process <regexp>' (discuss and server config)
-
 ## [v0.2.2]
 
 - Linux static build binaries (like for download and run)
@@ -60,6 +55,14 @@ are taken up.
 - Remove OpenSSL when the own crypto (`tls-impl: self-crypto` of the server, `tls_impl` of
   the client) is made and checked: the library loaded at run time, the TLS libraries in the
   windows and macos archives, and `openssl` as the default of the setting
+
+## [v0.4.0]
+
+- Look into `bo remote run` and `bo remote run -b` on windows when the server runs as a
+  service (session 0, without a gui): a program with a window can not be started for the
+  user from there now — find the way, or say for certain that there is none; what the
+  command gets from the account of the service (PATH, network drives) and the code page of
+  its output; `run -b` as a service is not verified on a real windows yet
 
 ## Next Releases
 

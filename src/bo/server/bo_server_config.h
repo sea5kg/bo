@@ -159,7 +159,8 @@ public:
   // ---- the rights
 
   // 'rights': what the clients may do besides the synchronization. Without the key in the
-  // file everything is allowed to every client. 'default' of it is for the machines that are
+  // file everything is allowed to every client — except stopping processes: 'bo remote
+  // kill-process' works only when 'rights' allows it. 'default' of it is for the machines that are
   // not named in 'clients' of it; a machine there is named by the file of its key in the
   // clients directories ('build-bot' is build-bot.pub). Unlike the keys the rights are read
   // once, with the settings
@@ -168,7 +169,8 @@ public:
   }
 
   // The rights of the client whose key lies in the file with this name. A name that is not
-  // in 'rights' (or ""): the rights of 'default'. Without 'rights': everything is allowed
+  // in 'rights' (or ""): the rights of 'default'. Without 'rights': everything is allowed,
+  // but nothing may be stopped
   RemoteRights rightsOf(const std::string &clientName) const;
 
   // What 'rights' says: the rights of 'default' and of the named machines (by the name of

@@ -64,6 +64,11 @@ struct YamlValue {
   bool isSequence() const {
     return type == Sequence;
   }
+  // a scalar that says nothing: 'key:' without a value, null or ~ (not quoted) — what a
+  // mapping that is not written out looks like
+  bool isNull() const {
+    return type == Scalar && !quoted && (scalar.empty() || scalar == "null" || scalar == "~");
+  }
 
   // Type::Map: the element with the key or nullptr
   YamlValue *find(const std::string &key);

@@ -81,6 +81,8 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 | C→S | `RUN_COMMAND_NOWAIT <json>\n` | the command to start in the background: the same array as for `RUN_COMMAND` — section 6 |
 | C→S | `LIST_PROCESSES <scope>\n` | the processes of the server: `bo` (the ones bo started), `bo-long` (with their logs) or `all` (of the whole system); without a value — `bo` — section 6 |
 | C→S | `PROCESS_REQUEST\n` | a request for the next line of the list of the processes |
+| C→S | `KILL_PROCESS <regexp>\n` | the processes whose command line matches the regular expression are listed, nothing is stopped yet; the server wants exactly one match (`KILL_PROCESSES`: every match) — section 6 |
+| C→S | `KILL_APPLY\n` or `KILL_APPLY hard\n` | stop what `KILL_PROCESS` listed in this connection (`hard`: SIGKILL instead of SIGTERM) — section 6 |
 | C→S | `LIST_FILES <path>` | the files and the directories of the directory of `TARGET_DIR`, without md5 — section 7 |
 | C→S | `LIST_FILES_MD5 <path>` | the same with the md5 of every file — section 7 |
 | C→S | `LIST_CACHED_FILES <path>` | the files the server knows in the cache of its files, with their md5 — section 7 |
@@ -102,9 +104,12 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 | S→C | `OUTPUT_FINISHED <code>` | the command has finished with the exit code |
 | S→C | `OUTPUT_FAILED <text>` | the command could not be started |
 | S→C | `ACCEPTED <pid> <path>` | (`RUN_COMMAND_NOWAIT`) the command is started: the number of its process and the file of its output |
-| S→C | `FAILED <reason>` | (`RUN_COMMAND_NOWAIT`) the command could not be started in the background; (`LIST_PROCESSES`) the processes could not be listed |
+| S→C | `FAILED <reason>` | (`RUN_COMMAND_NOWAIT`) the command could not be started in the background; (`LIST_PROCESSES`) the processes could not be listed; (`KILL_PROCESS`) the expression is not a regular expression, nothing matches it, or more than one process does |
 | S→C | `PROCESS <line>` | one line of the list of the processes, ready to print — the answer to `PROCESS_REQUEST` |
 | S→C | `PROCESSES_COMPLETED` | the list of the processes is over |
+| S→C | `ACCEPTED KILL <n>` | (`KILL_PROCESS`) how many processes match; the list follows on `PROCESS_REQUEST` |
+| S→C | `KILL_READY` | the list is over: `KILL_APPLY` may come |
+| S→C | `KILLED <n> <m> <way>` | (`KILL_APPLY`) `n` processes are stopped, `m` go on; `way` is how they were stopped: SIGTERM, SIGKILL or TerminateProcess |
 | S→C | `FAILED <what> by the rights of the server` | the client has not the right for the command (`rights` of the settings) — section 6 |
 | S→C | `\n '<name>' unknown command\n\n` | an unknown command, the connection is closed |
 
@@ -117,6 +122,7 @@ The echo in `ACCEPTED` is informational: the client checks only the first 8 byte
 | `CACHE_SEND` | none |
 | `RUN_COMMAND` | the parsed array in Python notation, cut to 200 characters: `ACCEPTED ['echo hello']` |
 | `LIST_PROCESSES` | the scope, `bo` when it was not given |
+| `KILL_PROCESS`, `KILL_PROCESSES` | `KILL <how many processes match>` |
 | `LIST_FILES`, `LIST_FILES_MD5`, `LIST_CACHED_FILES` | the received value |
 
 The version in the welcome message is informational: the client checks only the beginning
@@ -512,6 +518,43 @@ S->C  PROCESSES_COMPLETED
   closed. After `ACCEPTED` anything but `PROCESS_REQUEST` gets `FAILED` and the connection is
   closed.
 
+### Stopping the processes of the server
+
+`bo remote kill-process <regexp>` lists the processes whose command line matches the regular
+expression (ECMAScript; the number of the process is not looked through) and stops them.
+Implementation: `killProcesses` (`src/bo/client/bo_client_socket_protocol.cpp`) on the
+client, `onKillProcess` and `onKillApply` (`src/bo/bo_server.cpp`) on the server.
+
+```
+C->S  KILL_PROCESS <regexp>\n           KILL_PROCESSES: every match, not only one
+S->C  ACCEPTED KILL <n>                 n: how many processes match
+C->S  PROCESS_REQUEST\n
+S->C  PROCESS <line>                    one per request: the header of the list, a line per
+                                       process, and `        (the server itself is left out)`
+C->S  PROCESS_REQUEST\n
+S->C  KILL_READY                        or FAILED (below)
+C->S  KILL_APPLY\n                      KILL_APPLY hard: SIGKILL instead of SIGTERM
+S->C  KILLED <n> <m> <way>              n are stopped, m go on; way: SIGTERM, SIGKILL or TerminateProcess
+```
+
+- What may be stopped is set by the right `remote-kill`: `bo` — the processes started with
+  `RUN_COMMAND_NOWAIT` that go on, together with everything they started (their group of
+  processes; on windows only the process itself) — a process is told from a new one that gets
+  its number later by its time of start; `all` — the processes of the whole system,
+  one by one, as `LIST_PROCESSES all` lists them (on windows there is only the name of the
+  exe to match).
+- The expression is the rest of the line without the spaces at its ends (the client takes
+  them out before sending too).
+- The server itself is never a candidate.
+- `FAILED <reason>` comes after the list, then the connection is closed: `KILL_PROCESS needs
+  a regular expression`, `KILL_PROCESS is not a regular expression: <why>`, `nothing matches
+  '<regexp>'`, or — for `KILL_PROCESS`, not `KILL_PROCESSES` — `<n> processes match
+  '<regexp>': make the expression more precise, or use --all`.
+- `KILL_APPLY` without a list in this connection: `FAILED KILL_APPLY without KILL_PROCESS
+  before`; with another word than `hard`: `FAILED KILL_APPLY must be empty or 'hard'`. One
+  `KILL_APPLY` goes with one `KILL_PROCESS`.
+- A process that was asked to end gets two seconds; then it is one of those that go on.
+
 ### The rights of the clients
 
 What a client may do besides the synchronization is `rights` in `bo-server.yml` (see README).
@@ -522,11 +565,12 @@ The server knows the client by the name of the file its key lies in.
 | `RUN_COMMAND`, `RUN_COMMAND_NOWAIT` | `remote-run: true` |
 | `LIST_PROCESSES bo`, `LIST_PROCESSES bo-long` | `remote-ps`: `bo` or `all` |
 | `LIST_PROCESSES all` | `remote-ps: all` |
+| `KILL_PROCESS`, `KILL_PROCESSES`, `KILL_APPLY` | `remote-kill`: `bo` or `all` |
 
 Without the right the server answers `FAILED <what> by the rights of the server` and closes
 the connection; the client stops with exit code 15 and shows the reason. Without `rights` in
-the settings everything is allowed to every client. `remote-kill` is read and kept for the
-command `kill-process`, which is not made yet.
+the settings everything is allowed to every client, but nothing may be stopped: `remote-kill`
+has to be set for `bo remote kill-process`.
 
 ## 7. Session of the list of the files
 
@@ -652,8 +696,11 @@ Reaction of the client `bo`:
 - `bo sync back`: the server did not give its list (a path that is not there, a server that
   does not know `LIST_CACHED_FILES`): code 8. A file the server could not send, or what came
   is not what the server named: reported with the reason, code 7.
-- `bo remote run` and `bo remote ps`: the server refused — the client has not the right for
-  it (`rights` of the settings of the server): code 15 with the reason.
+- `bo remote run`, `bo remote ps` and `bo remote kill-process`: the server refused — the
+  client has not the right for it (`rights` of the settings of the server): code 15 with the
+  reason.
+- `bo remote kill-process`: 0 — everything is stopped; 1 — nothing matched, the question was
+  answered with no, or a process goes on; 3 — the usage.
 - `bo remote run` exits with the exit code of the remote command, or with code 1 when the
   command could not be started.
 - `bo remote ls` exits with code 1 when the server refused the list (for example a server

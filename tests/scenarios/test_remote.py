@@ -68,6 +68,43 @@ def test_remote_rights():
         assert "bo server" in s.bo("remote", "ps", "-a").stdout
 
 
+def test_remote_kill_process():
+    # the right remote-kill: only the processes bo started may be stopped
+    with Scenario("remote-kill", rights={"default": {"remote-kill": "bo"}}) as s:
+        s.project.write({"hello.txt": "hello\n"})
+        s.bo("sync")
+        s.bo("remote", "run", "-b", "sleep 60")
+
+        # the list and the question; 'n' — nothing is killed
+        shown = s.bo("remote", "kill-process", "^sleep 60$", input="n\n", ok=False)
+        assert shown.returncode == 1
+        assert "sleep 60" in shown.stdout and "Kill 1 process? [y/N]" in shown.stdout
+        assert "  running  " in s.bo("remote", "ps").stdout
+
+        killed = s.bo("remote", "kill-process", "-y", "^sleep 60$")
+        assert "Killed 1 process" in killed.stdout
+        assert "  exited  " in s.bo("remote", "ps").stdout
+
+    # two processes match: exactly one is wanted — nothing is killed without --all
+    with Scenario("remote-kill-two", rights={"default": {"remote-kill": "bo"}}) as s:
+        s.project.write({"hello.txt": "hello\n"})
+        s.bo("sync")
+        s.bo("remote", "run", "-b", "sleep 61")
+        s.bo("remote", "run", "-b", "sleep 62")
+
+        refused = s.bo("remote", "kill-process", "^sleep 6[12]$", ok=False)
+        assert refused.returncode == 1
+        assert "2 processes match" in refused.stderr and "--all" in refused.stderr
+        assert "Killed" in s.bo("remote", "kill-process", "--all", "-y", "^sleep 6[12]$").stdout
+
+    # without the right (there is no 'rights' at all): refused
+    with Scenario("remote-kill-denied") as s:
+        s.project.write({"hello.txt": "hello\n"})
+        s.bo("sync")
+        denied = s.bo("remote", "kill-process", "-y", "nothing", ok=False)
+        assert denied.returncode == 15
+
+
 def test_diff():
     with Scenario("diff") as s:
         s.project.write({"hello.txt": "hello\n"})

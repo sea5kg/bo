@@ -181,6 +181,9 @@ bool parseRights(
     const YamlValue &section, const std::string &where, const std::string &configPath, RightsFields &fields,
     std::string &error
 ) {
+  if (section.isNull()) {
+    return true; // nothing is said: the values that are not said stay as they are
+  }
   if (!section.isMap()) {
     error = where + " (" + configPath + ") must be the mapping with remote-run, remote-ps and remote-kill";
     return false;
@@ -230,8 +233,8 @@ const char *DEFAULT_SETTINGS_TEXT =
     "clients:\n"
     "  - ./clients\n"
     "\n"
-    "# The implementation of the secure connection: openssl — TLS of the library of OpenSSL,\n"
-    "# loaded at run time (the default); self-crypto — the own crypto of bo (it is being made:\n"
+    "# The implementation of the secure connection: openssl is TLS of the library of OpenSSL,\n"
+    "# loaded at run time (the default); self-crypto is the own crypto of bo (it is being made:\n"
     "# the server does not start with it yet). The two do not understand each other: a client\n"
     "# names the same one in its config (tls_impl).\n"
     "# tls-impl: openssl\n"
@@ -244,7 +247,7 @@ const char *DEFAULT_SETTINGS_TEXT =
     "# server-key-public: D:/bo/keys/server.pub\n"
     "\n"
     "# The directories the clients may work in: the target directory of a client has to be one\n"
-    "# of them or inside one of them — only there the files are updated and the remote commands\n"
+    "# of them or inside one of them: only there the files are updated and the remote commands\n"
     "# run. A relative path is relative to the directory of this file. Without 'allowed-dirs' a\n"
     "# client may name any directory of this server (the system directories too): better list\n"
     "# the directories of your projects. An empty list lets nobody work anywhere.\n"
@@ -253,13 +256,14 @@ const char *DEFAULT_SETTINGS_TEXT =
     "#   - D:/projects\n"
     "\n"
     "# What the clients may do besides the synchronization. Without 'rights' everything is\n"
-    "# allowed to every client. 'default' is for the machines that are not named in 'clients';\n"
+    "# allowed to every client, except stopping processes: 'bo remote kill-process' needs\n"
+    "# 'remote-kill' in 'rights'. 'default' is for the machines that are not named in 'clients';\n"
     "# a machine there is named by the file of its key (build-bot is build-bot.pub):\n"
     "# rights:\n"
     "#   default:\n"
     "#     remote-run: true     # 'bo remote run' (also with -b)\n"
     "#     remote-ps: bo        # none | bo (only what bo started) | all (every process)\n"
-    "#     remote-kill: none    # none | bo | all — for 'bo remote kill-process', a command to come\n"
+    "#     remote-kill: none    # none | bo (only what bo started) | all ('bo remote kill-process')\n"
     "#   clients:\n"
     "#     build-bot:\n"
     "#       remote-ps: all\n";
@@ -364,6 +368,9 @@ bool BoServerConfig::load(std::string &error) {
             return false;
           }
         } else if (section.first == "clients") {
+          if (section.second.isNull()) {
+            continue; // no machine is named
+          }
           if (!section.second.isMap()) {
             error = "'clients' of 'rights' in " + m_configPath + " must be the mapping of the machines";
             return false;
@@ -433,9 +440,11 @@ bool BoServerConfig::isDirAllowed(const std::string &dir) const {
 
 RemoteRights BoServerConfig::rightsOf(const std::string &clientName) const {
   if (!m_rightsListed) {
+    // Without 'rights' everything is allowed — but stopping processes only when it is said
+    // so: no client gets that by accident
     RemoteRights all;
     all.ps = RemoteScope::All;
-    all.kill = RemoteScope::All;
+    all.kill = RemoteScope::None;
     return all;
   }
   auto found = m_clientRights.find(clientName);

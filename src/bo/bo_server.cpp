@@ -50,6 +50,7 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <regex>
 #include <stdexcept>
 #include <thread>
 #include <vector>
@@ -140,6 +141,24 @@ std::string padRight(const std::string &text, size_t width) {
     out += ' ';
   }
   return out;
+}
+
+// the header of the list of the processes bo started, as 'bo remote ps' prints it
+const char *BO_PROCESSES_HEADER = "  PID  STATE    STARTED              CLIENT      COMMAND";
+
+// what KILL_PROCESS listed: a process to stop. startedToken: what processStartTime() said of
+// the process bo started (0: the process is known by its number only — the whole system)
+struct KillTarget {
+  long long pid = 0;
+  long long startedToken = 0;
+  std::string name;
+};
+
+// a process bo started, as 'bo remote ps' prints it
+std::string startedProcessLine(const StartedProcess &item) {
+  std::string client = item.client.empty() ? "-" : item.client.substr(0, 10);
+  return padLeft(std::to_string(item.pid), 5) + "  " + padRight(item.running ? "running" : "exited", 7) + "  " +
+         item.startedAt + "  " + padRight(client, 10) + "  " + item.name;
 }
 
 std::string scopeText(RemoteScope scope) {
@@ -338,6 +357,10 @@ private:
   size_t m_sendBuffer = SEND_BUFFER;
   YamlValue m_cache;
   std::string m_nowaitOutput; // the file the output of RUN_COMMAND_NOWAIT goes to (NOWAIT_OUTPUT)
+  // what KILL_PROCESS listed in this connection — KILL_APPLY stops them; group: together
+  // with everything they started (the processes of bo)
+  std::vector<KillTarget> m_killTargets;
+  bool m_killGroup = false;
 
   void serve() {
     for (;;) {
@@ -377,6 +400,10 @@ private:
         next = onRunCommandNowait(value);
       } else if (name == "LIST_PROCESSES") {
         next = onListProcesses(value);
+      } else if (name == "KILL_PROCESS" || name == "KILL_PROCESSES") {
+        next = onKillProcess(name, value, name == "KILL_PROCESSES");
+      } else if (name == "KILL_APPLY") {
+        next = onKillApply(value);
       } else if (name == "LIST_FILES" || name == "LIST_FILES_MD5") {
         next = onListFiles(value, name == "LIST_FILES_MD5");
       } else if (name == "LIST_CACHED_FILES") {
@@ -1132,6 +1159,7 @@ private:
     process.logPath = logPath;
     process.client = m_clientKey;
     process.startedAt = utcNow("%Y-%m-%d %H:%M:%S");
+    process.startedToken = processStartTime(pid);
     m_security.processes->add(process);
     log("Started in the background in " + cwd + ": '" + name + "' (pid " + std::to_string(pid) + ", the client " +
         m_peer + ", the output: " + logPath + ")");
@@ -1183,17 +1211,179 @@ private:
     return reply("PROCESSES_COMPLETED");
   }
 
+  // 'bo remote kill-process': the processes of the server whose command matches the
+  // expression — what the right 'remote-kill' allows (bo: the processes bo started, with
+  // everything they started; all: the whole system, the processes themselves). Nothing is
+  // stopped here: the list goes to the client and KILL_APPLY stops it. KILL_PROCESSES takes
+  // every match, KILL_PROCESS wants exactly one
+  bool onKillProcess(const std::string &name, const std::string &value, bool several) {
+    RemoteRights rights = m_security.config.rightsOf(m_clientName);
+    if (rights.kill == RemoteScope::None) {
+      return refuse("remote kill-process is not allowed for this client");
+    }
+    if (value.empty()) {
+      return reply("FAILED " + name + " needs a regular expression") && false;
+    }
+    std::string error;
+    if (!killCandidates(name, value, rights.kill == RemoteScope::All, several, error)) {
+      return reply("FAILED " + error) && false;
+    }
+    return true;
+  }
+
+  // The processes whose command matches the expression, as 'bo remote ps' shows them — the
+  // server itself is left out always. The list goes to the client, then KILL_READY — or FAILED
+  // when nothing matches, or when more than one does and exactly one is wanted
+  bool killCandidates(
+      const std::string &name, const std::string &expression, bool wholeSystem, bool several, std::string &error
+  ) {
+    m_killTargets.clear();
+    m_killGroup = !wholeSystem;
+    std::regex pattern;
+    try {
+      pattern = std::regex(expression, std::regex::ECMAScript);
+    } catch (const std::regex_error &err) {
+      error = std::string(name) + " is not a regular expression: " + err.what();
+      return false;
+    }
+    // the candidates: the number, the command and the line to show
+    std::string header;
+    std::vector<long long> pids;
+    std::vector<std::string> commands;
+    std::vector<std::string> shown;
+    std::vector<long long> tokens; // of the processes bo started (none for the whole system)
+    if (wholeSystem) {
+      std::vector<std::string> lines;
+      if (!systemProcesses(lines, error)) {
+        return false;
+      }
+      header = lines.empty() ? "" : lines[0];
+      for (const std::string &line : lines) {
+        long long pid = 0;
+        std::string command;
+        if (systemProcessOf(line, pid, command)) {
+          pids.push_back(pid);
+          commands.push_back(command);
+          shown.push_back(line);
+        }
+      }
+    } else {
+      header = BO_PROCESSES_HEADER;
+      for (const StartedProcess &item : m_security.processes->list()) {
+        if (item.running) {
+          pids.push_back(item.pid);
+          commands.push_back(item.name);
+          shown.push_back(startedProcessLine(item));
+          tokens.push_back(item.startedToken);
+        }
+      }
+    }
+    std::vector<std::string> answer;
+    long long own = currentProcessId();
+    bool leftOut = false;
+    for (size_t i = 0; i < pids.size(); i++) {
+      if (!std::regex_search(commands[i], pattern)) {
+        continue;
+      }
+      if (pids[i] == own) {
+        leftOut = true; // the server itself is never stopped from inside a connection
+        continue;
+      }
+      if (m_killTargets.empty()) {
+        answer.push_back(header);
+      }
+      m_killTargets.push_back({pids[i], i < tokens.size() ? tokens[i] : 0, commands[i]});
+      answer.push_back(shown[i]);
+    }
+    if (leftOut) {
+      answer.push_back("        (the server itself is left out)");
+    }
+    if (!reply("ACCEPTED KILL " + std::to_string(m_killTargets.size()))) {
+      return false;
+    }
+    for (const std::string &line : answer) {
+      if (!readProcessRequest() || !m_socket.sendAll("PROCESS " + line)) {
+        return false;
+      }
+    }
+    if (!readProcessRequest()) {
+      return false;
+    }
+    if (m_killTargets.empty()) {
+      return reply("FAILED nothing matches '" + expression + "'" +
+                  (leftOut ? " (the server itself is left out)" : "")) &&
+             false;
+    }
+    if (m_killTargets.size() > 1 && !several) {
+      return reply("FAILED " + std::to_string(m_killTargets.size()) + " processes match '" + expression +
+                   "': make the expression more precise, or use --all") &&
+             false;
+    }
+    log(name + " '" + expression + "' from " + m_peer + ": " + std::to_string(m_killTargets.size()) + " match(es)");
+    return reply("KILL_READY");
+  }
+
+  // KILL_APPLY stops what KILL_PROCESS listed in this connection ('hard': SIGKILL instead of
+  // SIGTERM). The ones that were asked to end get two seconds; those that go on are counted
+  bool onKillApply(const std::string &value) {
+    if (m_killTargets.empty()) {
+      return reply("FAILED KILL_APPLY without KILL_PROCESS before") && false;
+    }
+    bool hard = value == "hard";
+    if (!value.empty() && !hard) {
+      return reply("FAILED KILL_APPLY must be empty or 'hard'") && false;
+    }
+    std::vector<KillTarget> targets;
+    targets.swap(m_killTargets); // one KILL_APPLY for one KILL_PROCESS
+    std::vector<long long> asked; // the ones the stop was sent to: they may need the time
+    for (const KillTarget &target : targets) {
+      // a process bo started is known by its number and its start: when the number belongs to
+      // another process by now, that one is not touched
+      bool theSame = processIsRunning(target.pid) &&
+                     (target.startedToken == 0 || processStartTime(target.pid) == target.startedToken);
+      if (!theSame) {
+        log("Already gone: '" + target.name + "' (pid " + std::to_string(target.pid) + ")");
+        continue;
+      }
+      std::string error;
+      if (!stopProcess(target.pid, hard, m_killGroup, error)) {
+        log("Could not stop '" + target.name + "' (pid " + std::to_string(target.pid) + "): " + error);
+      }
+      asked.push_back(target.pid);
+    }
+    for (int i = 0; i < 10 && !asked.empty(); i++) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+      asked.erase(
+          std::remove_if(asked.begin(), asked.end(), [](long long pid) { return !processIsRunning(pid); }), asked.end()
+      );
+    }
+    m_killGroup = false;
+    for (const KillTarget &target : targets) {
+      bool goesOn = std::find(asked.begin(), asked.end(), target.pid) != asked.end();
+      log(std::string(goesOn ? "Could not stop" : "Stopped") + " '" + target.name + "' (pid " +
+          std::to_string(target.pid) + ", " + (hard ? "the hard stop" : "the request to end") +
+          ") on the request of " + m_peer);
+    }
+    int survived = static_cast<int>(asked.size());
+    log("KILL_APPLY from " + m_peer + ": " + std::to_string(targets.size() - survived) + " stopped, " +
+        std::to_string(survived) + " go on");
+#ifdef _WIN32
+    const char *way = "TerminateProcess"; // windows has no signals: the only stop is the hard one
+#else
+    std::string way = hard ? "SIGKILL" : "SIGTERM";
+#endif
+    return reply("KILLED " + std::to_string(targets.size() - survived) + " " + std::to_string(survived) + " " + way);
+  }
+
   // the processes bo started, as 'bo remote ps' prints them
   bool boProcesses(bool withLog, std::vector<std::string> &lines) {
     std::vector<StartedProcess> processes = m_security.processes->list();
-    lines.push_back("  PID  STATE    STARTED              CLIENT      COMMAND");
+    lines.push_back(BO_PROCESSES_HEADER);
     if (processes.empty()) {
       lines.push_back("        (nothing was started by bo yet)");
     }
     for (const StartedProcess &item : processes) {
-      std::string client = item.client.empty() ? "-" : item.client.substr(0, 10);
-      lines.push_back(padLeft(std::to_string(item.pid), 5) + "  " + padRight(item.running ? "running" : "exited", 7) +
-                      "  " + item.startedAt + "  " + padRight(client, 10) + "  " + item.name);
+      lines.push_back(startedProcessLine(item));
       if (withLog) {
         lines.push_back("        log: " + item.logPath);
       }

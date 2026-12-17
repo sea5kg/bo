@@ -40,6 +40,14 @@ The known defects. An item is removed once it is fixed (see `AGENTS.md`).
   output of a build read as garbage. The output has to be recoded into UTF-8 on the server
   (by the code page of the console), with a check whether it is UTF-8 already.
 - [ ] **The watchdog of a connection thread is verified under Wine only.** Under Wine, in
+- [ ] **`bo remote kill-process` on windows sees less and stops less** (`bo_process.cpp`): with
+  `remote-kill: all` only the name of the exe is there to match, not the arguments of the
+  process; a process is stopped without what it started (there are no process groups on
+  windows) and without a request to end (no signals: `TerminateProcess` at once).
+- [ ] **The client on the server itself gets into the list of `bo remote kill-process`.** The
+  command line of `bo remote kill-process <regexp>` has the expression in it, so it matches
+  itself. The list is shown before anything is stopped; an anchored expression
+  (`'^sleep 60$'`) avoids it.
   about 2 % of the process starts the first created thread (`std::thread` after `accept`)
   never starts running — the client waits for the handshake up to its timeout. The server
   notices it after 5 s and starts the connection again (the client waits 5 s instead of a
