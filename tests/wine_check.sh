@@ -170,7 +170,7 @@ else
     echo "NOTE: bo.exe has no manifest inside (built without windres?)"
 fi
 run_client "$WORK_DIR" "$W/sync1.log" sync
-expect "the first sync (over TLS)" $? "$W/sync1.log" "TLS: OpenSSL"
+expect "the first sync (over TLS)" $? "$W/sync1.log" "TLS \(openssl\): OpenSSL"
 check "the TLS identity is created in a non-ascii BO_HOME" test -f "$HOME_DIR/id.key" -a -f "$HOME_DIR/id.crt"
 check "the files are in the non-ascii directories of the target" test "$(cat "$TARGET_DIR/$SUB_DIR/настройки.txt")" = "привет" -a "$(cat "$TARGET_DIR/Grüße.txt")" = "hello"
 run_client "$WORK_DIR" "$W/sync2.log" sync

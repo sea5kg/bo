@@ -14,6 +14,7 @@ set(BO_TEST_BO_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/utils/bo_yaml.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_socket.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_tls.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_tls_impl.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/utils/bo_process.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_ignore.cpp" # listFilesRecursive needs it
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/server/bo_server_processes.cpp"

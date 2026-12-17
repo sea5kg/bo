@@ -692,6 +692,10 @@ certificate of one of the keys in its `clients` directories. Nothing is sent in 
 not even the
 welcome message. Without the TLS library (`libssl.so.3` on Linux, the OpenSSL 3 DLLs next to
 `bo.exe` on Windows) neither the server nor the client starts.
+The implementation of the protection is chosen by `tls-impl` of the server and `tls_impl` of
+the client: `openssl` (the default — everything said here) or `self-crypto`, the own crypto
+of bo, which is being made (the server does not start with it yet). The two do not understand
+each other: a client and a server have to name the same one.
 
 **Keys of a machine.** Every installation of `bo` has a key pair with a self-signed
 certificate (valid for 10 years) and a public key (PEM `PUBLIC KEY`). The client keeps them
@@ -713,6 +717,7 @@ does not start, `bo server init` creates the default one:
 | `allowed-dirs` | the directories the clients may work in: `TARGET_DIR` has to be one of them or inside one of them — see below |
 | `server-key-private` | the private key of the server (PEM) in a file of your own instead of `server.key` — see below |
 | `server-key-public` | the public key of the server (PEM) — see below; goes only together with `server-key-private` |
+| `tls-impl` | `openssl` (the default) or `self-crypto` — see above |
 
 Any other key is a mistake: the server does not start and names the key.
 The settings of v0.1.x are not supported.

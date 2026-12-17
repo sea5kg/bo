@@ -222,6 +222,14 @@ bool BoConfig::getServer(const std::string &workdir, const std::string &name, Se
   server.target_dir = scalarText(item->find("target_dir"), "");
   server.cache_path = scalarText(item->find("cache_path"), "");
   server.tls_fingerprint = toLower(trim(scalarText(item->find("tls_fingerprint"), "")));
+  const YamlValue *implNode = item->find("tls_impl");
+  if (implNode != nullptr) {
+    std::string reason;
+    if (!parseTlsImpl(trim(scalarText(implNode, "")), server.tls_impl, reason)) {
+      fatal(2, "Problem with reading config, description: 'tls_impl' of the server '" + name + "' in " + m_filePath +
+                   " " + reason);
+    }
+  }
   return true;
 }
 
