@@ -205,12 +205,9 @@ What is not verified or not done yet:
   checked (the code has its branches for macOS, `__APPLE__`)
 * TLS: the libraries of the archives are relocatable (`@rpath`), but that macOS loads them
   next to `bo` has not been seen on a real mac. Without them `bo` looks for the libraries of
-  the system, and the OpenSSL of Homebrew is not in the paths of the loader
-  (`/opt/homebrew/opt/openssl@3/lib`, or `/usr/local/opt/openssl@3/lib` on a mac with an
-  Intel processor)
-* Remote commands: the server starts them through `sh -c` on linux only
-  (`buildLaunchCommand` in `src/bo/bo_server.cpp`) — on macOS a command would go without a
-  shell, so `|`, `>` and `&&` do not work in it yet
+  the system, then in `/opt/homebrew/opt/openssl@3/lib` and `/usr/local/opt/openssl@3/lib`
+  (`brew install openssl@3`)
+* Remote commands: the server starts them through `sh -c` on linux and macOS
 
 ## Tests
 

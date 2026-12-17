@@ -304,7 +304,7 @@ std::vector<std::string> buildLaunchCommand(const std::vector<std::string> &cmds
   for (const std::string &arg : cmds) {
     launch.push_back(arg);
   }
-#elif defined(__linux__)
+#elif defined(__linux__) || defined(__APPLE__)
   launch.push_back("sh");
   launch.push_back("-c");
   launch.push_back(shellCommandLine(cmds));

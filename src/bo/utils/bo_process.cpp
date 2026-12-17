@@ -43,6 +43,10 @@
 #include <cstring>
 
 #ifndef _WIN32
+#ifdef __APPLE__
+#include <sys/types.h>
+#include <sys/sysctl.h>
+#endif
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -431,6 +435,17 @@ long long processStartTime(long long pid) {
     return 0;
   }
   return std::atoll(fields[19].c_str());
+#elif defined(__APPLE__)
+  // sysctl KERN_PROC_PID: kinfo_proc.kp_proc.p_starttime — when the process started (microseconds)
+  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, static_cast<int>(pid)};
+  struct kinfo_proc info;
+  size_t size = sizeof(info);
+  std::memset(&info, 0, sizeof(info));
+  if (::sysctl(mib, 4, &info, &size, nullptr, 0) != 0 || size == 0 || info.kp_proc.p_pid != pid) {
+    return 0;
+  }
+  return static_cast<long long>(info.kp_proc.p_un.__p_starttime.tv_sec) * 1000000LL +
+         static_cast<long long>(info.kp_proc.p_un.__p_starttime.tv_usec);
 #else
   return 0; // there is no way to find it out here: the number alone is trusted
 #endif
