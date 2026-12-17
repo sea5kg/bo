@@ -11,6 +11,7 @@
 ## [v0.2.2]
 
 - Linux static build binaries (like for download and run)
+- Prepare switcher for implement binary protocol (for example: PROTO_BIN and then send binary command and receive binary answer).
 - Add optional bo-config.yml to root of repository (need design of 'bo config init .').
 - Add new command to client 'bo remote diff' (to be done another way)
 - split unit-tests and smoke-tests

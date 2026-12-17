@@ -1,78 +1,25 @@
 # Changelog
 
-## [v0.2.1] - (2026 ?? ??)
+## [v0.2.1] - (2026 Dec 17)
 
-- The settings of v0.1.x are not supported any more (the development is active, nobody
-  upgrades from them): `require_tls` and `clients: <file>` of `bo-server.yml` (one file with
-  all the keys) and `tls` in `config.yml` of the client are not accepted — an unknown key
-  is named and the program stops
-- The rights of a file go to the server with the file: `mode` of a snapshot entry (the
-  permission bits); the server sets them where file modes exist (linux), and a change of the
-  rights alone (`chmod`) sends the file. A client on windows does not send the rights
-- `bo sync back [-f] [<server>] [<file|dir>]`: takes from the server the files that are
-  missing here or differ from those on the server (the results of a build). A file that is
-  not on the server stays; a file changed here and not sent yet is left alone — with `-f`
-  the version of the server wins. The server answers from its cache of the files, which is
-  brought in line with its disk before the answer (the time of modification of every file is
-  kept in the cache now). New commands of the protocol: `LIST_CACHED_FILES`, `GET_FILE`
-- `bo sync <file|dir>` and `bo sync -f <file|dir>`: only the files of the path go to
-  the server (with `-f`: again, also the ones that did not change); without a path —
-  everything, as before. The other changes wait in the cache for the next sync. A path that
-  is not in the project: exit code 14
-- `allowed-dirs` of `bo-server.yml`: the list of the directories the clients may work in —
-  the target directory of a client has to be one of them or inside one of them (by the real
-  path: `..` and symbolic links do not lead out of them). Without the key any directory is
-  allowed; a client outside the list exits with code 13
-- `bo_client_database`: the base of the client on sea5kg-sqlite3-wrapper (v0.2.0) — the cache
-  of the client (`BoFilesCache`) works through it now, its own sql is gone: the files are
-  written, read, replaced in one transaction and removed; `required_sync` is a number in the
-  base. The changes of the tables are the updates
-  of the wrapper: v001 makes the table, v002 turns `required_sync` into a number and refuses
-  a base of another program. The base is created through `database_file::create`, the values
-  go through the parameters of the wrapper (`query_param`), `set_file_infos` — through the
-  transaction of the wrapper
-- The client sends the patterns of `bo ignore` to the server with every synchronization
-  (`IGNORE` of the protocol): the server keeps them with the target directory and does not
-  read what matches them into its cache of the files, nor offers it to `bo sync back`
-- `bo sync back <file|dir>`: the server brings only that path in line with its disk, not the
-  whole target directory
-- New command of the client: `bo remote ps [-a] [-l]` — the processes bo started on the
-  server (with `-l`: their logs), or with `-a` every process of the server. What a client may
-  do is `rights` in `bo-server.yml`: `remote-run`, `remote-ps` (`none` / `bo` / `all`) and
-  `remote-kill` (for the command to come) — in `default` and per machine, named by the file of
-  its key; without `rights` everything is allowed. A refusal: exit code 15. A new command of
-  the protocol: `LIST_PROCESSES`
-- `bo remote run -b <cmd>` (`--background`): the command is started on the server and `bo`
-  returns at once; the output goes to a log on the server (`-o <log>` names it, by default
-  `<config dir>/logs/bo-<date>-<time>-<n>.log`). The server remembers the processes it
-  started — for `bo remote ps` and `kill-process` to come. New commands of the protocol:
-  `RUN_COMMAND_NOWAIT` and `NOWAIT_OUTPUT`
-- The snapshot of the client goes to the server from the memory: the file
-  `<cache>.to_update.yaml` is not made any more (without `cache_path` in `config.yml` it was
-  made inside the project and was synchronized itself)
-- `cache_path` missing from `config.yml`: the cache gets its usual place
-  (`<BO_HOME>/<md5>.sqlite`) and the path is written into the config — without a question.
-  The cache is not a base, or is broken: the user is offered to remove it and make a new one
-  (`y`: everything is sent once; without `y`, or without an answer — a script — error 601)
-- `bo sync` names every file it sends or deletes (`SEND FILE <path>`, `DELETED <path>`),
-  `bo sync back` the files it takes (`GET FILE <path>`) — as in the python version
-- New command of the client: `bo ignore [ls]|add|rm <pattern>` — the patterns of what
-  `bo sync` does not touch (`ignore` of the directory in `config.yml`, the syntax of
-  `.gitignore`); `bo diff` and `bo sync back` follow them too
-- The cache of the client is an SQLite base too — `<BO_HOME>/<md5>.sqlite`, through
-  `bo_client_database` (sea5kg-sqlite3-wrapper). A YAML cache of an earlier version is not
-  read, and a base of another format under that name is put aside as `.old`: the first
-  `bo sync` sends the whole project once
-- The macos build is `./pm.py build --mac` (`libpm/command_build.py`). From linux, or
-  another system, it is the cross build with zig: `zig c++` has the headers of macOS, its own
-  libc++ and the linker for Mach-O, the SDK of Apple is not needed — `bo` for Apple silicon
-  and for Intel (macOS 11 and newer), the archives `bo-mac-arm64-<version>.zip` and
-  `bo-mac-x86_64-<version>.zip`. On a mac the same command builds natively by CMake and packs
-  one archive. The TLS libraries are always in the macos archives, as in the windows one:
-  ready-made OpenSSL 3 from the packages of conda-forge (a fixed version, checked by sha256).
-  Without zig on another system the step is skipped with a hint; `./build_simple.sh` calls it
-  after the windows build. Not verified on a real mac yet: README.md, 'macOS (not verified
-  yet)', says what has to be checked
+### Breaking Changes
+
+- **Legacy config removed:** v0.1.x keys (`require_tls`, `clients: <file>` in `bo-server.yml`, and `tls` in client `config.yml`) now throw an error and stop execution.
+- **SQLite client cache:** Replaced the YAML cache with an SQLite database (`<BO_HOME>/<md5>.sqlite` via `sea5kg-sqlite3-wrapper`). Legacy caches are ignored or backed up as `.old`, triggering a one-time full sync. Broken DBs prompt for recreation (exit code `601` on decline/non-interactive).
+
+### New Features
+
+- **Reverse & partial sync:** Added `bo sync back [-f] [<server>] [<file|dir>]` to pull missing or modified files (e.g., build artifacts) from the server. `bo sync` and `bo sync back` now also accept a specific `<file|dir>` path (exit code `14` if outside project).
+- **Ignore rules:** Added `bo ignore [ls]|add|rm <pattern>` (`.gitignore` syntax). Patterns are synced to the server and respected by `bo diff`, `bo sync`, and `bo sync back`.
+- **Background execution & monitoring:** Added `bo remote run -b <cmd> [-o <log>]` to run commands in the background, and `bo remote ps [-a] [-l]` to list processes and view logs.
+- **Server access controls:** Added `allowed-dirs` (exit code `13` if out of bounds) and granular client `rights` (`remote-run`, `remote-ps`, `remote-kill`; exit code `15` on refusal) to `bo-server.yml`.
+- **macOS builds:** Added `./pm.py build --mac` supporting native builds and Zig cross-compilation (`arm64` and `x86_64` with bundled OpenSSL 3; unverified on real hardware).
+
+### Improvements
+
+- **File permissions:** Unix permission bits (`mode`) are now synced and applied on Linux servers; `chmod`-only changes trigger a file upload (skipped on Windows clients).
+- **Cleaner sync & logging:** Removed temporary `<cache>.to_update.yaml` files (snapshots are sent from memory). `bo sync` and `bo sync back` now log every transferred or deleted file (`SEND FILE`, `DELETED`, `GET FILE`). Missing `cache_path` in `config.yml` is now auto-populated silently.
+- **Server cache on the wrapper:** The cache of the files of the server (`bo-server-cache-files.sqlite`) goes through `server_database` on `sea5kg-sqlite3-wrapper`, like the cache of the client (`bo_client_database`): a base of an earlier version gets the columns it lacks by the updates of the wrapper, a base of another program is refused, and the own helpers of SQLite (`bo_sqlite`) are gone.
 
 ## [v0.2.0] - (2026 Dec 06)
 
