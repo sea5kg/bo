@@ -49,7 +49,9 @@ struct StartedProcess {
   std::string name;      // the command as the client gave it
   std::string directory; // where it runs
   std::string logPath;   // the file its output goes to
-  std::string startedAt; // UTC, "YYYY-MM-DD HH:MM:SS"
+  std::string startedAt;   // UTC, "YYYY-MM-DD HH:MM:SS"
+  long long startedToken = 0; // what processStartTime() said when it was started: tells the
+                              // process from another one that gets its number later
   std::string client;    // the public key of the machine that started it (sha256)
   bool running = false;  // at the moment of the listing
 };

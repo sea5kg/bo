@@ -15,12 +15,18 @@
 - **Server access controls:** Added `allowed-dirs` (exit code `13` if out of bounds) and granular client `rights` (`remote-run`, `remote-ps`, `remote-kill`; exit code `15` on refusal) to `bo-server.yml`.
 - **macOS builds:** Added `./pm.py build --mac` supporting native builds and Zig cross-compilation (`arm64` and `x86_64` with bundled OpenSSL 3; unverified on real hardware).
 - **Choice of the TLS implementation (preparation):** `tls-impl` in `bo-server.yml` and `tls_impl` of a server in the client's `config.yml` select `openssl` (the default — everything as before) or `self-crypto` (the own crypto of bo, to come: the server does not start with it yet, exit code `31`; the client exits with `12`). The two do not understand each other — switch both sides together.
+- **Stop processes remotely:** Added `bo remote kill-process [-9] [-y] [--all] <regexp>` — lists the matching processes first and asks before stopping them (exactly one match unless `--all`; the server itself is never touched). Governed by the right `remote-kill` (`bo` | `all`): not allowed without it, even when `rights` is absent.
 
 ### Improvements
 
 - **File permissions:** Unix permission bits (`mode`) are now synced and applied on Linux servers; `chmod`-only changes trigger a file upload (skipped on Windows clients).
 - **Cleaner sync & logging:** Removed temporary `<cache>.to_update.yaml` files (snapshots are sent from memory). `bo sync` and `bo sync back` now log every transferred or deleted file (`SEND FILE`, `DELETED`, `GET FILE`). Missing `cache_path` in `config.yml` is now auto-populated silently.
 - **Server cache on the wrapper:** The cache of the files of the server (`bo-server-cache-files.sqlite`) goes through `server_database` on `sea5kg-sqlite3-wrapper`, like the cache of the client (`bo_client_database`): a base of an earlier version gets the columns it lacks by the updates of the wrapper, a base of another program is refused, and the own helpers of SQLite (`bo_sqlite`) are gone.
+
+### Bug Fixes
+
+- **`rights` with comments and empty sections:** A comment right after `key:` (as in the example of README.md) and an empty `default:` / `clients:` are read now. Before, the server refused such a file with `'default' of 'rights' ... must be the mapping with remote-run, remote-ps and remote-kill`.
+- **`bo-server.yml` in ASCII only:** the comments of the file `bo server init` makes do not use the dash of Unicode any more.
 
 ## [v0.2.0] - (2026 Dec 06)
 

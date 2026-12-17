@@ -168,6 +168,9 @@ void printHelp() {
                "    'bo remote ls [-l] [-R] [<path>]' - the files of the server (with the sizes, all levels)\n"
                "    'bo remote ps [-a] [-l]' - the processes started by bo on the server; -l: with their logs;\n"
                "        -a: every process of the server (the right remote-ps: all is needed for it)\n"
+               "    'bo remote kill-process [-9] [-y] [--all] <regexp>' - stop the processes of the server whose\n"
+               "        command matches <regexp> (by the right remote-kill): the list is shown first; exactly one has\n"
+               "        to match, or every match with --all; -9: at once (SIGKILL); -y: without the question\n"
                "    'bo server' - start server: the settings are read from bo-server.yml in the current directory\n"
                "    'bo server --config-dir <dir>' - the directory with bo-server.yml\n"
                "    'bo server init [--config-dir <dir>]' - create bo-server.yml, the directory clients and the keys\n"
@@ -1024,6 +1027,71 @@ int main(int argc, char **argv) {
         std::cout << line << "\n";
       }
       return 0;
+    }
+    if (args.getArg(1) == "kill-process") {
+      bool hard = false;
+      bool yes = false;
+      bool several = false;
+      std::string expression;
+      const std::string usage = "Usage: bo remote kill-process [-9|--kill] [-y|--yes] [--all] <regexp>";
+      for (const std::string &arg : args.after(2)) {
+        if (arg == "-9" || arg == "--kill") {
+          hard = true;
+        } else if (arg == "-y" || arg == "--yes") {
+          yes = true;
+        } else if (arg == "--all") {
+          several = true;
+        } else if (expression.empty() && !bo::startsWith(arg, "-")) {
+          // one word: a regexp with spaces goes in quotes. The server takes the line without
+          // the spaces at its ends, so they are taken out here too
+          expression = bo::trim(arg);
+        } else {
+          bo::fatal(3, usage);
+        }
+      }
+      if (expression.empty()) {
+        bo::fatal(3, usage);
+      }
+      bo::KillResult result;
+      std::string error;
+      bo::BoClientSocketHandler client(server, config.homeDir());
+      bool done = client.killProcesses(
+          expression, several, hard,
+          [&expression](const std::vector<std::string> &lines) {
+            std::cout << "The processes of the server that match '" << expression << "':\n";
+            for (const std::string &line : lines) {
+              std::cout << line << "\n";
+            }
+          },
+          [yes](size_t count) {
+            bool answered = false;
+            std::string question =
+                "Kill " + std::to_string(count) + (count == 1 ? " process? [y/N] " : " processes? [y/N] ");
+            return yes || bo::askYesNo(question, answered);
+          },
+          result, error
+      );
+      if (!done) {
+        bo::fatal(1, error);
+      }
+      if (!result.confirmed) {
+        std::cout << "Nothing is killed\n";
+        return 1;
+      }
+      // how they were stopped is what the server says (it depends on its system)
+      std::string how = result.way.empty() ? "the request of the client" : result.way;
+      if (result.survived == 0) {
+        std::cout << "Killed " << result.killed << (result.killed == 1 ? " process" : " processes") << " (" << how
+                  << ")\n";
+        return 0;
+      }
+      std::cout << "Killed " << result.killed << " of " << result.killed + result.survived << " processes; "
+                << result.survived << (result.survived == 1 ? " goes" : " go") << " on (" << how;
+      if (!hard) {
+        std::cout << " does not end " << (result.survived == 1 ? "it" : "them") << ": try -9";
+      }
+      std::cout << ")\n";
+      return 1;
     }
     if (args.getArg(1) == "ls") {
       bool withSizes = false;

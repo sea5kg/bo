@@ -1088,8 +1088,8 @@ void testRights() {
   RemoteRights everything;
   bool noRights = plain.load(error) && !plain.rightsListed();
   everything = plain.rightsOf("anybody");
-  check(noRights && everything.run && everything.ps == RemoteScope::All && everything.kill == RemoteScope::All,
-        "without 'rights' everything is allowed to every client");
+  check(noRights && everything.run && everything.ps == RemoteScope::All && everything.kill == RemoteScope::None,
+        "without 'rights' everything is allowed to every client — but no process may be stopped");
   writeFile(configPath, header + "rights:\n"
                               "  default:\n"
                               "    remote-run: false\n"
@@ -1109,9 +1109,46 @@ void testRights() {
   check(!bot.run && bot.ps == RemoteScope::All && bot.kill == RemoteScope::None,
         "a named client takes from 'default' what is not said for it; the values are read in any letters");
   check(!guest.run && guest.ps == RemoteScope::None && guest.kill == RemoteScope::Bo,
-        "'none' and 'bo' are read; 'remote-kill' is kept for the command to come");
+        "'none' and 'bo' are read for every right, remote-kill included");
   check(config.clientRights().size() == 2 && config.defaultRights().run == false,
         "the rights of 'default' and of the named clients are kept apart");
+
+  // the example of README.md: a comment right after 'key:' and after a value
+  writeFile(configPath, header + "rights:\n"
+                              "  default:              # every machine that is not named in clients\n"
+                              "    remote-run: false   # 'bo remote run' (also with -b)\n"
+                              "    remote-ps: all\n"
+                              "    remote-kill: bo\n"
+                              "  clients:\n"
+                              "    build-bot:          # the machine whose key lies in clients/build-bot.pub\n"
+                              "      remote-ps: none\n"
+                              "    guest:\n"
+                              "      remote-run: false\n"
+                              "      remote-ps: none\n");
+  BoServerConfig commented(dir);
+  bool withComments = commented.load(error) && commented.rightsListed() &&
+                      !commented.defaultRights().run && commented.defaultRights().ps == RemoteScope::All &&
+                      commented.defaultRights().kill == RemoteScope::Bo &&
+                      commented.rightsOf("build-bot").ps == RemoteScope::None &&
+                      commented.rightsOf("build-bot").kill == RemoteScope::Bo &&
+                      commented.rightsOf("guest").ps == RemoteScope::None && commented.clientRights().size() == 2;
+  check(withComments, withGot("a comment after 'key:' and after a value is allowed (the example of README.md)", error));
+
+  // nothing is said: 'default:' and 'clients:' without fields are the values that are not said
+  std::vector<std::string> nothings = {"", " # a comment", " null", " ~"};
+  bool nothing = true;
+  for (const std::string &empty : nothings) {
+    writeFile(configPath, header + "rights:\n  default:" + empty + "\n  clients:\n");
+    BoServerConfig cfg(dir);
+    nothing = cfg.load(error) && cfg.rightsListed();
+    RemoteRights said = cfg.rightsOf("anybody");
+    nothing = nothing && said.run && said.ps == RemoteScope::Bo && said.kill == RemoteScope::None &&
+              cfg.clientRights().empty();
+    if (!nothing) {
+      break;
+    }
+  }
+  check(nothing, withGot("'default:' with nothing in it, a comment, null or ~: the values that are not said", error));
 }
 
 // ---------------------------------------------------------------------
@@ -1272,6 +1309,237 @@ void testGracefulStop() {
 }
 
 // ---------------------------------------------------------------------
+// 'bo remote kill-process': KILL_PROCESS / KILL_APPLY — what the right 'remote-kill' allows
+
+// the list of KILL_PROCESS: every line comes on PROCESS_REQUEST, then KILL_READY or FAILED (end)
+std::vector<std::string> readKillList(RawClient &client, std::string &end) {
+  std::vector<std::string> lines;
+  for (int i = 0; i < 1000; i++) {
+    std::string reply = client.cmd("PROCESS_REQUEST");
+    if (reply == "KILL_READY" || startsWith(reply, "FAILED")) {
+      end = reply;
+      return lines;
+    }
+    lines.push_back(reply);
+  }
+  return lines;
+}
+
+// the number of the process from the output of 'bo remote run -b' (0 when there is none)
+long long startedPid(const RunResult &result) {
+  const std::string marker = "Started on the server: pid ";
+  size_t at = result.output.find(marker);
+  return at == std::string::npos ? 0 : std::atoll(result.output.c_str() + at + marker.size());
+}
+
+// is the process gone during this time (tenths of a second)?
+bool goneIn(long long pid, int tenths) {
+  for (int i = 0; i < tenths && processIsRunning(pid); i++) {
+    sleepSeconds(0.1);
+  }
+  return !processIsRunning(pid);
+}
+
+// does 'bo remote ps' show the process bo started with this number as 'running' or 'exited'?
+// (the number is the one of the system of the server: under wine it is not a number here)
+bool psShows(const std::string &work, long long pid, const std::string &state) {
+  RunResult ps = runBo({"remote", "ps"}, work, "");
+  for (const std::string &line : split(ps.output, '\n')) {
+    size_t first = line.find_first_not_of(' ');
+    std::string text = first == std::string::npos ? "" : line.substr(first);
+    if (startsWith(text, std::to_string(pid) + "  ") && contains(text, "  " + state + "  ")) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool psShowsGone(const std::string &work, long long pid, int tenths) {
+  for (int i = 0; i < tenths && !psShows(work, pid, "exited"); i++) {
+    sleepSeconds(0.1);
+  }
+  return psShows(work, pid, "exited");
+}
+
+void testRemoteKill() {
+  const bool windows = serverIsWindowsBinary();
+  std::string dir = scenarioDir("remote_kill");
+  makeDirs(dir);
+  runBo({"server", "init"}, dir); // the keys of the server
+  std::string clientsDir = pathJoin(dir, "clients");
+  std::string publicKey;
+  std::string error;
+  readFile(testIdentity().pubPath, publicKey);
+  writeFile(pathJoin(clientsDir, "test-machine.pub"), publicKey);
+  std::string home = parentDir(testIdentity().keyPath); // the CLI uses the same identity as the raw clients
+  std::string work = prepareTestDir("test_bo_server/remote_kill/project");
+  std::string target = prepareTestDir("test_bo_server/remote_kill/target");
+  std::string fingerprint;
+  Tls::certificateFingerprint(pathJoin(dir, "server.crt"), fingerprint, error);
+  setEnvVar("BO_HOME", home);
+  writeTestConfig(work, target, home, SERVER_PORT, {{"tls_fingerprint", fingerprint}});
+  std::string configPath = pathJoin(dir, "bo-server.yml");
+  std::string header = "port: " + std::to_string(SERVER_PORT) + "\n";
+  const std::string noRight = "FAILED remote kill-process is not allowed for this client by the rights of the server";
+  {
+    TestServer server; // without 'rights': nothing may be stopped
+    if (!checkStarted(server, dir, "the server without 'rights' starts (nothing may be stopped)")) {
+      return;
+    }
+    RawClient client;
+    client.cmd("TARGET_DIR", "/tmp");
+    checkReply(client.cmd("KILL_PROCESS", "sleep"), noRight,
+               "remote-kill: without 'rights' a client may not stop anything");
+    std::string data;
+    check(client.readAll(data) && data.empty(), "... and the connection is closed");
+    RunResult result = runBo({"remote", "kill-process", "-y", "nothing-such"}, work, "");
+    check(result.exitCode == 15 && contains(result.output, "remote kill-process is not allowed for this client"),
+          "'bo remote kill-process' without the right: exit code 15");
+  }
+
+  // remote-kill: bo — the processes bo started
+  writeFile(configPath, header + "rights:\n  default:\n    remote-kill: bo\n");
+  const std::string listHeader = "  PID  STATE    STARTED              CLIENT      COMMAND";
+  const std::string stopText = windows ? "TerminateProcess" : "SIGTERM"; // what the server answers
+  long long other = 0; // a process the test itself starts (not by bo)
+  {
+    TestServer server;
+    if (!checkStarted(server, dir, "'rights' with remote-kill: bo: the server starts")) {
+      return;
+    }
+    {
+      RawClient client;
+      client.cmd("TARGET_DIR", "/tmp");
+      checkReply(client.cmd("KILL_PROCESS"), "FAILED KILL_PROCESS needs a regular expression",
+                 "KILL_PROCESS without an expression: FAILED");
+      checkClosed(client, "... and the connection is closed");
+    }
+    {
+      RawClient client;
+      client.cmd("TARGET_DIR", "/tmp");
+      std::string reply = client.cmd("KILL_PROCESS", "([");
+      check(startsWith(reply, "FAILED KILL_PROCESS is not a regular expression: "),
+            withGot("KILL_PROCESS with a broken expression: FAILED with the reason", reply));
+      checkClosed(client, "... and the connection is closed");
+    }
+    std::string sleeper = windows ? "ping -n 60 127.0.0.1" : "sleep 60";
+    std::string sleeperRe = windows ? "^ping -n 60 127" : "^sleep 60$";
+    RunResult started = runBo({"remote", "run", "-b", sleeper}, work, "");
+    long long pid = startedPid(started);
+    check(started.exitCode == 0 && pid > 0 && psShows(work, pid, "running"),
+          "a process is started by bo in the background (pid " + std::to_string(pid) + ")");
+    RunResult listed = runBo({"remote", "kill-process", sleeperRe}, work, "n\n");
+    bool shown = listed.exitCode == 1 &&
+                 contains(listed.output, "The processes of the server that match '" + sleeperRe + "':\n") &&
+                 contains(listed.output, listHeader + "\n") && contains(listed.output, "  running  ") &&
+                 contains(listed.output, "  " + sleeper + "\n") && contains(listed.output, "Kill 1 process? [y/N] ") &&
+                 contains(listed.output, "Nothing is killed");
+    check(shown, withGot("'bo remote kill-process <regexp>': the list and the question; 'n' — nothing is killed, "
+                         "exit code 1", listed.output));
+    check(psShows(work, pid, "running"), "... the process goes on");
+    {
+      RawClient client; // the exchange itself
+      client.cmd("TARGET_DIR", "/tmp");
+      checkReply(client.cmd("KILL_PROCESS", sleeperRe), "ACCEPTED KILL 1",
+                 "KILL_PROCESS: ACCEPTED KILL <how many processes match>");
+      std::string end;
+      std::vector<std::string> lines = readKillList(client, end);
+      bool theList = lines.size() == 2 && startsWith(lines[0], "PROCESS " + listHeader) &&
+                     contains(lines[1], "  running  ") && contains(lines[1], sleeper) && end == "KILL_READY";
+      check(theList, "... the list with its header comes on PROCESS_REQUEST, then KILL_READY");
+      checkReply(client.cmd("KILL_APPLY", "at once"), "FAILED KILL_APPLY must be empty or 'hard'",
+                 "KILL_APPLY with another word: FAILED");
+      checkClosed(client, "... and the connection is closed");
+    }
+    RunResult killed = runBo({"remote", "kill-process", "-y", sleeperRe}, work, "");
+    check(killed.exitCode == 0 && contains(killed.output, "Killed 1 process (" + stopText + ")") &&
+              psShowsGone(work, pid, 20),
+          withGot("'bo remote kill-process -y': the process is stopped, exit code 0", killed.output));
+    RunResult again = runBo({"remote", "kill-process", "-y", sleeperRe}, work, "");
+    check(again.exitCode == 1 && contains(again.output, "nothing matches '" + sleeperRe + "'"),
+          withGot("a process that is gone is not a candidate any more: nothing matches, exit code 1", again.output));
+
+    // two matches: exactly one is wanted — the list is shown, nothing is killed
+    std::string one = windows ? "ping -n 61 127.0.0.1" : "sleep 61";
+    std::string two = windows ? "ping -n 62 127.0.0.1" : "sleep 62";
+    std::string pairRe = windows ? "^ping -n 6[12] 127" : "^sleep 6[12]$";
+    long long pid1 = startedPid(runBo({"remote", "run", "-b", one}, work, ""));
+    long long pid2 = startedPid(runBo({"remote", "run", "-b", two}, work, ""));
+    RunResult pair = runBo({"remote", "kill-process", pairRe}, work, "y\n");
+    bool precise = pair.exitCode == 1 && contains(pair.output, "  " + one + "\n") &&
+                   contains(pair.output, "  " + two + "\n") &&
+                   contains(pair.output, "2 processes match '" + pairRe +
+                                            "': make the expression more precise, or use --all") &&
+                   !contains(pair.output, "Kill 2 processes?") && psShows(work, pid1, "running") &&
+                   psShows(work, pid2, "running");
+    check(precise, withGot("two processes match: both are listed, the question is not asked, nothing is killed "
+                           "(even with 'y' typed), exit code 1", pair.output));
+    RunResult every = runBo({"remote", "kill-process", "--all", "-y", pairRe}, work, "");
+    check(every.exitCode == 0 && contains(every.output, "Killed 2 processes (" + stopText + ")") &&
+              psShowsGone(work, pid1, 20) && psShowsGone(work, pid2, 20),
+          "'--all': every match is stopped");
+    long long myself = processStartTime(currentProcessId());
+    check(myself != 0 && myself == processStartTime(currentProcessId()) && processStartTime(99999999) == 0,
+          "processStartTime(): the same for the same process, 0 for a number without a process");
+    if (!windows) {
+      std::string otherLog = pathJoin(prepareTestDir("test_bo_server/remote_kill/other"), "process.log");
+      check(startDetached({"sleep", "60317"}, "", otherLog, other, error) && other > 0,
+            "a process the test started itself (not by bo)");
+      RunResult notBo = runBo({"remote", "kill-process", "-y", "sleep 60317"}, work, "");
+      check(notBo.exitCode == 1 && contains(notBo.output, "nothing matches 'sleep 60317'") &&
+                processIsRunning(other),
+            "remote-kill: bo — a process bo did not start is not a candidate: nothing matches, it goes on");
+      RunResult stubborn = runBo({"remote", "run", "-b", "trap '' TERM; while true; do sleep 1; done"}, work, "");
+      long long stubbornPid = startedPid(stubborn);
+      RunResult asked = runBo({"remote", "kill-process", "-y", "while true"}, work, "");
+      check(asked.exitCode == 1 &&
+                contains(asked.output, "1 goes on (SIGTERM does not end it: try -9)") &&
+                processIsRunning(stubbornPid),
+            "a process that ignores SIGTERM goes on: exit code 1, -9 is named");
+      RunResult hard = runBo({"remote", "kill-process", "-9", "-y", "while true"}, work, "");
+      check(hard.exitCode == 0 && contains(hard.output, "Killed 1 process (SIGKILL)") &&
+                goneIn(stubbornPid, 20),
+            "'-9': the hard stop ends it, with everything it started");
+    }
+    std::string output;
+    for (const std::string &line : server.outputTail(400)) {
+      output += line;
+    }
+    check(contains(output, "Stopped '") && contains(output, "on the request of") &&
+              contains(output, "KILL_APPLY from"),
+          "the log of the server names every stopped process and who asked for it");
+  }
+
+  // remote-kill: all — the whole system, but never the server itself
+  writeFile(configPath, header + "rights:\n  default:\n    remote-kill: all\n");
+  {
+    TestServer server;
+    if (!checkStarted(server, dir, "'rights' with remote-kill: all: the server starts")) {
+      return;
+    }
+    if (!windows) {
+      RunResult others = runBo({"remote", "kill-process", "-y", "^sleep 60317$"}, work, "");
+      check(others.exitCode == 0 && contains(others.output, "Killed 1 process (SIGTERM)") && goneIn(other, 20),
+            withGot("remote-kill: all — a process bo did not start is stopped too (the expression is anchored: the "
+                    "client itself is a process of this machine)", others.output));
+    }
+    std::string ownRe = windows ? "^bo\\.exe$" : "^[^ ]*bo server$";
+    RunResult itself = runBo({"remote", "kill-process", ownRe}, work, "n\n");
+    check(itself.exitCode == 1 && contains(itself.output, "(the server itself is left out)"),
+          withGot("the server itself is never a candidate: it is said so", itself.output));
+    RawClient alive;
+    alive.cmd("TARGET_DIR", "/tmp");
+    checkReply(alive.cmd("KILL_PROCESS", "^nothing-such-60317$"), "ACCEPTED KILL 0",
+               "... and the server goes on answering");
+    checkReply(alive.cmd("PROCESS_REQUEST"), "FAILED nothing matches '^nothing-such-60317$'",
+               "KILL_PROCESS with nothing matching: the count is 0, then FAILED with the reason");
+  }
+  if (other > 0 && processIsRunning(other)) { // what the test started is not left in the system
+    stopProcess(other, true, false, error);
+  }
+}
+
+// ---------------------------------------------------------------------
 // 'tls-impl': the implementation of the secure connection
 
 void testTlsImplSetting() {
@@ -1384,6 +1652,7 @@ int main() {
   testAllowedDirs();
   testRights();
   testRemoteRights();
+  testRemoteKill();
   testTlsImplSetting();
   testGracefulStop();
   testWinServiceLog();

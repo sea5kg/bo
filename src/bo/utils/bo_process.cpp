@@ -410,6 +410,74 @@ bool processIsRunning(long long pid) {
   return ::kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM;
 }
 
+long long currentProcessId() {
+  return static_cast<long long>(::getpid());
+}
+
+long long processStartTime(long long pid) {
+#ifdef __linux__
+  // /proc/<pid>/stat: "pid (comm) state … starttime" — when the process started, in clock
+  // ticks since the boot of the system
+  std::string stat;
+  if (!readFile("/proc/" + std::to_string(pid) + "/stat", stat)) {
+    return 0;
+  }
+  size_t commEnd = stat.rfind(')');
+  if (commEnd == std::string::npos) {
+    return 0;
+  }
+  std::vector<std::string> fields = split(stat.substr(commEnd + 2), ' '); // the first is the state
+  if (fields.size() < 20) {
+    return 0;
+  }
+  return std::atoll(fields[19].c_str());
+#else
+  return 0; // there is no way to find it out here: the number alone is trusted
+#endif
+}
+
+bool stopProcess(long long pid, bool hard, bool group, std::string &error) {
+  error.clear();
+  if (pid <= 1) {
+    error = "the process " + std::to_string(pid) + " is not one to stop";
+    return false;
+  }
+  // a negative number is the group of the processes with that leader
+  int target = group ? -static_cast<int>(pid) : static_cast<int>(pid);
+  if (::kill(target, hard ? SIGKILL : SIGTERM) != 0) {
+    error = std::string("could not send ") + (hard ? "SIGKILL" : "SIGTERM") + " to the process " +
+            std::to_string(pid) + ": " + std::strerror(errno);
+    return false;
+  }
+  return true;
+}
+
+bool systemProcessOf(const std::string &line, long long &pid, std::string &command) {
+  // what 'ps -eo pid,user,etime,args' prints: "  PID  USER  ELAPSED  COMMAND WITH ARGUMENTS"
+  pid = 0;
+  command.clear();
+  size_t pos = line.find_first_not_of(' ');
+  size_t number = pos;
+  while (number < line.size() && line[number] >= '0' && line[number] <= '9') {
+    number++;
+  }
+  if (number == std::string::npos || number - pos > 18 || number >= line.size() || line[number] != ' ') {
+    return false; // the header of the list, or not a number
+  }
+  pid = std::stoll(line.substr(pos, number - pos));
+  // the user and the time are one word each: the command is the rest of the line
+  for (int word = 0; word < 2; word++) {
+    pos = line.find_first_not_of(' ', number);
+    number = pos == std::string::npos ? std::string::npos : line.find(' ', pos);
+    if (number == std::string::npos) {
+      return false;
+    }
+  }
+  pos = line.find_first_not_of(' ', number);
+  command = pos == std::string::npos ? "" : line.substr(pos);
+  return !command.empty();
+}
+
 bool systemProcesses(std::vector<std::string> &lines, std::string &error) {
   lines.clear();
   auto ps = process::create();
@@ -709,6 +777,68 @@ bool processIsRunning(long long pid) {
   bool running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
   CloseHandle(process);
   return running;
+}
+
+long long currentProcessId() {
+  return static_cast<long long>(GetCurrentProcessId());
+}
+
+bool stopProcess(long long pid, bool hard, bool group, std::string &error) {
+  // there are no signals and no groups on windows: the process itself is ended at once
+  (void)hard;
+  (void)group;
+  error.clear();
+  HANDLE process = OpenProcess(PROCESS_TERMINATE, FALSE, static_cast<DWORD>(pid));
+  if (process == nullptr) {
+    error = "could not open the process " + std::to_string(pid) + " (error " + std::to_string(GetLastError()) + ")";
+    return false;
+  }
+  BOOL ended = TerminateProcess(process, 1);
+  DWORD code = GetLastError();
+  CloseHandle(process);
+  if (!ended) {
+    error = "could not end the process " + std::to_string(pid) + " (error " + std::to_string(code) + ")";
+    return false;
+  }
+  return true;
+}
+
+long long processStartTime(long long pid) {
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+  if (process == nullptr) {
+    return 0;
+  }
+  FILETIME creation = {0, 0};
+  FILETIME exitTime = {0, 0};
+  FILETIME kernel = {0, 0};
+  FILETIME user = {0, 0};
+  BOOL got = GetProcessTimes(process, &creation, &exitTime, &kernel, &user);
+  CloseHandle(process);
+  if (!got) {
+    return 0;
+  }
+  ULARGE_INTEGER value;
+  value.LowPart = creation.dwLowDateTime;
+  value.HighPart = creation.dwHighDateTime;
+  return static_cast<long long>(value.QuadPart);
+}
+
+bool systemProcessOf(const std::string &line, long long &pid, std::string &command) {
+  // "  PID  NAME": the number of the process and the name of its exe
+  pid = 0;
+  command.clear();
+  size_t pos = line.find_first_not_of(' ');
+  size_t number = pos;
+  while (number < line.size() && line[number] >= '0' && line[number] <= '9') {
+    number++;
+  }
+  if (number == std::string::npos || number - pos > 18 || number >= line.size() || line[number] != ' ') {
+    return false; // the header of the list
+  }
+  pid = std::stoll(line.substr(pos, number - pos));
+  pos = line.find_first_not_of(' ', number);
+  command = pos == std::string::npos ? "" : line.substr(pos);
+  return !command.empty();
 }
 
 bool systemProcesses(std::vector<std::string> &lines, std::string &error) {

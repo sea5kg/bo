@@ -225,6 +225,14 @@ bool BoClientSocketHandler::listProcesses(
   return proto.listProcesses(scope, lines, error);
 }
 
+bool BoClientSocketHandler::killProcesses(
+    const std::string &expression, bool several, bool hard, const ShowProcessLines &show, const ConfirmKill &confirm,
+    KillResult &result, std::string &error
+) {
+  BoClientSocketProtocol proto(m_server, m_homeDir, 60);
+  return proto.killProcesses(expression, several, hard, show, confirm, result, error);
+}
+
 bool BoClientSocketHandler::runCommandBackground(
     const std::string &subdir, const std::vector<std::string> &commands, const std::string &output, long long &pid,
     std::string &logPath, std::string &error

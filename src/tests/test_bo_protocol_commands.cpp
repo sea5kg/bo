@@ -278,6 +278,25 @@ void testProcesses(ProtocolState &state) {
 // ---------------------------------------------------------------------
 // the list of the files of the server
 
+// This server has no 'rights': nothing may be stopped. The right 'remote-kill' is checked
+// in test_bo_server (testRemoteKill)
+void testKillProcess(ProtocolState &state) {
+  const std::string noRight = "FAILED remote kill-process is not allowed for this client by the rights of the server";
+  {
+    RawClient client;
+    client.cmd("TARGET_DIR", state.targetDir);
+    checkReply(client.cmd("KILL_PROCESS", "sleep"), noRight, "KILL_PROCESS without the right remote-kill: refused");
+    checkClosed(client, "KILL_PROCESS without the right: the connection is closed");
+  }
+  {
+    RawClient client;
+    client.cmd("TARGET_DIR", state.targetDir);
+    checkReply(client.cmd("KILL_APPLY"), "FAILED KILL_APPLY without KILL_PROCESS before",
+               "KILL_APPLY before KILL_PROCESS: FAILED");
+    checkClosed(client, "KILL_APPLY before KILL_PROCESS: the connection is closed");
+  }
+}
+
 void testListFiles(ProtocolState &state) {
   const std::string &target = state.targetDir;
   writeFile(pathJoin(target, "list/b.txt"), "hello\n");

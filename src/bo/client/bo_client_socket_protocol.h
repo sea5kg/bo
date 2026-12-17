@@ -37,6 +37,8 @@
 
 #pragma once
 
+#include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -55,6 +57,19 @@ struct RemoteFile {
   long long size = 0;
   std::string md5; // 32 hex characters, or "-" when it was not asked for or could not be read
 };
+
+// What 'bo remote kill-process' did: confirmed — the user agreed to stop what was listed
+// (false: nothing was stopped); how many were stopped and how many go on
+struct KillResult {
+  bool confirmed = false;
+  int killed = 0;
+  int survived = 0;
+  std::string way; // how the server stopped them: SIGTERM, SIGKILL or TerminateProcess
+};
+
+// shows the lines of a list of processes (ready to print) and answers whether to go on
+using ShowProcessLines = std::function<void(const std::vector<std::string> &lines)>;
+using ConfirmKill = std::function<bool(size_t count)>;
 
 // The client side of the protocol of bo (see docs/PROTOCOL.md).
 // Connection problems are fatal: fatal() is called.
@@ -90,6 +105,16 @@ public:
   // their logs) or all (of the whole system). lines: ready to print. Returns false with the
   // error when the server did not list them
   bool listProcesses(const std::string &scope, std::vector<std::string> &lines, std::string &error);
+
+  // KILL_PROCESS: the processes of the server whose command matches the expression are
+  // listed and shown — nothing is stopped yet; several: every match (KILL_PROCESSES),
+  // otherwise the server wants exactly one. confirm: does the user go on? Then they are
+  // stopped (hard: at once). Returns false with the reason when the server refused or the
+  // connection was lost
+  bool killProcesses(
+      const std::string &expression, bool several, bool hard, const ShowProcessLines &show,
+      const ConfirmKill &confirm, KillResult &result, std::string &error
+  );
 
   // RUN_COMMAND_NOWAIT: the server starts the command in the background. pid: the number of
   // the process there, logPath: the file its output goes to. Returns false with the reason

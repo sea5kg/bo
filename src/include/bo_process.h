@@ -79,9 +79,29 @@ bool startDetached(
 // Is there a process with this number still?
 bool processIsRunning(long long pid);
 
+// The number of this process itself
+long long currentProcessId();
+
+// When the process with this number was started, as the system itself counts it (linux: the
+// clock ticks since the boot of the system; windows: the time of the system in units of
+// 100 nanoseconds). It is the same as long as the process goes on, and other for a process
+// that gets the number later — so a process bo started is told from such a new one by it.
+// 0 when it can not be found out (then the number alone is trusted)
+long long processStartTime(long long pid);
+
+// Stops the process with this number. hard: at once (SIGKILL; on windows TerminateProcess is
+// the only way). group: everything the process started goes with it (posix: the group of the
+// processes whose leader it is — the number startDetached gives; on windows there are no
+// groups: only the process itself). Returns false with the reason when it could not be done
+bool stopProcess(long long pid, bool hard, bool group, std::string &error);
+
 // The processes of the whole system, one line each, as the system tells them (posix: the
 // output of ps; windows: the number and the name of every process). Returns false with the
 // reason when they can not be listed
 bool systemProcesses(std::vector<std::string> &lines, std::string &error);
+
+// A line of systemProcesses() as the number of the process and its command (posix: with the
+// arguments; windows: the name of the exe). Returns false for the header of the list
+bool systemProcessOf(const std::string &line, long long &pid, std::string &command);
 
 } // namespace bo

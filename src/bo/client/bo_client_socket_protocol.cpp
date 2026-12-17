@@ -337,6 +337,75 @@ bool BoClientSocketProtocol::listProcesses(
   }
 }
 
+bool BoClientSocketProtocol::killProcesses(
+    const std::string &expression, bool several, bool hard, const ShowProcessLines &show, const ConfirmKill &confirm,
+    KillResult &result, std::string &error
+) {
+  result = KillResult();
+  if (!m_socket.sendAll(std::string(several ? "KILL_PROCESSES " : "KILL_PROCESS ") + expression + "\n")) {
+    fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
+  }
+  std::string reply = trim(readReply(4096));
+  if (!startsWith(reply, "ACCEPTED KILL ")) {
+    if (reply.find("by the rights of the server") != std::string::npos) {
+      explainRefusedRights(reply);
+    }
+    error = "The server did not kill: " + (startsWith(reply, "FAILED") ? trim(reply.substr(6)) : "'" + reply + "'");
+    if (reply.find("unknown command") != std::string::npos) {
+      error += " (a server of bo that does not know KILL_PROCESS yet?)";
+    }
+    return false;
+  }
+  // how many processes match: the lines are the list with its header
+  int count = std::atoi(trim(reply.substr(13)).c_str());
+  std::vector<std::string> lines;
+  std::string failure;
+  for (;;) {
+    if (!m_socket.sendAll("PROCESS_REQUEST\n")) {
+      fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
+    }
+    reply = trim(readReply(OUTPUT_READ_SIZE));
+    if (reply == "KILL_READY") {
+      break;
+    }
+    if (startsWith(reply, "FAILED ")) {
+      failure = trim(reply.substr(7));
+      break;
+    }
+    if (startsWith(reply, "PROCESS ")) {
+      lines.push_back(reply.substr(8));
+      continue;
+    }
+    error = "The server did not answer about the processes: " + reply;
+    return false;
+  }
+  show(lines);
+  if (!failure.empty()) {
+    error = "The server did not kill: " + failure;
+    return false;
+  }
+  result.confirmed = confirm(static_cast<size_t>(count));
+  if (!result.confirmed) {
+    return true; // the user said no: nothing is stopped, the connection just ends
+  }
+  if (!m_socket.sendAll(std::string("KILL_APPLY") + (hard ? " hard" : "") + "\n")) {
+    fatal(m_socket.timedOut() ? 558 : 551, m_socket.timedOut() ? "Socket timeout" : "Socket error");
+  }
+  reply = trim(readReply(4096));
+  if (!startsWith(reply, "KILLED ")) {
+    if (reply.find("by the rights of the server") != std::string::npos) {
+      explainRefusedRights(reply);
+    }
+    error = "The server did not kill: " + reply;
+    return false;
+  }
+  std::vector<std::string> words = split(reply, ' ');
+  result.killed = words.size() > 1 ? std::atoi(words[1].c_str()) : 0;
+  result.survived = words.size() > 2 ? std::atoi(words[2].c_str()) : 0;
+  result.way = words.size() > 3 ? words[3] : "";
+  return true;
+}
+
 bool BoClientSocketProtocol::startCommand(
     const std::vector<std::string> &cmd, long long &pid, std::string &logPath, std::string &error
 ) {

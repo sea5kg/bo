@@ -70,7 +70,10 @@ std::vector<StartedProcess> BoServerProcesses::list() const {
   std::lock_guard<std::mutex> lock(m_mutex);
   std::vector<StartedProcess> result(m_processes.rbegin(), m_processes.rend());
   for (StartedProcess &item : result) {
-    item.running = processIsRunning(item.pid);
+    // the number alone is not enough: a process that ended can have its number given to a
+    // new one — then the new one is not the process bo started
+    item.running = processIsRunning(item.pid) &&
+                   (item.startedToken == 0 || processStartTime(item.pid) == item.startedToken);
   }
   return result;
 }
