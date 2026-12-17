@@ -1,6 +1,6 @@
 /**********************************************************************************
  *
- * bo v0.2.1
+ * bo v0.2.2
  *
  * ______
  * ___  /_______    ____________  _______________
@@ -48,7 +48,7 @@ constexpr char SERVER_DATABASE_NAME[] = "server_database";
 
 namespace {
 
-// The columns the tables had before the wrapper came (the server of v0.2.1): a table 'files'
+// The columns the tables had before the wrapper came (the server of v0.2.2): a table 'files'
 // or 'targets' without them is a base of another program
 const char *FILE_COLUMNS[] = {"target_dir", "path", "md5", "size", "updated_at", "client"};
 const char *TARGET_COLUMNS[] = {"target_dir", "scanned_at"};
