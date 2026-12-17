@@ -1,7 +1,7 @@
 # The bo protocol
 
 Specification of the network exchange between the client `bo` and the server `bo server`
-(version v0.2.1).
+(version v0.2.2).
 
 The protocol is not versioned; this document describes it as implemented in C++ (`src/`).
 All message sequences were captured from real "client ↔ server" sessions through a TCP proxy.
@@ -66,7 +66,7 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 
 | Direction | Message | Meaning |
 |---|---|---|
-| S→C | `Welcome to bo server (v0.2.1)\nTARGET_DIR?` | the welcome message, the first message after the TLS handshake (only when the key of the client is in the keys of the server — section 10); a trailing space at the end |
+| S→C | `Welcome to bo server (v0.2.2)\nTARGET_DIR?` | the welcome message, the first message after the TLS handshake (only when the key of the client is in the keys of the server — section 10); a trailing space at the end |
 | C→S | `TARGET_DIR <path>\n` | the root on the server where the files are copied; it has to be inside one of `allowed-dirs` of the settings (section 10) |
 | C→S | `CACHE_MD5 <md5>\n` | md5 of the cache snapshot |
 | C→S | `CACHE_SIZE <n>\n` | the size of the cache snapshot in bytes |
@@ -142,7 +142,7 @@ on the server the files that were deleted in the project. Implementation:
 ### 4.1 Order of the exchange
 
 ```
-S->C  Welcome to bo server (v0.2.1)\nTARGET_DIR?
+S->C  Welcome to bo server (v0.2.2)\nTARGET_DIR?
 C->S  TARGET_DIR <path>\n
 S->C  ACCEPTED <path>
 C->S  IGNORE <json>\n                the patterns of 'bo ignore' of the client — section 4.5
@@ -270,7 +270,7 @@ The second synchronization session: one file is deleted, two are changed or adde
 messages are shown as they travel inside TLS (the handshake is not shown).
 
 ```
-S->C  Welcome to bo server (v0.2.1)\nTARGET_DIR?
+S->C  Welcome to bo server (v0.2.2)\nTARGET_DIR?
 C->S  TARGET_DIR /tmp/opencode/doc/target\n
 S->C  ACCEPTED /tmp/opencode/doc/target
 C->S  CACHE_MD5 80a863ad3bcc0cabefcf8a89d96b5b18\n
@@ -372,7 +372,7 @@ Implementation: `BoClientSocketHandler::runCommand` (`src/bo/client/bo_client.cp
 `BoServerSocketHandler::onRunCommand` (`src/bo/bo_server.cpp`) on the server.
 
 ```
-S->C  Welcome to bo server (v0.2.1)\nTARGET_DIR?
+S->C  Welcome to bo server (v0.2.2)\nTARGET_DIR?
 C->S  TARGET_DIR <path>\n
 S->C  ACCEPTED <path>
 C->S  SUB_DIR <subdirectory>\n
@@ -432,7 +432,7 @@ An example of a session — `bo remote run "echo hello"` from the root of the pr
 (inside TLS; see 4.4):
 
 ```
-S->C  Welcome to bo server (v0.2.1)\nTARGET_DIR?
+S->C  Welcome to bo server (v0.2.2)\nTARGET_DIR?
 C->S  TARGET_DIR /tmp/opencode/doc/target\n
 S->C  ACCEPTED /tmp/opencode/doc/target
 C->S  SUB_DIR\n
@@ -580,7 +580,7 @@ subdirectories): what `bo remote ls` is built on. Implementation:
 `BoClientSocketProtocol::listFiles` (`src/bo/client/bo_client_socket_protocol.cpp`).
 
 ```
-S->C  Welcome to bo server (v0.2.1)\nTARGET_DIR?
+S->C  Welcome to bo server (v0.2.2)\nTARGET_DIR?
 C->S  TARGET_DIR <path>\n
 S->C  ACCEPTED <path>
 C->S  LIST_FILES <subdir>\n
@@ -824,7 +824,7 @@ section of the server:
 C->S  <TCP connection>
 C->S  <TLS handshake: started by the client, which shows the certificate of its identity;
        the server asks every client for its certificate>
-S->C  Welcome to bo server (v0.2.1)
+S->C  Welcome to bo server (v0.2.2)
       TARGET_DIR?                     when the key of the client is in 'clients'
       FAILED the public key of this client is not in the keys file of the server
                                       otherwise; then the connection is closed
