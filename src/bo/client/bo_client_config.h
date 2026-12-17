@@ -41,6 +41,7 @@
 #include <utility>
 #include <vector>
 
+#include "bo/bo_tls_impl.h"
 #include "bo_global.h"
 #include "bo/utils/bo_yaml.h"
 
@@ -52,6 +53,7 @@ struct ServerConfig {
   std::string target_dir;
   std::string cache_path;
   std::string tls_fingerprint; // the expected SHA-256 of the server certificate (pinning)
+  TlsImpl tls_impl = TlsImpl::openssl; // 'tls_impl': the implementation of the secure connection
 };
 
 typedef std::vector<std::pair<std::string, std::vector<std::string>>> CommandsConfig;

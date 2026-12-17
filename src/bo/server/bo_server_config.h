@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 
+#include "bo/bo_tls_impl.h"
 #include "bo_global.h"
 
 namespace bo {
@@ -112,6 +113,13 @@ public:
   // 'port': the port to listen on
   int port() const {
     return m_port;
+  }
+
+  // 'tls-impl': the implementation of the secure connection — TLS of the library of OpenSSL
+  // (the default without the key) or the own crypto of bo. A client has to use the same one
+  // ('tls_impl' of its config): the two do not understand each other
+  TlsImpl tlsImpl() const {
+    return m_tlsImpl;
   }
 
   // 'clients': the directories with the public keys of the machines that may connect — a list
@@ -186,6 +194,7 @@ private:
   std::string m_configDir;
   std::string m_configPath;
   int m_port = DEFAULT_PORT;
+  TlsImpl m_tlsImpl = TlsImpl::openssl; // 'tls-impl'
   std::vector<std::string> m_clients;
   std::string m_privateKeyPath; // 'server-key-private': "" — server.key in the config directory
   std::string m_publicKeyPath;  // 'server-key-public': "" — the certificate, or server.pub in the directory

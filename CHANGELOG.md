@@ -14,6 +14,7 @@
 - **Background execution & monitoring:** Added `bo remote run -b <cmd> [-o <log>]` to run commands in the background, and `bo remote ps [-a] [-l]` to list processes and view logs.
 - **Server access controls:** Added `allowed-dirs` (exit code `13` if out of bounds) and granular client `rights` (`remote-run`, `remote-ps`, `remote-kill`; exit code `15` on refusal) to `bo-server.yml`.
 - **macOS builds:** Added `./pm.py build --mac` supporting native builds and Zig cross-compilation (`arm64` and `x86_64` with bundled OpenSSL 3; unverified on real hardware).
+- **Choice of the TLS implementation (preparation):** `tls-impl` in `bo-server.yml` and `tls_impl` of a server in the client's `config.yml` select `openssl` (the default — everything as before) or `self-crypto` (the own crypto of bo, to come: the server does not start with it yet, exit code `31`; the client exits with `12`). The two do not understand each other — switch both sides together.
 
 ### Improvements
 

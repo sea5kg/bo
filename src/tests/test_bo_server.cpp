@@ -761,6 +761,7 @@ void testInvalidSettings() {
   std::vector<std::pair<std::string, std::string>> cases = {
       {"must be a number from 1 to 65535", "port: abc\n"},
       {"Unknown key 'prot'", "prot: 1\n"},
+      {"'tls-impl' in " + configPath + " must be openssl or self-crypto (got 'self')", "tls-impl: self\n"},
       {"Unknown key 'require_tls'", "require_tls: false\n"}, // the settings of an earlier version
       {"'clients' in " + configPath + " must be the list of the directories with the keys", "clients: ./auth_keys\n"},
       {"'clients' in " + configPath + " has an empty path", "clients:\n  - ./auth_keys\n  - \n"},
@@ -1271,6 +1272,34 @@ void testGracefulStop() {
 }
 
 // ---------------------------------------------------------------------
+// 'tls-impl': the implementation of the secure connection
+
+void testTlsImplSetting() {
+  std::string dir = scenarioDir("tls_impl");
+  makeDirs(dir);
+  ServerInitResult init;
+  std::string error;
+  BoServerConfig config(dir);
+  std::string settings;
+  bool byDefault = config.init(init, error) && config.tlsImpl() == TlsImpl::openssl &&
+                   readFile(config.configPath(), settings) && contains(settings, "# tls-impl: openssl");
+  check(byDefault, "without 'tls-impl' the server uses openssl; the template of the settings names the key");
+  std::string settingsText = "port: " + std::to_string(SERVER_PORT) + "\nclients:\n  - ./clients\n";
+  writeFile(config.configPath(), "tls-impl: self-crypto\n" + settingsText);
+  check(config.load(error) && config.tlsImpl() == TlsImpl::selfCrypto, "'tls-impl: self-crypto' is read");
+  RunResult result = serverExitsAtOnce(dir);
+  check(result.exitCode == 31 && contains(result.output, "'tls-impl: self-crypto'") &&
+            contains(result.output, "not made yet"),
+        "'tls-impl: self-crypto': the own crypto is not made yet — the server does not start, exit code 31, "
+        "and says why");
+  writeFile(config.configPath(), "tls-impl: openssl\n" + settingsText);
+  TestServer server;
+  if (checkStarted(server, dir, "'tls-impl: openssl': the server starts as usual")) {
+    check(contains(joinedTail(server), "TLS (openssl): "), "... and the log names the implementation");
+  }
+}
+
+// ---------------------------------------------------------------------
 // 'bo win-service': what can be checked without the service manager
 
 void testWinServiceLog() {
@@ -1355,6 +1384,7 @@ int main() {
   testAllowedDirs();
   testRights();
   testRemoteRights();
+  testTlsImplSetting();
   testGracefulStop();
   testWinServiceLog();
 #ifndef _WIN32

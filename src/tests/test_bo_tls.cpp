@@ -249,6 +249,36 @@ void caseWrongFingerprint(Machines &m) {
   expectRefused(m, 12, "does not match");
 }
 
+// 'tls_impl' of the config of the client: openssl is the default and works, the own crypto
+// is not made yet
+void caseImplSetting(Machines &m) {
+  std::cout << "--- 'tls_impl' of the config of the client ---\n";
+  removeFile(m.knownHosts);
+  writeTestConfig(m.workdir, m.targetDir, m.cliHome, SERVER_PORT,
+                  {{"tls_fingerprint", serverFingerprint(m)}, {"tls_impl", "openssl"}});
+  TestServer server;
+  if (!startServer(m, m.cliPub, server)) {
+    return;
+  }
+  RunResult result = client(m, {"sync"}, "");
+  bool explicitOpenssl = result.exitCode == 0 && listFiles(m.workdir) == listFiles(m.targetDir) &&
+                         contains(result.output, "TLS (openssl): ");
+  check(explicitOpenssl, "tls_impl: openssl — the sync works as without the key (exit " +
+                             std::to_string(result.exitCode) + ")");
+  writeTestConfig(m.workdir, m.targetDir, m.cliHome, SERVER_PORT,
+                  {{"tls_fingerprint", serverFingerprint(m)}, {"tls_impl", "self-crypto"}});
+  result = client(m, {"sync"}, "");
+  check(result.exitCode == 12 && contains(result.output, "'tls_impl: self-crypto'") &&
+            contains(result.output, "not made yet"),
+        "tls_impl: self-crypto — the own crypto is not made yet: the client does not connect, exit code 12, "
+        "and says why");
+  writeTestConfig(m.workdir, m.targetDir, m.cliHome, SERVER_PORT, {{"tls_impl", "self"}});
+  result = client(m, {"sync"}, "");
+  check(result.exitCode == 2 && contains(result.output, "'tls_impl' of the server 'base'") &&
+            contains(result.output, "openssl or self-crypto (got 'self')"),
+        "tls_impl with another value: the config error names it, exit code 2");
+}
+
 // ---------------------------------------------------------------------
 // a server that is not known yet: the question
 
@@ -442,6 +472,7 @@ int main() {
       {"the client without settings", caseTrustOnQuestion},
       {"the server pinned by tls_fingerprint", casePinnedFingerprint},
       {"a wrong fingerprint in the config", caseWrongFingerprint},
+      {"'tls_impl' of the config of the client", caseImplSetting},
       {"a server that is not known yet", caseQuestion},
       {"the keys of the machines", caseKeysFile},
       {"'bo config pubkey'", casePublicKey},

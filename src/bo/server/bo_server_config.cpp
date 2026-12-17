@@ -230,6 +230,12 @@ const char *DEFAULT_SETTINGS_TEXT =
     "clients:\n"
     "  - ./clients\n"
     "\n"
+    "# The implementation of the secure connection: openssl — TLS of the library of OpenSSL,\n"
+    "# loaded at run time (the default); self-crypto — the own crypto of bo (it is being made:\n"
+    "# the server does not start with it yet). The two do not understand each other: a client\n"
+    "# names the same one in its config (tls_impl).\n"
+    "# tls-impl: openssl\n"
+    "\n"
     "# The keys of the server itself: by default server.key, server.crt and server.pub are made\n"
     "# in the directory of this file ('bo server init' makes them too). Your own private key\n"
     "# (the public key is made from it when it is missing; the certificate for TLS is made from\n"
@@ -289,6 +295,7 @@ bool BoServerConfig::load(std::string &error) {
   std::vector<std::string> clients;
   std::string privateKeyPath;
   std::string publicKeyPath;
+  TlsImpl tlsImpl = TlsImpl::openssl;
   for (const auto &item : root.map) {
     const std::string &key = item.first;
     const YamlValue &value = item.second;
@@ -374,9 +381,15 @@ bool BoServerConfig::load(std::string &error) {
           return false;
         }
       }
+    } else if (key == "tls-impl") {
+      std::string reason;
+      if (!value.isScalar() || !parseTlsImpl(trim(value.scalar), tlsImpl, reason)) {
+        error = "'tls-impl' in " + m_configPath + " " + (reason.empty() ? "must be openssl or self-crypto" : reason);
+        return false;
+      }
     } else {
       error = "Unknown key '" + key + "' in " + m_configPath +
-              " (allowed: port, clients, server-key-private, server-key-public, allowed-dirs, rights)";
+              " (allowed: port, clients, server-key-private, server-key-public, allowed-dirs, rights, tls-impl)";
       return false;
     }
   }
@@ -388,6 +401,7 @@ bool BoServerConfig::load(std::string &error) {
     clients.push_back(absolutePath(m_configDir, "clients")); // the default of 'bo server init'
   }
   m_port = port;
+  m_tlsImpl = tlsImpl;
   m_clients = clients;
   m_privateKeyPath = privateKeyPath;
   m_publicKeyPath = publicKeyPath;

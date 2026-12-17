@@ -1293,6 +1293,10 @@ ServerSecurity BoServer::initSecurity() {
   log("Settings: " + m_config.configPath());
   security.config = m_config;
   std::string error;
+  std::string notYet = tlsImplUnavailable(m_config.tlsImpl());
+  if (!notYet.empty()) {
+    fatal(31, "'tls-impl: " + tlsImplName(m_config.tlsImpl()) + "' in " + m_config.configPath() + ": " + notYet);
+  }
   if (!Tls::load(error)) {
     fatal(31, "TLS is required, but it is not available: " + error);
   }
@@ -1313,10 +1317,9 @@ ServerSecurity BoServer::initSecurity() {
   }
   security.publicKeyHash = hashes[0];
   security.tls = std::make_shared<TlsContext>(std::move(context));
-  log(
-    "TLS: " + Tls::version() + ", the private key " + security.keyPath + ", the certificate " + security.certPath +
-    " (certificate sha256 " + security.fingerprint + ", public key sha256 " + security.publicKeyHash + ")"
-  );
+  log("TLS (" + tlsImplName(m_config.tlsImpl()) + "): " + Tls::version() +
+      ", the private key " + security.keyPath + ", the certificate " + security.certPath +
+      " (certificate sha256 " + security.fingerprint + ", public key sha256 " + security.publicKeyHash + ")");
   log("TLS is required: every client has to show the certificate of its key");
   log(clientsSummary(m_config));
   log(allowedDirsSummary(m_config));

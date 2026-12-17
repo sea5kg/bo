@@ -28,16 +28,46 @@
   project). It is used only when it is named in `config.yml` (`ignore_file`); without the key
   nothing changes. Its patterns work together with `ignore` of the config
 
+## The own crypto of bo (tls-impl: self-crypto): the steps
+
+The preparation is done: `tls-impl` of the server and `tls_impl` of the client choose
+`openssl` (the default — everything as before) or `self-crypto`, which is not made yet (the
+server does not start with it, exit code 31; the client exits with 12). The two do not
+understand each other: a client and a server are switched together. What is left:
+
+1. The primitives: Monocypher 4.0.3 (X25519, ChaCha20-Poly1305; the archive from
+   monocypher.org, its sha-512 is the one the site names) vendored like sqlite3 and md5;
+   own SHA-256, HMAC and HKDF; the randomness of the system. Unit tests on the vectors of
+   the RFCs (7748, 8439, 6234, 5869) — a fast test of ctest
+2. The handshake Noise_XX_25519_ChaChaPoly_SHA256, the transport and the frames: both sides
+   come to the same keys; a foreign key, a changed or a repeated message is a refusal; the
+   check against the official vectors of Noise
+3. The keys and the files for self-crypto: raw keys of 32 bytes, `bo config pubkey`,
+   `server-key-private` / `server-key-public`, the fingerprints
+4. The integration: self-crypto behind `Tls`, `TlsContext` and `Socket::startTls`; the
+   server and the client follow `tls-impl` / `tls_impl`; the keys in `clients`, the pinning
+   and known_hosts work as with openssl
+5. The tests on the new handshake (the raw client of test_bo_protocol, test_bo_tls, the
+   scenarios) and the switch of the whole suite: `BO_TEST_TLS_IMPL` and the parameter
+   `tls_impl` of a python scenario
+
+When the steps are done, the items of v0.3.0 about the own mTLS and about removing OpenSSL
+are taken up.
+
 ## [v0.3.0]
 
 - Redesign protocol to binary.
 - A lightweight implementation of mTLS of our own, a simple one: own stream cryptography and
   own keys, where following the standard formats (of the keys and of the rest) is optional —
   so that it is harder for an outsider to look into the protocol
+- Remove OpenSSL when the own crypto (`tls-impl: self-crypto` of the server, `tls_impl` of
+  the client) is made and checked: the library loaded at run time, the TLS libraries in the
+  windows and macos archives, and `openssl` as the default of the setting
 
 ## Next Releases
 
-- Prepare for ppa
+- Prepare for ppa (?)
+- Docker image (?)
 - prepare linux binaries zip
 - Redesign from bo_yaml to wsjcpp-yaml (need fix)
 - Upload to several threads

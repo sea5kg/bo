@@ -228,6 +228,10 @@ servers:
     tls_fingerprint: bd0e32746a5849130d9b3f4b74d25ecb19bdbf5e4e4c34b362031ccf27d8bf4b
 ```
 
+`tls_impl` of a server names the implementation of the secure connection: `openssl` (the
+default) or `self-crypto` — it has to be the one the server names in its `tls-impl` (the
+table below): the two do not understand each other.
+
 The server takes its settings from `bo-server.yml` in its directory (`bo server init`
 creates the default one, see "Run bo server" below):
 
@@ -239,6 +243,7 @@ creates the default one, see "Run bo server" below):
 | `server-key-private` | a private key of the server of your own instead of `server.key` next to the settings, see "Run bo server" |
 | `server-key-public` | where the public key of that key goes (optional) |
 | `rights` | what the clients may do besides the synchronization — `remote-run`, `remote-ps`, `remote-kill` for `default` and for the machines named by the file of their key; without the key everything is allowed, see "The rights of the clients" |
+| `tls-impl` | the implementation of the secure connection: `openssl` (the default — TLS of the library of OpenSSL) or `self-crypto` (the own crypto of bo; it is being made, the server does not start with it yet). A client has to name the same one (`tls_impl` of its `config.yml`): the two do not understand each other |
 
 A key that is not in this list is a mistake: the server does not start and names the key. TLS is always used now.
 
@@ -310,6 +315,12 @@ port: 4319
 clients:
   - ./clients
   # - D:/bo/keys/team          # as many directories as you like
+
+# The implementation of the secure connection: openssl — TLS of the library of OpenSSL,
+# loaded at run time (the default); self-crypto — the own crypto of bo (it is being made:
+# the server does not start with it yet). The two do not understand each other: a client
+# names the same one in its config (tls_impl).
+# tls-impl: openssl
 
 # The keys of the server itself: by default server.key, server.crt and server.pub are made
 # in the directory of this file ('bo server init' makes them too). Your own private key

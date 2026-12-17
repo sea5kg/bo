@@ -171,6 +171,13 @@ BoClientSocketProtocol::BoClientSocketProtocol(const ServerConfig &server, const
 // The connection is TLS from its first byte. The server only accepts a machine whose key is
 // in its clients directories, so the certificate of this machine is shown in the handshake
 void BoClientSocketProtocol::establishTls(const ServerConfig &server) {
+  std::string notYet = tlsImplUnavailable(server.tls_impl);
+  if (!notYet.empty()) {
+    fatal(
+      12, "'tls_impl: " + tlsImplName(server.tls_impl) + "' of this server in " +
+              (std::filesystem::u8path(m_homeDir) / "config.yml").u8string() + ": " + notYet
+    );
+  }
   std::string error;
   Identity identity = Identity::inDirectory(m_homeDir);
   if (!Tls::ensureIdentity(m_homeDir, error)) {
@@ -191,7 +198,8 @@ void BoClientSocketProtocol::establishTls(const ServerConfig &server) {
   if (!m_socket.peerFingerprint(fingerprint)) {
     fatal(12, "The server did not show its TLS certificate");
   }
-  std::cout << "TLS: " << Tls::version() << ", the server certificate sha256 " << fingerprint << "\n";
+  std::cout << "TLS (" << tlsImplName(server.tls_impl) << "): " << Tls::version()
+            << ", the server certificate sha256 " << fingerprint << "\n";
   if (!server.tls_fingerprint.empty() && server.tls_fingerprint != fingerprint) {
     fatal(
       12,
