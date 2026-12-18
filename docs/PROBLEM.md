@@ -19,6 +19,10 @@ The known defects. An item is removed once it is fixed (see `AGENTS.md`).
   keeps coming (a 2 ms window); when there is a pause inside one line, the rest is lost.
   Section 9.
 - [ ] **The private keys are not protected with a password** (`id.key` of the client,
+- [ ] **The own crypto of bo (`tls-impl: self-crypto`) was not looked through by a
+  cryptographer.** It is the handshake Noise_XX_25519_ChaChaPoly_SHA256 made of the primitives of
+  Monocypher and SHA-256 of bo, checked on the vectors of the RFCs and of the Noise protocol
+  (`test_bo_self_crypto`). `openssl` stays the default until it is.
   `server.key` of the server — only the rights 0600), like an ssh key without a passphrase.
 
 ## C++ (src/)

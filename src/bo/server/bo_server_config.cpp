@@ -42,6 +42,7 @@
 #include <iostream>
 #include <optional>
 
+#include "bo/crypto/bo_keys.h"
 #include "bo/bo_tls.h"
 #include "bo/utils/bo_utils.h"
 #include "bo/utils/bo_yaml.h"
@@ -234,9 +235,9 @@ const char *DEFAULT_SETTINGS_TEXT =
     "  - ./clients\n"
     "\n"
     "# The implementation of the secure connection: openssl is TLS of the library of OpenSSL,\n"
-    "# loaded at run time (the default); self-crypto is the own crypto of bo (it is being made:\n"
-    "# the server does not start with it yet). The two do not understand each other: a client\n"
-    "# names the same one in its config (tls_impl).\n"
+    "# loaded at run time (the default); self-crypto is the own crypto of bo, no library is\n"
+    "# needed for it, and the clients prove a key of X25519. The two do not understand each\n"
+    "# other: a client names the same one in its config (tls_impl).\n"
     "# tls-impl: openssl\n"
     "\n"
     "# The keys of the server itself: by default server.key, server.crt and server.pub are made\n"
@@ -245,6 +246,12 @@ const char *DEFAULT_SETTINGS_TEXT =
     "# it too, the same path with .crt):\n"
     "# server-key-private: D:/bo/keys/server.key\n"
     "# server-key-public: D:/bo/keys/server.pub\n"
+    "\n"
+    "# The keys of the server for the own crypto ('tls-impl: self-crypto'): by default\n"
+    "# server-x25519.key and server-x25519.pub are made in the directory of this file too.\n"
+    "# Your own private key of X25519 (the public key is made from it when it is missing):\n"
+    "# server-key-private-x25519: D:/bo/keys/server-x25519.key\n"
+    "# server-key-public-x25519: D:/bo/keys/server-x25519.pub\n"
     "\n"
     "# The directories the clients may work in: the target directory of a client has to be one\n"
     "# of them or inside one of them: only there the files are updated and the remote commands\n"
@@ -299,6 +306,8 @@ bool BoServerConfig::load(std::string &error) {
   std::vector<std::string> clients;
   std::string privateKeyPath;
   std::string publicKeyPath;
+  std::string privateKeyPathX25519;
+  std::string publicKeyPathX25519;
   TlsImpl tlsImpl = TlsImpl::openssl;
   for (const auto &item : root.map) {
     const std::string &key = item.first;
@@ -388,6 +397,17 @@ bool BoServerConfig::load(std::string &error) {
           return false;
         }
       }
+    } else if (key == "server-key-private-x25519" || key == "server-key-public-x25519") {
+      if (!value.isScalar() || trim(value.scalar).empty()) {
+        error = "'" + key + "' in " + m_configPath + " must be the path of the key";
+        return false;
+      }
+      std::string path = absolutePath(m_configDir, trim(value.scalar));
+      if (key == "server-key-private-x25519") {
+        privateKeyPathX25519 = path;
+      } else {
+        publicKeyPathX25519 = path;
+      }
     } else if (key == "tls-impl") {
       std::string reason;
       if (!value.isScalar() || !parseTlsImpl(trim(value.scalar), tlsImpl, reason)) {
@@ -396,12 +416,18 @@ bool BoServerConfig::load(std::string &error) {
       }
     } else {
       error = "Unknown key '" + key + "' in " + m_configPath +
-              " (allowed: port, clients, server-key-private, server-key-public, allowed-dirs, rights, tls-impl)";
+              " (allowed: port, clients, server-key-private, server-key-public, server-key-private-x25519, "
+              "server-key-public-x25519, allowed-dirs, rights, tls-impl)";
       return false;
     }
   }
   if (privateKeyPath.empty() && !publicKeyPath.empty()) {
     error = "'server-key-public' in " + m_configPath + " goes only together with 'server-key-private'";
+    return false;
+  }
+  if (privateKeyPathX25519.empty() && !publicKeyPathX25519.empty()) {
+    error =
+        "'server-key-public-x25519' in " + m_configPath + " goes only together with 'server-key-private-x25519'";
     return false;
   }
   if (!clientsListed) {
@@ -412,6 +438,8 @@ bool BoServerConfig::load(std::string &error) {
   m_clients = clients;
   m_privateKeyPath = privateKeyPath;
   m_publicKeyPath = publicKeyPath;
+  m_privateKeyPathX25519 = privateKeyPathX25519;
+  m_publicKeyPathX25519 = publicKeyPathX25519;
   m_allowedDirs = allowedDirs;
   m_allowedDirsListed = allowedDirsListed;
   RemoteRights builtIn; // a field that is nowhere: the command may be run, only the processes
@@ -476,11 +504,11 @@ bool BoServerConfig::readClientKeys(std::vector<ClientKey> &keys, int &missing, 
     }
   }
   for (const std::string &file : files) {
-    std::vector<std::string> ofFile;
+    std::string name = fs::path(file).stem().u8string(); // the machine is named by its file
+    std::vector<std::string> ofFile; // the PEM keys of openssl and the keys of X25519, alike
     if (!Tls::publicKeyHashesFromFile(file, ofFile, error)) {
       return false;
     }
-    std::string name = fs::path(file).stem().u8string(); // the machine is named by its file
     for (const std::string &hash : ofFile) {
       keys.push_back({hash, name});
     }
@@ -507,17 +535,50 @@ ServerKeys BoServerConfig::keys() const {
   return keys;
 }
 
+crypto::X25519KeyFiles BoServerConfig::keysX25519() const {
+  crypto::X25519KeyFiles keys;
+  if (m_privateKeyPathX25519.empty()) {
+    fs::path dir = fs::u8path(m_configDir); // the keys for the own crypto next to the settings
+    keys.keyPath = (dir / "server-x25519.key").u8string();
+    keys.pubPath = (dir / "server-x25519.pub").u8string();
+    return keys;
+  }
+  keys.keyPath = m_privateKeyPathX25519;
+  keys.pubPath = m_publicKeyPathX25519.empty() ? m_privateKeyPathX25519 + ".pub" : m_publicKeyPathX25519;
+  return keys;
+}
+
 bool BoServerConfig::ensureKeys(std::string &error) {
   ServerKeys keys = this->keys();
-  if (m_privateKeyPath.empty()) {
-    return Tls::ensureKeyFiles(keys.keyPath, keys.certPath, keys.pubPath, error);
+  if (m_tlsImpl == TlsImpl::selfCrypto && !Tls::isLoaded()) {
+    // The keys of openssl are of no use for this server, and the library is not there to make
+    // or read them: the keys for the own crypto are made below all the same
+  } else if (m_privateKeyPath.empty()) {
+    if (!Tls::ensureKeyFiles(keys.keyPath, keys.certPath, keys.pubPath, error)) {
+      return false;
+    }
+  } else {
+    // the private key of the settings has to exist; the certificate and the public key of the
+    // given places are made from it when they are missing
+    if (!isFile(keys.keyPath)) {
+      error = "The private key of the server is not found: " + keys.keyPath;
+      return false;
+    }
+    if (!m_publicKeyPath.empty() && !Tls::ensurePublicKey(keys.keyPath, keys.pubPath, error)) {
+      return false;
+    }
+    if (!Tls::ensureCertificate(keys.keyPath, keys.certPath, error)) {
+      return false;
+    }
   }
-  if (!isFile(keys.keyPath)) {
-    error = "The private key of the server is not found: " + keys.keyPath;
+  // the keys for the own crypto
+  crypto::X25519KeyFiles own = keysX25519();
+  if (!m_privateKeyPathX25519.empty() && !isFile(own.keyPath)) {
+    error = "The private key of the server for the own crypto is not found: " + own.keyPath;
     return false;
   }
-  bool ok = m_publicKeyPath.empty() || Tls::ensurePublicKey(keys.keyPath, keys.pubPath, error);
-  return ok && Tls::ensureCertificate(keys.keyPath, keys.certPath, error);
+  crypto::X25519KeyPair pair;
+  return crypto::ensureKeyPair(own, pair, error);
 }
 
 // ---------------------------------------------------------------------
@@ -552,6 +613,12 @@ bool BoServerConfig::init(ServerInitResult &result, std::string &error) {
   std::vector<bool> before;
   for (const std::string &file : files) {
     before.push_back(isFile(file));
+  }
+  crypto::X25519KeyFiles own = this->keysX25519();
+  files.push_back(own.keyPath);
+  files.push_back(own.pubPath);
+  for (size_t i = 3; i < files.size(); i++) {
+    before.push_back(isFile(files[i]));
   }
   if (!ensureKeys(error)) {
     return false;

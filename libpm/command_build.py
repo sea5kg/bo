@@ -288,29 +288,40 @@ class CommandBuild:
             "-I", "src/include",
             "-I", "src/third_party/sqlite3/src",
             "-I", "src.wsjcpp/sea5kg_sqlite3_wrapper",
+            "-I", "src/third_party/monocypher",
         ]
 
-    def __compile_sqlite(self, root_dir, cc, sqlite_object, what):
-        """ SQLite (the cache of the files of the server) is in C: it is made into an object
-        file by the C compiler of the toolchain (cc is the command). Returns the path of the
-        object file; what names the step in the messages """
+    def __compile_c(self, root_dir, cc, source, obj_file, what_it_is, what):
+        """ A file in C (SQLite for the cache of the files, Monocypher for the own crypto) is
+        made into an object file by the C compiler of the toolchain (cc is the command).
+        Returns the path of the object file; what names the step in the messages """
         try:
-            code = subprocess.call(
-                cc + ["-O2", "-c", "src/third_party/sqlite3/src/sqlite3.c", "-o", sqlite_object],
-                cwd=root_dir
-            )
+            code = subprocess.call(cc + ["-O2", "-w", "-c", source, "-o", obj_file], cwd=root_dir)
         except OSError as err:
-            self.__fail(1, what + ": could not start " + cc[0] + " (SQLite)", [str(err)])
+            self.__fail(1, what + ": could not start " + cc[0] + " (" + what_it_is + ")", [str(err)])
         if code != 0:
-            self.__fail(code, what + " -> SQLite")
-        return sqlite_object
+            self.__fail(code, what + " -> " + what_it_is)
+        return obj_file
+
+    def __c_objects(self, root_dir, cc, out_dir, what):
+        """ The object files of the C code of bo for one toolchain: SQLite and Monocypher """
+        objects = []
+        os.makedirs(out_dir, exist_ok=True)
+        for name, source in (
+            ("SQLite", "src/third_party/sqlite3/src/sqlite3.c"),
+            ("Monocypher", "src/third_party/monocypher/monocypher.c"),
+        ):
+            objects.append(
+                self.__compile_c(root_dir, cc, source, os.path.join(out_dir, name.lower() + ".o"), name, what)
+            )
+        return objects
 
     def __compile(self, root_dir, win_cxx, win_res):
         """ bo.exe: the same sources as CMakeLists.txt; -static: only the system DLLs are needed """
         win_prefix = win_cxx[:-len("-g++-posix")] if win_cxx.endswith("-g++-posix") else win_cxx[:-len("-g++")]
         win_cc = win_prefix + "-gcc"
-        sqlite_object = self.__compile_sqlite(
-            root_dir, [win_cc], os.path.join(root_dir, "tmp", "win-sqlite3.o"), "windows cross build (" + win_cc + ")"
+        c_objects = self.__c_objects(
+            root_dir, [win_cc], os.path.join(root_dir, "tmp", "win-objects"), "windows cross build (" + win_cc + ")"
         )
         command = [win_cxx, "-std=c++17", "-O2", "-DNDEBUG", "-static", "-pthread"]
         command.append('-DWSJCPP_APP_VERSION="' + self.__config.get_version() + '"')
@@ -318,8 +329,9 @@ class CommandBuild:
         command += self.__sources()
         if win_res:
             command.append(win_res)
-        command.append(sqlite_object)
-        command += ["-o", "bo.exe", "-lws2_32"]
+        command += c_objects
+        # bcrypt: the randomness of the system (BCryptGenRandom)
+        command += ["-o", "bo.exe", "-lws2_32", "-lbcrypt"]
         code = subprocess.call(command, cwd=root_dir)
         if code != 0:
             self.__fail(code, "windows cross build (" + win_cxx + ") -> bo.exe")
@@ -485,12 +497,12 @@ class CommandBuild:
         what = "macos cross build (" + target + ")"
         zig_cc = [zig, "cc", "-target", target + "." + MAC_MIN_VERSION]
         zig_cxx = [zig, "c++", "-target", target + "." + MAC_MIN_VERSION]
-        sqlite_object = self.__compile_sqlite(root_dir, zig_cc, os.path.join(out_dir, "sqlite3.o"), what)
+        c_objects = self.__c_objects(root_dir, zig_cc, out_dir, what)
         command = zig_cxx + ["-std=c++17", "-O2", "-DNDEBUG", "-pthread"]
         command.append('-DWSJCPP_APP_VERSION="' + self.__config.get_version() + '"')
         command += self.__include_dirs()
         command += self.__sources()
-        command.append(sqlite_object)
+        command += c_objects
         command += ["-o", os.path.join(out_dir, "bo")]
         code = subprocess.call(command, cwd=root_dir)
         if code != 0:

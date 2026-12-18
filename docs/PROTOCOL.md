@@ -740,9 +740,10 @@ not even the
 welcome message. Without the TLS library (`libssl.so.3` on Linux, the OpenSSL 3 DLLs next to
 `bo.exe` on Windows) neither the server nor the client starts.
 The implementation of the protection is chosen by `tls-impl` of the server and `tls_impl` of
-the client: `openssl` (the default — everything said here) or `self-crypto`, the own crypto
-of bo, which is being made (the server does not start with it yet). The two do not understand
-each other: a client and a server have to name the same one.
+the client: `openssl` (the default — everything said above) or `self-crypto`, the own crypto
+of bo (below). The two do not understand each other: a client and a server have to name the
+same one; a client of the other implementation is refused at the handshake, before anything of
+the protocol is exchanged.
 
 **Keys of a machine.** Every installation of `bo` has a key pair with a self-signed
 certificate (valid for 10 years) and a public key (PEM `PUBLIC KEY`). The client keeps them
@@ -752,6 +753,39 @@ not use `BO_HOME`). They are created on the first use: by `bo server init` or at
 of the server, by the client at its first connection; `bo config pubkey` creates the
 identity of the client and prints the public key. The fingerprint of the public key is SHA-256 of its DER form (SubjectPublicKeyInfo),
 64 hex characters, the same as `openssl pkey -pubin -outform DER | sha256sum`.
+
+**The second key of a machine.** For the own crypto of bo (`tls-impl: self-crypto`) every
+machine has a pair of X25519 besides: the client `id-x25519.key` (the private key: 32 bytes
+in base64, for the owner only) and `id-x25519.pub` in `BO_HOME`; the server
+`server-x25519.key` and `server-x25519.pub` next to `bo-server.yml`. The file of a public key
+is the block `-----BEGIN BO X25519 PUBLIC KEY-----` with the 32 bytes in base64; the
+fingerprint of the key is the SHA-256 of these 32 bytes (64 hex characters). `bo config
+pubkey` makes both keys of the client and prints them; `bo server init` and the start of the
+server make both keys of the server.
+
+**The own crypto of bo (`tls-impl: self-crypto`).** Instead of TLS: the handshake
+`Noise_XX_25519_ChaChaPoly_SHA256` of the Noise protocol and then the channel of
+ChaCha20-Poly1305 (`src/bo/crypto/`, the primitives are of Monocypher). No library is loaded.
+What is checked after the handshake is the same as with TLS: the server looks the static key
+of the client (its fingerprint) up in the `clients` directories, the client checks the static
+key of the server by `tls_fingerprint` or `known_hosts`; the refusals and the exit codes are
+the same too.
+
+The exchange on the wire:
+
+- Nothing is said in the open: the first byte is the handshake already. Every message is a
+  frame: 2 bytes of the length of the body (big-endian) and the body.
+- The handshake is three messages with no payload, so their bodies are of fixed sizes: the
+  client sends its ephemeral key (32 bytes), the server answers with its ephemeral key, its
+  static key and the two tags (96), the client sends its static key and a tag (64). A frame
+  of another length is the peer of another protocol (a client of TLS starts with `16 03`):
+  the connection is closed at once. The prologue of the handshake is `bo self-crypto 1`.
+- Then every message of the protocol (section 3) is a frame of the channel: the body is the
+  text of the protocol encrypted, with its tag of 16 bytes; a frame is not longer than 65535
+  bytes, a longer text goes in several frames. A frame that is not right (changed on the way,
+  or given for the second time) breaks the connection.
+- There is no notice of the end in this exchange: the end of the data is the socket shut down
+  for writing.
 
 **Server.** The settings are in `bo-server.yml` in the directory of the server (the current
 directory, or the one given by `bo server --config-dir <dir>`); without the file the server
@@ -764,6 +798,8 @@ does not start, `bo server init` creates the default one:
 | `allowed-dirs` | the directories the clients may work in: `TARGET_DIR` has to be one of them or inside one of them — see below |
 | `server-key-private` | the private key of the server (PEM) in a file of your own instead of `server.key` — see below |
 | `server-key-public` | the public key of the server (PEM) — see below; goes only together with `server-key-private` |
+| `server-key-private-x25519` | a private key of X25519 of the server of your own, for `tls-impl: self-crypto`, instead of `server-x25519.key` next to the settings; the key has to exist |
+| `server-key-public-x25519` | where the public key of that key goes (optional: next to the private key); goes only together with `server-key-private-x25519` |
 | `tls-impl` | `openssl` (the default) or `self-crypto` — see above |
 
 Any other key is a mistake: the server does not start and names the key.

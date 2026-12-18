@@ -4,6 +4,15 @@
 
 Utility for sync files (like rsync) and run build on remote server (or Virtual Machine in local network)
 
+## Why bo?
+
+Setting up remote builds usually means gluing together `rsync`, `ssh`, and shell scripts — or installing heavy IDE agents and Python/Docker stacks. **bo** replaces this setup with a single, zero-dependency native binary.
+
+* **First-class Windows support without workarounds:** No WSL, Cygwin, or OpenSSH server configuration headaches. `bo` handles UTF-8 paths natively, runs as a proper Windows Service (`bo win-service`), and works identically across Windows, Linux, and macOS.
+* **Sync & Build in one workflow:** Push local changes (`bo sync`), trigger remote builds (`bo remote run`), and pull compiled artifacts back (`bo sync back`) — or chain everything into a single pipeline (`bo build`).
+* **Zero runtime bloat:** Unlike Ansible/Fabric (Python) or VS Code/CLion Remote (gigabytes of RAM on the host), `bo` is written in C++17 and only needs OpenSSL 3 at runtime.
+* **Granular security out of the box:** Every connection uses mandatory mutual TLS authentication. Instead of giving a build script full SSH access to your machine, you restrict clients to specific directories (`allowed-dirs`) and permissions (`rights`) in `bo-server.yml`.
+
 ```
 $ bo help
 Welcome to bo (v0.2.2)!
@@ -209,13 +218,23 @@ The tests are written in C++ (`src/tests/`); `./build_simple.sh` runs them all t
 How to run one test, point the tests to another binary and check the windows build under
 Wine — see [docs/TESTS.md](docs/TESTS.md).
 
+The tests of the commands are written in python; one command runs them all (the scenarios
+with a server in `tests/scenarios/`, and the commands without the server in
+`tests/command_tests.py`):
+
+```sh
+$ python3 tests/command_tests.py            # everything, about ten seconds
+$ python3 tests/command_tests.py pubkey     # only the tests with 'pubkey' in the name
+```
+
 ## Security
 
 The connection between the client and the server is always TLS, from its first byte: nothing
 travels in the open, not even the version of the server. And the server accepts a machine
 only when it shows the certificate of one of the keys in its `clients` directories — so both
 sides always
-know who they talk to. Without the TLS library neither the server nor the client starts.
+know who they talk to. Without the TLS library neither the server nor the client starts —
+unless they talk the own crypto of bo (`tls-impl: self-crypto`, below), which needs no library.
 
 Every machine gets its keys on the first use: the client an identity (`id.key`, `id.crt`,
 `id.pub`) in `BO_HOME`, the server `server.key`, `server.crt`, `server.pub` in its config
@@ -245,8 +264,10 @@ creates the default one, see "Run bo server" below):
 | `allowed-dirs` | the directories the clients may work in: the target directory of a client has to be one of them or inside one of them; without the key any directory is allowed, see "Run bo server" |
 | `server-key-private` | a private key of the server of your own instead of `server.key` next to the settings, see "Run bo server" |
 | `server-key-public` | where the public key of that key goes (optional) |
+| `server-key-private-x25519` | a private key of X25519 of the server of your own for the own crypto, instead of `server-x25519.key` next to the settings; the key has to exist |
+| `server-key-public-x25519` | where the public key of that key goes (optional: next to the private key) |
 | `rights` | what the clients may do besides the synchronization — `remote-run`, `remote-ps`, `remote-kill` for `default` and for the machines named by the file of their key; without the key everything is allowed, see "The rights of the clients" |
-| `tls-impl` | the implementation of the secure connection: `openssl` (the default — TLS of the library of OpenSSL) or `self-crypto` (the own crypto of bo; it is being made, the server does not start with it yet). A client has to name the same one (`tls_impl` of its `config.yml`): the two do not understand each other |
+| `tls-impl` | the implementation of the secure connection: `openssl` (the default — TLS of the library of OpenSSL) or `self-crypto` (the own crypto of bo: no library is needed), see "The own crypto of bo" below |
 
 A key that is not in this list is a mistake: the server does not start and names the key. TLS is always used now.
 
@@ -256,7 +277,37 @@ A key that is not in this list is a mistake: the server does not start and names
 $ bo config pubkey
 ```
 
-prints the public key of this machine (`BO_HOME/id.pub`) and its sha-256.
+prints the public key of this machine (`BO_HOME/id.pub`) and its sha-256 — and the second
+key of the machine, for the own crypto of bo (`BO_HOME/id-x25519.pub`, a key of X25519) with
+its sha-256. Both are made when there are none.
+
+The second key is for the servers with `tls-impl: self-crypto` (below). It is another pair,
+so it has its own fingerprint (the SHA-256 of the 32 bytes of the public key). The file of the
+private key is `BO_HOME/id-x25519.key` (32 bytes in base64, for the owner only), the file of
+the public key is the block `-----BEGIN BO X25519 PUBLIC KEY-----` — the same block is
+printed, and it is what goes to the server. The server keeps its own pair of X25519 in
+`server-x25519.key` and `server-x25519.pub` next to `bo-server.yml` (`bo server init` and the
+start of the server make them; `server-key-private-x25519` names a private key of your own).
+
+### The own crypto of bo (`tls-impl: self-crypto`)
+
+Besides TLS of OpenSSL the server and the client can talk in the own crypto of bo: the
+handshake `Noise_XX_25519_ChaChaPoly_SHA256` of the [Noise protocol](https://noiseprotocol.org)
+and then the channel of ChaCha20-Poly1305. No library is needed for it: the primitives are
+X25519, ChaCha20 and Poly1305 of [Monocypher](https://monocypher.org) and SHA-256 of bo
+(`src/bo/crypto/`). `openssl` stays the default.
+
+- The server: `tls-impl: self-crypto` in `bo-server.yml`; the client: `tls_impl: self-crypto`
+  of that server in `config.yml`. The two have to match: the implementations do not understand
+  each other, and a client of the other one is told so at once.
+- The trust is the same as with TLS: the server lets in the machines whose key lies in its
+  `clients` directories — the block `BO X25519 PUBLIC KEY` goes into the same file as the PEM
+  key (`bo config pubkey` prints both); the client checks the server by `tls_fingerprint` or
+  `known_hosts`, with the fingerprint of the key of X25519 of the server.
+- The handshake is made of the primitives of Monocypher on the vectors of the RFCs and of the
+  Noise protocol (`test_bo_self_crypto`); it was not looked through by a cryptographer.
+
+The details of the exchange are in [docs/PROTOCOL.md](docs/PROTOCOL.md), section 10.
 
 - **Server**: put the public key of every allowed client as a file into a directory listed
   under `clients` in `bo-server.yml` (by default one — `clients` next to it): one file per
@@ -320,9 +371,9 @@ clients:
   # - D:/bo/keys/team          # as many directories as you like
 
 # The implementation of the secure connection: openssl is TLS of the library of OpenSSL,
-# loaded at run time (the default); self-crypto is the own crypto of bo (it is being made:
-# the server does not start with it yet). The two do not understand each other: a client
-# names the same one in its config (tls_impl).
+# loaded at run time (the default); self-crypto is the own crypto of bo, no library is
+# needed for it, and the clients prove a key of X25519. The two do not understand each
+# other: a client names the same one in its config (tls_impl).
 # tls-impl: openssl
 
 # The keys of the server itself: by default server.key, server.crt and server.pub are made
@@ -331,6 +382,12 @@ clients:
 # it too, the same path with .crt):
 # server-key-private: D:/bo/keys/server.key
 # server-key-public: D:/bo/keys/server.pub
+
+# The keys of the server for the own crypto ('tls-impl: self-crypto'): by default
+# server-x25519.key and server-x25519.pub are made in the directory of this file too.
+# Your own private key of X25519 (the public key is made from it when it is missing):
+# server-key-private-x25519: D:/bo/keys/server-x25519.key
+# server-key-public-x25519: D:/bo/keys/server-x25519.pub
 
 # The directories the clients may work in: the target directory of a client has to be one
 # of them or inside one of them: only there the files are updated and the remote commands
@@ -695,3 +752,5 @@ In a subdirectory of the project `bo diff` and `bo remote ls` work for that dire
 - [SQLITE](https://www.sqlite.org/download.html) (v3.53.1) - SQLite is in the Public Domain
 - [HowardHinnant/date](https://github.com/HowardHinnant/date) (v3.0.4) - Parser for datetime
 - [nlohmann/json](https://github.com/nlohmann/json) (v3.12.0) - Reader/Writer for json format
+- [monocypher](https://monocypher.org/) (v4.0.3) - Reader/Writer for json format (BSD-2-Clause, or CC-0)
+

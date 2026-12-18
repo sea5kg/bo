@@ -91,10 +91,13 @@ class Files:
 
 
 class Scenario:
-    def __init__(self, name="bo", rights=None, client="key"):
-        # rights: 'rights' of bo-server.yml; client: the name of the file of the key of this machine
+    def __init__(self, name="bo", rights=None, client="key", tls_impl="openssl"):
+        # rights: 'rights' of bo-server.yml; client: the name of the file of the key of this machine;
+        # tls_impl: the implementation of the secure connection on both sides ('openssl' or
+        # 'self-crypto', the own crypto of bo)
         self.rights = rights
         self.client = client
+        self.tls_impl = tls_impl
         self.dir = Path(tempfile.mkdtemp(prefix="bo-scenario-" + name + "-"))
         self.project = Files(self.dir / "project")
         self.server = Files(self.dir / "server")
@@ -111,11 +114,18 @@ class Scenario:
         bo_server.write_text(
             bo_server.read_text(encoding="utf-8").replace("port: 4319", "port: " + str(self.port)), encoding="utf-8"
         )
+        if self.tls_impl != "openssl":
+            bo_server.write_text(
+                bo_server.read_text(encoding="utf-8") + "tls-impl: " + self.tls_impl + "\n", encoding="utf-8"
+            )
         if self.rights is not None:
             bo_server.write_text(bo_server.read_text(encoding="utf-8") + rights_text(self.rights), encoding="utf-8")
         self.home.mkdir()
         self.bo("config", "pubkey")
-        shutil.copy(self.home / "id.pub", self.settings / "clients" / (self.client + ".pub"))
+        # both keys of the machine: the PEM one (openssl) and the one of X25519 (the own crypto)
+        keys = (self.home / "id.pub").read_text(encoding="utf-8")
+        keys += (self.home / "id-x25519.pub").read_text(encoding="utf-8")
+        (self.settings / "clients" / (self.client + ".pub")).write_text(keys, encoding="utf-8")
         (self.home / "config.yml").write_text(
             "bo_version: test\n"
             "workdirs:\n"
@@ -125,24 +135,39 @@ class Scenario:
             '        host: "127.0.0.1"\n'
             "        port: " + str(self.port) + "\n"
             "        target_dir: " + quoted(self.server.path.as_posix()) + "\n"
-            "        cache_path: " + quoted((self.home / "cache.sqlite").as_posix()) + "\n",
+            "        cache_path: " + quoted((self.home / "cache.sqlite").as_posix()) + "\n"
+            + ("        tls_impl: " + quoted(self.tls_impl) + "\n" if self.tls_impl != "openssl" else ""),
             encoding="utf-8",
         )
-        self.log = (self.dir / "server.log").open("wb")
+        self.start_server()
+        return self
+
+    def start_server(self):
+        """Starts the server of the scenario: it reads its settings and its keys at the start"""
+        self.log = (self.dir / "server.log").open("ab")
         self.process = subprocess.Popen(
             [BO, "server"], cwd=self.settings, stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT
         )
         wait_port(self.port)
-        return self
 
-    def __exit__(self, error, *_):
+    def stop_server(self):
         if self.process is not None:
             self.process.terminate()
             try:
                 self.process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 self.process.kill()
-        self.log.close()
+            self.process = None
+        if self.log is not None:
+            self.log.close()
+            self.log = None
+
+    def server_log(self):
+        """What the server printed so far"""
+        return (self.dir / "server.log").read_text(encoding="utf-8", errors="replace")
+
+    def __exit__(self, error, *_):
+        self.stop_server()
         if error is None:
             shutil.rmtree(self.dir)
         else:

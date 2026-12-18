@@ -46,7 +46,7 @@ namespace bo {
 // understand each other: a client has to name the one its server uses
 enum class TlsImpl {
   openssl,    // TLS of the library of OpenSSL, loaded at run time — the default
-  selfCrypto, // the own crypto of bo
+  selfCrypto, // the own crypto of bo: the handshake Noise_XX_25519_ChaChaPoly_SHA256 and its channel
 };
 
 // The name as it is written in the config: "openssl", "self-crypto"
@@ -55,8 +55,5 @@ std::string tlsImplName(TlsImpl impl);
 // The name from the config as the implementation. Returns false with the reason naming
 // what was got
 bool parseTlsImpl(const std::string &name, TlsImpl &impl, std::string &error);
-
-// Why the implementation can not be used in this version of bo; "" when it can
-std::string tlsImplUnavailable(TlsImpl impl);
 
 } // namespace bo

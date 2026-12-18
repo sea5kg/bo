@@ -42,6 +42,7 @@
 #include <vector>
 
 #include "bo/bo_tls_impl.h"
+#include "bo/crypto/bo_keys.h"
 #include "bo_global.h"
 
 namespace bo {
@@ -187,9 +188,17 @@ public:
   // Where the keys of the server are
   ServerKeys keys() const;
 
+  // Where the keys for the own crypto ('tls-impl: self-crypto') are: server-x25519.key and
+  // server-x25519.pub in the config directory, or the files of 'server-key-private-x25519'
+  // and 'server-key-public-x25519' (the public key of X25519 is made from the private one
+  // when the file is not named)
+  crypto::X25519KeyFiles keysX25519() const;
+
   // The keys of the server: the missing files are made — server.key, server.crt and
   // server.pub in the config directory (a new key), or the certificate and the public key of
-  // the private key of the settings (that key has to exist). Returns false with the error
+  // the private key of the settings (that key has to exist). The keys for the own crypto are
+  // made too: a private key of your own has to exist, its public key is made from it when it
+  // is missing. Returns false with the error
   bool ensureKeys(std::string &error);
 
 private:
@@ -200,6 +209,8 @@ private:
   std::vector<std::string> m_clients;
   std::string m_privateKeyPath; // 'server-key-private': "" — server.key in the config directory
   std::string m_publicKeyPath;  // 'server-key-public': "" — the certificate, or server.pub in the directory
+  std::string m_privateKeyPathX25519; // 'server-key-private-x25519': "" — server-x25519.key in the config directory
+  std::string m_publicKeyPathX25519;  // 'server-key-public-x25519': "" — next to the private key
   std::vector<std::string> m_allowedDirs; // 'allowed-dirs': absolute paths
   bool m_allowedDirsListed = false;       // the key is in the file
   bool m_rightsListed = false;            // 'rights' is in the file

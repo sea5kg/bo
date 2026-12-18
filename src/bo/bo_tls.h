@@ -40,6 +40,8 @@
 #include <string>
 #include <vector>
 
+#include "bo/bo_tls_impl.h"
+#include "bo/crypto/bo_noise.h"
 #include "bo/utils/bo_utils.h"
 
 namespace bo {
@@ -47,8 +49,39 @@ namespace bo {
 struct SslSt;    // SSL of OpenSSL (opaque)
 struct SslCtxSt; // SSL_CTX of OpenSSL (opaque)
 
+// What a secure connection gives, whichever implementation is behind it: TLS of OpenSSL (the
+// class Tls) or the own crypto of bo (SelfCryptoSession, bo_self_crypto.h). Socket works
+// through this interface only
+class TlsSession {
+public:
+  virtual ~TlsSession() = default;
+
+  // > 0: the number of the bytes read, 0: the peer closed the connection, -1: error or timeout
+  virtual int read(char *buf, int maxSize) = 0;
+
+  // Returns false if the data (not more than one TLS record, 16 KB) could not be sent completely
+  virtual bool write(const char *buf, int size) = 0;
+
+  // SHA-256 of the certificate of the peer, as a hex string
+  virtual bool peerFingerprint(std::string &fingerprint) const = 0;
+
+  // SHA-256 of the public key of the peer (hex); with TLS: of the peer's certificate, empty
+  // without a peer certificate. With the own crypto: of the static key of the peer
+  virtual bool peerPublicKeyHash(std::string &hash) const = 0;
+
+  // Closes the session and frees it; the socket itself stays open
+  virtual void shutdown() = 0;
+
+  // Says "no more data from me" and keeps the session for reading. Returns false when the
+  // notice could not be sent
+  virtual bool closeNotify() = 0;
+
+  virtual bool timedOut() const = 0;
+};
+
 // The TLS settings shared by any number of sessions (SSL_CTX): the certificate of a server
-// is loaded once here, not for every connection
+// is loaded once here, not for every connection. Or, for the own crypto of bo ('tls-impl:
+// self-crypto'), the static key of this side
 class TlsContext {
 public:
   TlsContext();
@@ -70,13 +103,22 @@ public:
   // validated here: it is checked by its fingerprint and its public key
   static TlsContext createClient(const std::string &certPath, const std::string &keyPath, std::string &error);
 
-  bool isValid() const {
-    return m_ctx != nullptr;
+  // The own crypto of bo with the static key of this side. The side is given to
+  // Socket::startTls (the client starts the handshake, the server answers)
+  static TlsContext createSelfCrypto(const crypto::X25519KeyPair &ownKey, std::string &error);
+
+  bool isValid() const;
+
+  TlsImpl impl() const {
+    return m_impl;
   }
 
 private:
   friend class Tls;
+  friend class SelfCryptoSession;
   SslCtxSt *m_ctx;
+  TlsImpl m_impl = TlsImpl::openssl;
+  crypto::X25519KeyPair m_ownKey; // of the own crypto
 };
 
 // The identity of this machine: the private key, a self-signed certificate for TLS
@@ -91,11 +133,16 @@ struct Identity {
 
 // TLS on top of an established connection using OpenSSL loaded at run time
 // (dlopen / LoadLibrary): nothing has to be linked against libssl, and without
-// the library the rest of bo keeps working
-class Tls {
+// the library the rest of bo keeps working. One of the two implementations of
+// TlsSession; the other is the own crypto of bo (SelfCryptoSession,
+// bo_self_crypto.h)
+class Tls : public TlsSession {
 public:
   // Loads libssl/libcrypto (once). Returns false and fills the error if they are not available
   static bool load(std::string &error);
+
+  // Are the libraries of OpenSSL loaded already?
+  static bool isLoaded();
 
   // The version of the loaded OpenSSL (for logs), or "not loaded"
   static std::string version();
@@ -126,16 +173,19 @@ public:
   static bool certificateFingerprint(const std::string &certPath, std::string &fingerprint, std::string &error);
 
   // The public keys of a file (authorized_keys / known_hosts): PEM "PUBLIC KEY" and
-  // "CERTIFICATE" blocks, lines outside of the blocks (comments) are ignored.
+  // "CERTIFICATE" blocks, and the blocks "BO X25519 PUBLIC KEY" of the own crypto; lines
+  // outside of the blocks (comments) are ignored.
   // Returns the SHA-256 hashes of the public keys (hex): the hash of the DER
-  // SubjectPublicKeyInfo, the same as `openssl pkey -pubin -outform DER | sha256sum`
+  // SubjectPublicKeyInfo, the same as `openssl pkey -pubin -outform DER | sha256sum`; of a
+  // key of X25519: the hash of its 32 bytes. The PEM blocks need the library of OpenSSL;
+  // without it the keys of X25519 are read all the same
   static bool publicKeyHashesFromFile(const std::string &path, std::vector<std::string> &hashes, std::string &error);
 
   // The same for the text of a PEM block ("-----BEGIN PUBLIC KEY-----" or "-----BEGIN CERTIFICATE-----")
   static bool publicKeyHashOfPem(const std::string &pem, std::string &hash);
 
   Tls();
-  ~Tls();
+  ~Tls() override;
   Tls(const Tls &) = delete;
   Tls &operator=(const Tls &) = delete;
 
@@ -147,25 +197,25 @@ public:
   bool handshake(std::string &error);
 
   // > 0: the number of the bytes read, 0: the peer closed the connection, -1: error or timeout
-  int read(char *buf, int maxSize);
+  int read(char *buf, int maxSize) override;
 
   // Returns false if the data (not more than one TLS record, 16 KB) could not be sent completely
-  bool write(const char *buf, int size);
+  bool write(const char *buf, int size) override;
 
   // SHA-256 of the certificate of the peer, as a hex string
-  bool peerFingerprint(std::string &fingerprint) const;
+  bool peerFingerprint(std::string &fingerprint) const override;
 
   // SHA-256 of the public key of the peer's certificate, as a hex string (empty without a peer certificate)
-  bool peerPublicKeyHash(std::string &hash) const;
+  bool peerPublicKeyHash(std::string &hash) const override;
 
   // Closes the TLS session ("close_notify") and frees it; the socket itself stays open
-  void shutdown();
+  void shutdown() override;
 
   // Says "no more data from me" ("close_notify") and keeps the session for reading.
   // Returns false when the notice could not be sent
-  bool closeNotify();
+  bool closeNotify() override;
 
-  bool timedOut() const {
+  bool timedOut() const override {
     return m_timedOut;
   }
 

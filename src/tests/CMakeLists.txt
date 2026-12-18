@@ -8,6 +8,18 @@
 #   test_bo_remote     remote commands, error handling and the CLI
 #   test_bo_tls        TLS, the fingerprint pinning, the trust question, mutual authentication
 #   test_bo_server     the settings of the server: bo-server.yml, 'bo server init', --config-dir
+#   test_bo_self_crypto  the own crypto of bo (SHA-256, HMAC, HKDF, X25519, the Noise handshake):
+#                       a unit test without the server
+
+# The own crypto of bo ('tls-impl: self-crypto'): behind Socket::startTls, so every test that
+# links the socket links it too; test_bo_self_crypto tests it as a whole
+set(BO_TEST_CRYPTO_SOURCES
+    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/crypto/bo_sha256.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/crypto/bo_random.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/crypto/bo_noise.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/crypto/bo_keys.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/monocypher/monocypher.c"
+)
 
 set(BO_TEST_BO_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/utils/bo_utils.cpp"
@@ -15,6 +27,8 @@ set(BO_TEST_BO_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_socket.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_tls.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_tls_impl.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_self_crypto.cpp"
+    ${BO_TEST_CRYPTO_SOURCES}
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/utils/bo_process.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_ignore.cpp" # listFilesRecursive needs it
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/server/bo_server_processes.cpp"
@@ -72,6 +86,25 @@ foreach(BO_TEST_TARGET test_bo_protocol test_bo_sync test_bo_remote test_bo_tls 
         ENVIRONMENT "BO_TEST_CLIENT=$<TARGET_FILE:bo>;BO_TEST_SERVER=$<TARGET_FILE:bo>"
     )
 endforeach()
+
+# The own crypto of bo ('tls-impl: self-crypto'): SHA-256, HMAC, HKDF, the randomness, X25519,
+# the Noise handshake and the files of the keys — on the vectors of the RFCs and of the Noise
+# protocol. A fast test without the server: only the crypto, the utils of bo (the files of the
+# keys need them) and Monocypher are linked into it
+add_executable(test_bo_self_crypto test_bo_self_crypto.cpp
+    ${BO_TEST_CRYPTO_SOURCES}
+    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/utils/bo_utils.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/bo_ignore.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/md5/md5.cpp"
+)
+target_include_directories(test_bo_self_crypto PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/.." "${PROJECT_SOURCE_DIR}/src/third_party"
+)
+if(WIN32)
+    target_link_libraries(test_bo_self_crypto bcrypt)
+endif()
+set_target_properties(test_bo_self_crypto PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
+add_test(NAME test_bo_self_crypto COMMAND test_bo_self_crypto)
 
 # the base of the cache of the files
 foreach(BO_TEST_TARGET test_bo_server test_bo_remote)

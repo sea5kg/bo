@@ -61,6 +61,15 @@ list (APPEND WSJCPP_SOURCES "src/bo/utils/bo_yaml.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/bo_socket.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/bo_tls.cpp")
 list (APPEND WSJCPP_SOURCES "src/bo/bo_tls_impl.cpp")
+# the own crypto of bo ('tls-impl: self-crypto'): on the primitives of Monocypher (vendored, not changed)
+list (APPEND WSJCPP_SOURCES "src/bo/crypto/bo_sha256.cpp")
+list (APPEND WSJCPP_SOURCES "src/bo/crypto/bo_random.cpp")
+list (APPEND WSJCPP_SOURCES "src/bo/crypto/bo_noise.cpp")
+list (APPEND WSJCPP_SOURCES "src/bo/crypto/bo_keys.cpp")
+list (APPEND WSJCPP_SOURCES "src/bo/bo_self_crypto.cpp")
+list (APPEND WSJCPP_SOURCES "src/third_party/monocypher/monocypher.c")
+# the warnings of the vendored C code are not ours to fix
+set_source_files_properties(src/third_party/monocypher/monocypher.c PROPERTIES COMPILE_OPTIONS "-w")
 list (APPEND WSJCPP_SOURCES "src/bo/utils/bo_process.cpp")
 
 list (APPEND WSJCPP_SOURCES "src/bo/client/bo_client_files_cache.cpp")
@@ -87,14 +96,16 @@ add_subdirectory(src/third_party/sqlite3)
 list (APPEND WSJCPP_LIBRARIES sqlite3-static)
 list (APPEND WSJCPP_INCLUDE_DIRS "${PROJECT_SOURCE_DIR}/src/third_party/sqlite3/src")
 list (APPEND WSJCPP_INCLUDE_DIRS "${PROJECT_SOURCE_DIR}/src/third_party")
+list (APPEND WSJCPP_INCLUDE_DIRS "${PROJECT_SOURCE_DIR}/src/third_party/monocypher")
 
 include_directories(${WSJCPP_INCLUDE_DIRS})
 
 add_executable (bo ${WSJCPP_SOURCES})
 
 if(WIN32)
-    target_link_libraries(bo ${WSJCPP_LIBRARIES} ws2_32 secur32)  # winsock; LSA (the rights of a service account);
-                                                                  # LoadLibrary needs no library
+    # winsock; LSA (the rights of a service account); the randomness of the system
+    # (BCryptGenRandom). LoadLibrary needs no library
+    target_link_libraries(bo ${WSJCPP_LIBRARIES} ws2_32 secur32 bcrypt)
 else()
     target_link_libraries(bo ${WSJCPP_LIBRARIES} pthread ${CMAKE_DL_LIBS})
 endif()

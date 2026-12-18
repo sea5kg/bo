@@ -31,6 +31,7 @@
 
 #include "bo/bo_server.h"
 #include "bo/server/bo_server_config.h"
+#include "bo/crypto/bo_keys.h"
 #include "bo_server_database.h"
 #include "bo/utils/bo_yaml.h"
 #include "bo_test_protocol.h"
@@ -1555,15 +1556,75 @@ void testTlsImplSetting() {
   std::string settingsText = "port: " + std::to_string(SERVER_PORT) + "\nclients:\n  - ./clients\n";
   writeFile(config.configPath(), "tls-impl: self-crypto\n" + settingsText);
   check(config.load(error) && config.tlsImpl() == TlsImpl::selfCrypto, "'tls-impl: self-crypto' is read");
-  RunResult result = serverExitsAtOnce(dir);
-  check(result.exitCode == 31 && contains(result.output, "'tls-impl: self-crypto'") &&
-            contains(result.output, "not made yet"),
-        "'tls-impl: self-crypto': the own crypto is not made yet — the server does not start, exit code 31, "
-        "and says why");
+  // The server of the own crypto: a client of the own crypto gets in, a client of openssl
+  // does not. The fingerprint of the server is the one of its key of X25519
+  TestServer own;
+  if (checkStarted(own, dir, "'tls-impl: self-crypto': the server starts with the own crypto of bo")) {
+    std::string publicKeyFile;
+    std::string fingerprint;
+    if (readFile(config.keysX25519().pubPath, publicKeyFile)) {
+      std::vector<std::array<uint8_t, 32>> keys = crypto::publicKeysInText(publicKeyFile);
+      if (!keys.empty()) {
+        fingerprint = crypto::fingerprintOf(keys[0]);
+      }
+    }
+    std::string log = joinedTail(own);
+    bool named =
+        !fingerprint.empty() && contains(log, "The own crypto of bo (Noise_XX_25519_ChaChaPoly_SHA256)") &&
+        contains(log, "public key sha256 " + fingerprint);
+    check(named, withGot("... the log names the own crypto and the fingerprint of the key of the server", log));
+    // a machine with both keys; it is let in by the one of X25519
+    std::string home = prepareTestDir("test_bo_server/tls_impl/home");
+    setEnvVar("BO_HOME", home);
+    std::string work = prepareTestDir("test_bo_server/tls_impl/project");
+    std::string target = prepareTestDir("test_bo_server/tls_impl/target");
+    writeFile(pathJoin(work, "hello.txt"), "hello\n");
+    runBo({"config", "pubkey"}, work);
+    std::string pem;
+    std::string x25519;
+    std::string machine = pathJoin(pathJoin(dir, "clients"), "the-machine.pub"); // both keys of the machine
+    bool keys = readFile(pathJoin(home, "id.pub"), pem) && readFile(pathJoin(home, "id-x25519.pub"), x25519) &&
+                writeFile(machine, pem + x25519);
+    std::string clientHash;
+    for (const std::array<uint8_t, 32> &key : crypto::publicKeysInText(x25519)) {
+      clientHash = crypto::fingerprintOf(key);
+    }
+    writeTestConfig(work, target, home, SERVER_PORT, {{"tls_fingerprint", fingerprint}, {"tls_impl", "self-crypto"}});
+    RunResult synced = runBo({"sync"}, work, "");
+    bool in = keys && synced.exitCode == 0 && isFile(pathJoin(target, "hello.txt")) &&
+              contains(synced.output, "TLS (self-crypto)") &&
+              contains(synced.output, "the server public key sha256 " + fingerprint) &&
+              contains(joinedTail(own), "TLS established with") &&
+              contains(joinedTail(own), "the client public key sha256 " + clientHash);
+    check(in, withGot("... a client with 'tls_impl: self-crypto' gets in and syncs: the key of X25519 of the machine "
+                      "lies in clients, the fingerprints are checked on both sides",
+                      synced.output));
+    // the key of X25519 of the machine is taken out of clients: refused, like a PEM key that is not there
+    bool refusedKeys = writeFile(machine, pem);
+    RunResult stranger = runBo({"sync"}, work, "");
+    check(refusedKeys && stranger.exitCode == 12 &&
+                      contains(stranger.output, "The server does not accept the key of this machine") &&
+                      contains(stranger.output, "BO X25519 PUBLIC KEY"),
+          withGot("... without the key of X25519 in clients the machine is refused, and the client shows the key "
+                  "it needs",
+                  stranger.output));
+    writeFile(machine, pem + x25519);
+    writeTestConfig(work, target, home, SERVER_PORT, {{"tls_fingerprint", fingerprint}, {"tls_impl", "openssl"}});
+    RunResult wrong = runBo({"sync"}, work, "");
+    check(wrong.exitCode == 12 && contains(wrong.output, "tls_impl") &&
+                      contains(joinedTail(own), "does not speak the own crypto"),
+          withGot("... a client with 'tls_impl: openssl' does not get in: it is said at once what to look at",
+                  wrong.output));
+  }
   writeFile(config.configPath(), "tls-impl: openssl\n" + settingsText);
   TestServer server;
   if (checkStarted(server, dir, "'tls-impl: openssl': the server starts as usual")) {
-    check(contains(joinedTail(server), "TLS (openssl): "), "... and the log names the implementation");
+    std::string log;
+    for (int i = 0; i < 50 && !contains(log, "TLS ("); i++) { // the lines may still be on their way from the server
+      sleepSeconds(0.1);
+      log = joinedTail(server);
+    }
+    check(contains(log, "TLS (openssl): "), withGot("... and the log names the implementation", log));
   }
 }
 

@@ -57,8 +57,4 @@ bool parseTlsImpl(const std::string &name, TlsImpl &impl, std::string &error) {
   return false;
 }
 
-std::string tlsImplUnavailable(TlsImpl impl) {
-  return impl == TlsImpl::selfCrypto ? "the own crypto of bo is not made yet: use openssl (the default)" : "";
-}
-
 } // namespace bo

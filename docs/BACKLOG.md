@@ -22,23 +22,28 @@
 
 ## The own crypto of bo (tls-impl: self-crypto): the steps
 
-The preparation is done: `tls-impl` of the server and `tls_impl` of the client choose
-`openssl` (the default — everything as before) or `self-crypto`, which is not made yet (the
-server does not start with it, exit code 31; the client exits with 12). The two do not
-understand each other: a client and a server are switched together. What is left:
+`tls-impl` of the server and `tls_impl` of the client choose `openssl` (the default —
+everything as before) or `self-crypto`, the own crypto of bo. The two do not understand each
+other: a client and a server are switched together. What is left:
 
-1. The primitives: Monocypher 4.0.3 (X25519, ChaCha20-Poly1305; the archive from
-   monocypher.org, its sha-512 is the one the site names) vendored like sqlite3 and md5;
-   own SHA-256, HMAC and HKDF; the randomness of the system. Unit tests on the vectors of
-   the RFCs (7748, 8439, 6234, 5869) — a fast test of ctest
-2. The handshake Noise_XX_25519_ChaChaPoly_SHA256, the transport and the frames: both sides
+1. ~~The primitives: Monocypher 4.0.3 (X25519, ChaCha20-Poly1305) vendored like sqlite3 and
+   md5; own SHA-256, HMAC and HKDF; the randomness of the system. Unit tests on the vectors
+   of the RFCs~~ (done: `src/bo/crypto/`, `src/third_party/monocypher/`; the test is
+   `test_bo_self_crypto`, 55 checks without the server)
+2. ~~The handshake Noise_XX_25519_ChaChaPoly_SHA256, the transport and the frames: both sides
    come to the same keys; a foreign key, a changed or a repeated message is a refusal; the
-   check against the official vectors of Noise
-3. The keys and the files for self-crypto: raw keys of 32 bytes, `bo config pubkey`,
-   `server-key-private` / `server-key-public`, the fingerprints
-4. The integration: self-crypto behind `Tls`, `TlsContext` and `Socket::startTls`; the
+   check against the official vectors of Noise~~ (done: on the official vectors of noise-c
+   and Cacophony, `misc/self_crypto.md` says what was found in them)
+3. ~~The keys and the files for self-crypto: raw keys of 32 bytes, `bo config pubkey`,
+   `server-key-private` / `server-key-public`, the fingerprints~~ (done: the keys of X25519
+   are `id-x25519.key` / `id-x25519.pub` of the client and `server-x25519.key` /
+   `server-x25519.pub` of the server, or the files of `server-key-private-x25519` /
+   `server-key-public-x25519`; `src/bo/crypto/bo_keys.{h,cpp}`)
+4. ~~The integration: self-crypto behind `Tls`, `TlsContext` and `Socket::startTls`; the
    server and the client follow `tls-impl` / `tls_impl`; the keys in `clients`, the pinning
-   and known_hosts work as with openssl
+   and known_hosts work as with openssl~~ (done: `TlsSession` is the interface, `Tls` and
+   `SelfCryptoSession` (`src/bo/bo_self_crypto.{h,cpp}`) are the two behind it; the python
+   scenarios of `tests/scenarios/test_self_crypto.py` run it on both sides)
 5. The tests on the new handshake (the raw client of test_bo_protocol, test_bo_tls, the
    scenarios) and the switch of the whole suite: `BO_TEST_TLS_IMPL` and the parameter
    `tls_impl` of a python scenario

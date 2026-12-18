@@ -58,6 +58,7 @@
 #include "bo_global.h"
 #include "bo_process.h"
 #include "bo_socket.h"
+#include "bo/crypto/bo_keys.h"
 #include "bo_tls.h"
 #include "bo/utils/bo_utils.h"
 #include "bo/utils/bo_yaml.h"
@@ -458,10 +459,16 @@ private:
     std::string error;
     if (!m_socket.startTls(*m_security.tls, true, error)) {
       std::string list = joinPaths(m_security.config.clients());
-      log(
-        "TLS with " + m_peer + " failed: " + error + " (a client certificate is required: 'bo config pubkey' on the "
-        "machine prints the key that has to be in " + list + ")"
-      );
+      if (m_security.config.tlsImpl() == TlsImpl::selfCrypto) {
+        log("The own crypto with " + m_peer + " failed: " + error +
+            " (the client needs 'tls_impl: self-crypto' in its config, and the second key of the machine — "
+            "'bo config pubkey' prints it — has to be in " + list + ")");
+      } else {
+        log(
+          "TLS with " + m_peer + " failed: " + error + " (a client certificate is required: 'bo config pubkey' on the "
+          "machine prints the key that has to be in " + list + ")"
+        );
+      }
       return false;
     }
     std::string hash;
@@ -483,6 +490,9 @@ private:
                       : !loaded          ? error
                       : authorized.empty() ? "there are no keys in " + (list.empty() ? "bo-server.yml" : list)
                                           : "the key is not in " + list;
+    if (!shown && m_security.config.tlsImpl() == TlsImpl::selfCrypto) {
+      why = "the handshake did not come that far"; // the client is not of the own crypto, most likely
+    }
     log(
       "Rejected " + m_peer + ": the public key of the client (" + (hash.empty() ? "none" : "sha256 " + hash) +
       ") is not accepted: " + why
@@ -1483,34 +1493,57 @@ ServerSecurity BoServer::initSecurity() {
   log("Settings: " + m_config.configPath());
   security.config = m_config;
   std::string error;
-  std::string notYet = tlsImplUnavailable(m_config.tlsImpl());
-  if (!notYet.empty()) {
-    fatal(31, "'tls-impl: " + tlsImplName(m_config.tlsImpl()) + "' in " + m_config.configPath() + ": " + notYet);
-  }
-  if (!Tls::load(error)) {
+  const bool ownCrypto = m_config.tlsImpl() == TlsImpl::selfCrypto;
+  // The library of OpenSSL is loaded in any case (the keys of openssl are made for the case
+  // of switching); it has to be there for 'tls-impl: openssl' only
+  bool opensslHere = Tls::load(error);
+  if (!opensslHere && !ownCrypto) {
     fatal(31, "TLS is required, but it is not available: " + error);
   }
   ServerKeys keys = m_config.keys();
   if (!m_config.ensureKeys(error)) {
     fatal(31, "The keys of the server: " + error);
   }
-  security.keyPath = keys.keyPath;
-  security.certPath = keys.certPath;
-  // the files are read once: the context with a required certificate of the client
-  TlsContext context = TlsContext::createServer(security.certPath, security.keyPath, true, error);
-  std::vector<std::string> hashes;
-  if (
-    !context.isValid() || !Tls::certificateFingerprint(security.certPath, security.fingerprint, error) ||
-    !Tls::publicKeyHashesFromFile(keys.pubPath, hashes, error) || hashes.empty()
-  ) {
-    fatal(31, "The certificate of this server could not be loaded (" + security.certPath + "): " + error);
+  if (ownCrypto) {
+    // The own crypto of bo: the static key of X25519 of the server. The fingerprint of its
+    // public key is what a client pins (tls_fingerprint, known_hosts)
+    crypto::X25519KeyFiles own = m_config.keysX25519();
+    crypto::X25519KeyPair pair;
+    TlsContext context;
+    if (crypto::loadKeyPair(own, pair, error)) {
+      context = TlsContext::createSelfCrypto(pair, error);
+    }
+    if (!context.isValid()) {
+      fatal(31, "The key of the server for the own crypto could not be loaded (" + own.keyPath + "): " + error);
+    }
+    security.keyPath = own.keyPath;
+    security.certPath.clear(); // the own crypto has no certificates
+    security.fingerprint = crypto::fingerprintOf(pair.publicKey);
+    security.publicKeyHash = security.fingerprint;
+    security.tls = std::make_shared<TlsContext>(std::move(context));
+    log(std::string("The own crypto of bo (") + crypto::NoiseHandshake::PROTOCOL_NAME + "): the key " +
+        security.keyPath + ", public key sha256 " + security.publicKeyHash);
+    log("Every client has to prove a key of X25519: it has to be in the clients directories, "
+        "and the client needs 'tls_impl: self-crypto'");
+  } else {
+    security.keyPath = keys.keyPath;
+    security.certPath = keys.certPath;
+    // the files are read once: the context with a required certificate of the client
+    TlsContext context = TlsContext::createServer(security.certPath, security.keyPath, true, error);
+    std::vector<std::string> hashes;
+    if (
+      !context.isValid() || !Tls::certificateFingerprint(security.certPath, security.fingerprint, error) ||
+      !Tls::publicKeyHashesFromFile(keys.pubPath, hashes, error) || hashes.empty()
+    ) {
+      fatal(31, "The certificate of this server could not be loaded (" + security.certPath + "): " + error);
+    }
+    security.publicKeyHash = hashes[0];
+    security.tls = std::make_shared<TlsContext>(std::move(context));
+    log("TLS (" + tlsImplName(m_config.tlsImpl()) + "): " + Tls::version() +
+        ", the private key " + security.keyPath + ", the certificate " + security.certPath +
+        " (certificate sha256 " + security.fingerprint + ", public key sha256 " + security.publicKeyHash + ")");
+    log("TLS is required: every client has to show the certificate of its key");
   }
-  security.publicKeyHash = hashes[0];
-  security.tls = std::make_shared<TlsContext>(std::move(context));
-  log("TLS (" + tlsImplName(m_config.tlsImpl()) + "): " + Tls::version() +
-      ", the private key " + security.keyPath + ", the certificate " + security.certPath +
-      " (certificate sha256 " + security.fingerprint + ", public key sha256 " + security.publicKeyHash + ")");
-  log("TLS is required: every client has to show the certificate of its key");
   log(clientsSummary(m_config));
   log(allowedDirsSummary(m_config));
   log(rightsSummary(m_config));
