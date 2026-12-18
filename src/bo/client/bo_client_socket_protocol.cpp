@@ -37,6 +37,8 @@
 
 #include "bo_client_socket_protocol.h"
 
+#include "bo/crypto/bo_keys.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -168,48 +170,64 @@ BoClientSocketProtocol::BoClientSocketProtocol(const ServerConfig &server, const
   }
 }
 
-// The connection is TLS from its first byte. The server only accepts a machine whose key is
-// in its clients directories, so the certificate of this machine is shown in the handshake
+// The connection is encrypted from its first byte: TLS of OpenSSL, or the own crypto of bo
+// as tls_impl of the server says. The server only accepts a machine whose key is in its
+// clients directories, so the key of this machine is shown in the handshake
 void BoClientSocketProtocol::establishTls(const ServerConfig &server) {
-  std::string notYet = tlsImplUnavailable(server.tls_impl);
-  if (!notYet.empty()) {
-    fatal(
-      12, "'tls_impl: " + tlsImplName(server.tls_impl) + "' of this server in " +
-              (std::filesystem::u8path(m_homeDir) / "config.yml").u8string() + ": " + notYet
-    );
-  }
   std::string error;
-  Identity identity = Identity::inDirectory(m_homeDir);
-  if (!Tls::ensureIdentity(m_homeDir, error)) {
-    fatal(12, "TLS is required, but the identity of this machine could not be created: " + error);
-  }
-  TlsContext context = TlsContext::createClient(identity.certPath, identity.keyPath, error);
-  if (!context.isValid()) {
-    fatal(12, "The identity of this machine could not be loaded (" + identity.certPath + "): " + error);
+  const bool ownCrypto = server.tls_impl == TlsImpl::selfCrypto;
+  TlsContext context;
+  if (ownCrypto) {
+    // The own crypto of bo: the second key of this machine, of X25519
+    crypto::X25519KeyFiles own = crypto::clientKeyFiles(m_homeDir);
+    crypto::X25519KeyPair pair;
+    if (crypto::ensureKeyPair(own, pair, error)) {
+      context = TlsContext::createSelfCrypto(pair, error);
+    }
+    if (!context.isValid()) {
+      fatal(12, "The key of this machine for the own crypto could not be made (" + own.keyPath + "): " + error);
+    }
+  } else {
+    Identity identity = Identity::inDirectory(m_homeDir);
+    if (!Tls::ensureIdentity(m_homeDir, error)) {
+      fatal(12, "TLS is required, but the identity of this machine could not be created: " + error);
+    }
+    context = TlsContext::createClient(identity.certPath, identity.keyPath, error);
+    if (!context.isValid()) {
+      fatal(12, "The identity of this machine could not be loaded (" + identity.certPath + "): " + error);
+    }
   }
   if (!m_socket.startTls(context, false, error)) {
     fatal(
       12,
-      error + " (the server only accepts a machine whose key is in the keys of the server: is the public key of this "
-              "machine, 'bo config pubkey', there?"
+      error + " (the server only accepts a machine whose key is in the keys of the server: is the key of this "
+              "machine, 'bo config pubkey', there? And tls_impl of this server in config.yml has to be the one the "
+              "server names in its tls-impl: openssl or self-crypto)"
     );
   }
   std::string fingerprint;
   if (!m_socket.peerFingerprint(fingerprint)) {
-    fatal(12, "The server did not show its TLS certificate");
+    fatal(12, ownCrypto ? "The server did not show its key" : "The server did not show its TLS certificate");
   }
-  std::cout << "TLS (" << tlsImplName(server.tls_impl) << "): " << Tls::version()
-            << ", the server certificate sha256 " << fingerprint << "\n";
+  if (ownCrypto) {
+    std::cout << "TLS (self-crypto): the own crypto of bo (" << crypto::NoiseHandshake::PROTOCOL_NAME
+              << "), the server public key sha256 " << fingerprint << "\n";
+  } else {
+    std::cout << "TLS (" << tlsImplName(server.tls_impl) << "): " << Tls::version()
+              << ", the server certificate sha256 " << fingerprint << "\n";
+  }
   if (!server.tls_fingerprint.empty() && server.tls_fingerprint != fingerprint) {
     fatal(
       12,
-      "The fingerprint of the server certificate does not match the config: expected " + server.tls_fingerprint +
-        ", got " + fingerprint
+      std::string(ownCrypto ? "The fingerprint of the server key does not match the config: expected "
+                            : "The fingerprint of the server certificate does not match the config: expected ") +
+        server.tls_fingerprint + ", got " + fingerprint
     );
   }
   std::string hash;
   if (!m_socket.peerPublicKeyHash(hash)) {
-    fatal(12, "The public key of the server certificate could not be read");
+    fatal(12, ownCrypto ? "The public key of the server could not be read"
+                        : "The public key of the server certificate could not be read");
   }
   if (!server.tls_fingerprint.empty()) {
     std::cout << "TLS: the server public key sha256 " << hash << " (tls_fingerprint)\n";
@@ -465,6 +483,13 @@ void BoClientSocketProtocol::explainRefusedKey() {
     std::cout << "\n" << report << "\n";
   } else {
     std::cout << "The public key of this machine could not be made (" << error << ")\n";
+  }
+  // the second key: for a server with 'tls_impl' of its own ('tls-impl: self-crypto')
+  std::string own;
+  if (crypto::ownKeyReport(m_homeDir, own, error)) {
+    std::cout << own << "\n";
+  } else {
+    std::cout << "The key of this machine for the own crypto could not be made (" << error << ")\n";
   }
 }
 

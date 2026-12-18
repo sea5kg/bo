@@ -53,6 +53,7 @@
 #include "bo/client/bo_client.h"
 #include "bo/client/bo_client_config.h"
 #include "bo/client/bo_client_diff.h"
+#include "bo/crypto/bo_keys.h"
 #include "bo/bo_ignore.h"
 #include "bo/bo_server.h"
 #include "bo/server/bo_server_config.h"
@@ -618,8 +619,14 @@ int runConfigCommand(
     if (!bo::Tls::publicKeyReport(config.homeDir(), report, error)) {
       bo::fatal(12, "Could not create the identity: " + error);
     }
-    std::cout << report
-              << "\nSave this public key as a file in a directory listed under 'clients' in bo-server.yml of\n"
+    // The second key of this machine: for the servers with 'tls-impl: self-crypto' (the own
+    // crypto of bo). It is another pair, so it has its own fingerprint
+    std::string own;
+    if (!bo::crypto::ownKeyReport(config.homeDir(), own, error)) {
+      bo::fatal(12, "Could not create the key for the own crypto: " + error);
+    }
+    std::cout << report << "\n" << own
+              << "\nSave these public keys as files in a directory listed under 'clients' in bo-server.yml of\n"
                  "the server that must accept this machine (by default ./clients), or to 'known_hosts' in\n"
                  "BO_HOME of a client that must trust this machine as a server.\n";
   } else if (sub == "info") {

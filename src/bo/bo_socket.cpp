@@ -38,6 +38,8 @@
 #include "bo_socket.h"
 
 #include <algorithm>
+
+#include "bo_self_crypto.h"
 #include <cstdint>
 #include <cstring>
 
@@ -166,12 +168,26 @@ bool Socket::startTls(TlsContext &context, bool serverSide, std::string &error) 
     error = "The connection already uses TLS";
     return false;
   }
-  Tls *tls = new Tls();
-  if (!tls->setup(m_handle, context, serverSide, error) || !tls->handshake(error)) {
-    delete tls;
+  TlsSession *session = nullptr;
+  if (context.impl() == TlsImpl::selfCrypto) {
+    SelfCryptoSession *own = new SelfCryptoSession();
+    if (own->setup(m_handle, context, serverSide, error) && own->handshake(error)) {
+      session = own;
+    } else {
+      delete own;
+    }
+  } else {
+    Tls *tls = new Tls();
+    if (tls->setup(m_handle, context, serverSide, error) && tls->handshake(error)) {
+      session = tls;
+    } else {
+      delete tls;
+    }
+  }
+  if (session == nullptr) {
     return false;
   }
-  m_tls = tls;
+  m_tls = session;
   return true;
 }
 

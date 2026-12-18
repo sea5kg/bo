@@ -72,15 +72,19 @@ public:
   // and the reset can discard the peer's not yet read data
   void closeGraceful(int drainTimeoutSec);
 
-  // Makes the connection TLS (the handshake at once: the protocol of bo has no plaintext).
-  // serverSide: the peer starts the handshake. The context may be shared by connections.
-  // Returns false and fills the error (a timeout included) if the upgrade failed
+  // Makes the connection secure (the handshake at once: the protocol of bo has no
+  // plaintext): TLS of OpenSSL or the own crypto of bo, as the context says. serverSide: the
+  // peer starts the handshake. The context may be shared by connections. Returns false and
+  // fills the error (a timeout included) if the upgrade failed
   bool startTls(TlsContext &context, bool serverSide, std::string &error);
 
-  // SHA-256 of the certificate of the peer (hex), after a successful startTls()
+  // SHA-256 of the certificate of the peer (hex), after a successful startTls(); with the
+  // own crypto: the fingerprint of the static key of the peer
   bool peerFingerprint(std::string &fingerprint) const;
 
-  // SHA-256 of the public key of the peer's certificate (hex); false without a peer certificate
+  // SHA-256 of the public key of the peer (hex); with TLS: of the peer's certificate, false
+  // without a peer certificate; with the own crypto: the fingerprint of the static key of the
+  // peer
   bool peerPublicKeyHash(std::string &hash) const;
 
   bool isTls() const {
@@ -128,7 +132,7 @@ private:
 
   BoSocketHandle m_handle;
   std::string m_buffer;
-  Tls *m_tls;
+  TlsSession *m_tls; // TLS of OpenSSL, or the own crypto of bo
   int m_timeoutSec;
   bool m_timedOut;
   bool m_tooLong;

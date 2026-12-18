@@ -37,6 +37,8 @@
 
 #include "bo_tls.h"
 
+#include "bo/crypto/bo_keys.h"
+
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -832,15 +834,24 @@ bool Tls::publicKeyHashOfPem(const std::string &pem, std::string &hash) {
   return !hash.empty();
 }
 
+bool Tls::isLoaded() {
+  return g_loaded;
+}
+
 bool Tls::publicKeyHashesFromFile(const std::string &path, std::vector<std::string> &hashes, std::string &error) {
   hashes.clear();
-  if (!loadOnce(error)) {
-    return false;
-  }
   std::string text;
   if (!readFile(path, text)) {
     error = "Could not read " + path;
     return false;
+  }
+  // the keys of X25519 for the own crypto: they do not need the library
+  for (const std::array<uint8_t, 32> &publicKey : crypto::publicKeysInText(text)) {
+    hashes.push_back(crypto::fingerprintOf(publicKey));
+  }
+  if (!loadOnce(error)) {
+    error.clear(); // the library is not there: the PEM blocks can not be read, the rest can
+    return true;
   }
   size_t pos = 0;
   for (;;) {
@@ -863,7 +874,23 @@ bool Tls::publicKeyHashesFromFile(const std::string &path, std::vector<std::stri
 // ---------------------------------------------------------------------
 // TlsContext
 
-TlsContext::TlsContext() : m_ctx(nullptr) {
+TlsContext::TlsContext() : m_ctx(nullptr), m_impl(TlsImpl::openssl) {
+}
+
+bool TlsContext::isValid() const {
+  return m_impl == TlsImpl::selfCrypto ? m_ownKey.publicKey != std::array<uint8_t, 32>{}
+                                       : m_ctx != nullptr;
+}
+
+TlsContext TlsContext::createSelfCrypto(const crypto::X25519KeyPair &ownKey, std::string &error) {
+  TlsContext context;
+  if (ownKey.publicKey != crypto::x25519PublicKey(ownKey.privateKey)) {
+    error = "The key pair is not one: the public key is not of the private one";
+    return context;
+  }
+  context.m_impl = TlsImpl::selfCrypto;
+  context.m_ownKey = ownKey;
+  return context;
 }
 
 TlsContext::~TlsContext() {
@@ -872,8 +899,10 @@ TlsContext::~TlsContext() {
   }
 }
 
-TlsContext::TlsContext(TlsContext &&other) noexcept : m_ctx(other.m_ctx) {
+TlsContext::TlsContext(TlsContext &&other) noexcept
+    : m_ctx(other.m_ctx), m_impl(other.m_impl), m_ownKey(std::move(other.m_ownKey)) {
   other.m_ctx = nullptr;
+  other.m_impl = TlsImpl::openssl;
 }
 
 TlsContext &TlsContext::operator=(TlsContext &&other) noexcept {
@@ -882,7 +911,10 @@ TlsContext &TlsContext::operator=(TlsContext &&other) noexcept {
       g_SSL_CTX_free(m_ctx);
     }
     m_ctx = other.m_ctx;
+    m_impl = other.m_impl;
+    m_ownKey = std::move(other.m_ownKey);
     other.m_ctx = nullptr;
+    other.m_impl = TlsImpl::openssl;
   }
   return *this;
 }

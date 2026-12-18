@@ -249,8 +249,9 @@ void caseWrongFingerprint(Machines &m) {
   expectRefused(m, 12, "does not match");
 }
 
-// 'tls_impl' of the config of the client: openssl is the default and works, the own crypto
-// is not made yet
+// 'tls_impl' of the config of the client: openssl is the default and works; the own crypto
+// against a server of openssl does not — the two do not understand each other. The own
+// crypto on both sides is in the python scenarios (tests/scenarios/test_self_crypto.py)
 void caseImplSetting(Machines &m) {
   std::cout << "--- 'tls_impl' of the config of the client ---\n";
   removeFile(m.knownHosts);
@@ -268,10 +269,13 @@ void caseImplSetting(Machines &m) {
   writeTestConfig(m.workdir, m.targetDir, m.cliHome, SERVER_PORT,
                   {{"tls_fingerprint", serverFingerprint(m)}, {"tls_impl", "self-crypto"}});
   result = client(m, {"sync"}, "");
-  check(result.exitCode == 12 && contains(result.output, "'tls_impl: self-crypto'") &&
-            contains(result.output, "not made yet"),
-        "tls_impl: self-crypto — the own crypto is not made yet: the client does not connect, exit code 12, "
-        "and says why");
+  // what is said first depends on the server: an alert of TLS that is not of this protocol, or
+  // just the end of the connection — the hint about tls_impl is there in both cases
+  check(result.exitCode == 12 && contains(result.output, "tls_impl of this server in config.yml has to be the one") &&
+            !exists(m.knownHosts) && listFiles(m.targetDir) == listFiles(m.workdir),
+        withGot("tls_impl: self-crypto against a server of openssl: the handshake fails at once, the client says "
+                "what to look at (tls_impl), exit code 12",
+                result.output));
   writeTestConfig(m.workdir, m.targetDir, m.cliHome, SERVER_PORT, {{"tls_impl", "self"}});
   result = client(m, {"sync"}, "");
   check(result.exitCode == 2 && contains(result.output, "'tls_impl' of the server 'base'") &&

@@ -36,6 +36,14 @@ Guidance for AI coding agents working in this repository.
   from the packages of conda-forge, checked by sha256). Not verified on a real mac yet
   (README.md, 'macOS (not verified yet)').
 - Incremental build: `cmake --build tmp/release -j$(nproc)`, then `cd tmp/release && ctest --output-on-failure`.
+- The tests of the commands in python are run by `python3 tests/command_tests.py` (with a word
+  in the argument: only the tests with it in the name): the scenarios with a server
+  (`tests/scenarios/test_*.py`) and the command tests without it (`tests/command_tests.py`). They
+  are not in ctest. A new test with the server goes into `tests/scenarios/`, a new one without
+  the server into `tests/command_tests.py`.
+- `test_bo_self_crypto` is a unit test without the server (the own crypto of bo: `src/bo/crypto/`,
+  Monocypher in `src/third_party/monocypher/`, the notes are in `misc/self_crypto.md`). The new
+  tests of that crypto go there, not into the tests with the server.
 - `./pm.py check` - the license headers and the version in the files (a new file in `src/`,
   a script or a `CMakeLists.txt` starts with the same license header as its neighbours).
 - CI (`.github/workflows/ci.yml`): `./pm.py check`, then a fresh `cmake` build in `build/`
