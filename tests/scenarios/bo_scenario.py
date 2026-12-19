@@ -7,6 +7,10 @@
 
 A file of a scenario is started itself (python3 tests/scenarios/test_sync.py) or by pytest.
 The binary is bo of the repository (bo.exe on windows) or the one named in the environment BO.
+
+The environment BO_TEST_TLS_IMPL names the implementation of the secure connection of every
+scenario unless a test says its own: 'openssl' (TLS, the default) or 'self-crypto' (the own
+crypto of bo).
 """
 
 import os
@@ -28,6 +32,16 @@ def binary():
 
 
 BO = binary()
+
+
+def tls_impl_from_environment():
+    """The implementation named in the environment BO_TEST_TLS_IMPL: 'openssl' when it says nothing"""
+    name = os.environ.get("BO_TEST_TLS_IMPL", "").strip()
+    if not name or name == "openssl":
+        return "openssl"
+    if name == "self-crypto":
+        return "self-crypto"
+    raise ValueError("BO_TEST_TLS_IMPL must be openssl or self-crypto, got '%s'" % name)
 
 
 def quoted(text):
@@ -91,13 +105,14 @@ class Files:
 
 
 class Scenario:
-    def __init__(self, name="bo", rights=None, client="key", tls_impl="openssl"):
+    def __init__(self, name="bo", rights=None, client="key", tls_impl=None):
         # rights: 'rights' of bo-server.yml; client: the name of the file of the key of this machine;
         # tls_impl: the implementation of the secure connection on both sides ('openssl' or
-        # 'self-crypto', the own crypto of bo)
+        # 'self-crypto', the own crypto of bo); None: the one the environment BO_TEST_TLS_IMPL
+        # names, openssl when it says nothing
         self.rights = rights
         self.client = client
-        self.tls_impl = tls_impl
+        self.tls_impl = tls_impl if tls_impl is not None else tls_impl_from_environment()
         self.dir = Path(tempfile.mkdtemp(prefix="bo-scenario-" + name + "-"))
         self.project = Files(self.dir / "project")
         self.server = Files(self.dir / "server")

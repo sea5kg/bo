@@ -180,15 +180,28 @@ bool SelfCryptoSession::receiveIntoChannel(std::string &error) {
     }
     return fail(error, "a frame of the peer is not right: " + error);
   }
+  if (r == 0) {
+    // The peer closed the connection. Between two frames it is the normal end of the data
+    // (there is no notice of the end in this protocol); in the middle of a frame the frame
+    // is lost, and that is a failure
+    if (m_channel.hasPartialFrame()) {
+      return fail(error, "the peer closed the connection in the middle of a frame");
+    }
+    m_peerClosed = true;
+    return false;
+  }
   if (r < 0) {
     int err = SOCKET_ERRNO;
     m_timedOut = (err == EAGAIN_WIN || err == ETIMEDOUT_WIN);
   }
-  return false; // closed, or timed out (the timeout is told by timedOut())
+  return false; // timed out (the timeout is told by timedOut())
 }
 
 int SelfCryptoSession::read(char *buf, int maxSize) {
   m_timedOut = false;
+  if (m_peerClosed) {
+    return 0;
+  }
   if (!m_established || m_dropped || maxSize <= 0) {
     return -1;
   }
@@ -197,7 +210,7 @@ int SelfCryptoSession::read(char *buf, int maxSize) {
     m_taken = 0;
     std::string error;
     if (!receiveIntoChannel(error)) {
-      return -1;
+      return m_peerClosed ? 0 : -1;
     }
   }
   size_t n = std::min(static_cast<size_t>(maxSize), m_pending.size() - m_taken);

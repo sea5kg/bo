@@ -19,6 +19,7 @@
   `.bo-ignore` in its root, the way `.gitignore` works (the patterns travel with the
   project). It is used only when it is named in `config.yml` (`ignore_file`); without the key
   nothing changes. Its patterns work together with `ignore` of the config
+- Redesign from bo_yaml to wsjcpp-yaml (need fix)
 
 ## The own crypto of bo (tls-impl: self-crypto): the steps
 
@@ -68,13 +69,16 @@ are taken up.
   user from there now — find the way, or say for certain that there is none; what the
   command gets from the account of the service (PATH, network drives) and the code page of
   its output; `run -b` as a service is not verified on a real windows yet
+- Add some backup mechanism (simple versions see like in restic or borgbackup).
+- Add optional web interface on server (?).
+- Add multiuser workarounds (need verify some scenarios)
+- Improve in command line "|" ">" "&&" - need parser of command line
 
 ## Next Releases
 
 - Prepare for ppa (?)
 - Docker image (?)
 - prepare linux binaries zip
-- Redesign from bo_yaml to wsjcpp-yaml (need fix)
 - Upload to several threads
 - Add new commands ls, rm, sync
 - Redesign work with database on https://github.com/sea5kg/sea5kg-sqlite3-wrapper

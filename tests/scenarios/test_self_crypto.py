@@ -65,6 +65,10 @@ def test_self_crypto_sync():
         assert "public key sha256 " + key in log
         client_key = fingerprint(s.home / "id-x25519.pub")
         assert ", the client public key sha256 " + client_key in log, log
+        # the end of every session is the usual one: no "Socket error" for a client that just
+        # closed the connection (four sessions: two syncs, the command, the sync back)
+        assert log.count("Disconnected 127.0.0.1:") == 4, log
+        assert "ERROR" not in log, log
 
 
 def test_self_crypto_needs_the_second_key_of_the_client():
@@ -86,7 +90,7 @@ def test_self_crypto_needs_the_second_key_of_the_client():
 def test_self_crypto_does_not_understand_openssl():
     # The implementations do not understand each other: whichever side is of the own crypto,
     # the handshake fails at once and the client is told what to look at
-    with Scenario("self-crypto-openssl-server") as s:
+    with Scenario("self-crypto-openssl-server", tls_impl="openssl") as s:
         s.project.write({"hello.txt": "hello\n"})
         client_config(s, "self-crypto")
         wrong = s.bo("sync", ok=False)

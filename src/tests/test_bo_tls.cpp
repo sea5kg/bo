@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <iostream>
 
+#include "bo/crypto/bo_keys.h"
 #include "bo/utils/bo_yaml.h"
 #include "bo_test_utils.h"
 
@@ -33,7 +34,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-const std::string MARKER = "the server certificate sha256 "; // printed by the client after the handshake
+// printed by the client after the handshake: with TLS and with the own crypto alike
+const std::string MARKER = "the server public key sha256 ";
 const std::string REFUSED_KEY = "The server does not accept the key of this machine";
 
 std::string octal(unsigned int mode) {
@@ -76,6 +78,9 @@ struct Machines {
   std::string cliPub;
   std::string srvPub;
   std::string otherPub;
+  std::string cliX25519; // the public keys of X25519 for the own crypto ("" with TLS)
+  std::string srvX25519;
+  std::string otherX25519;
   std::string cliCert;
   std::string srvCert;
   std::string knownHosts; // of the client
@@ -113,18 +118,66 @@ bool makeIdentity(const std::string &dir, std::string &publicKey, std::string &c
   return makeKeys(dir, "id.", publicKey, certificate);
 }
 
-// the sha-256 of the certificate of the server (what 'tls_fingerprint' pins)
+// The keys of X25519 of the three machines, for the own crypto of bo: made when there are
+// none, next to the keys of openssl
+bool makeOwnKeys(Machines &m) {
+  crypto::X25519KeyPair pair;
+  std::string error;
+  auto one = [&error, &pair](const std::string &dir, const std::string &stem, std::string &block) {
+    crypto::X25519KeyFiles files = {pathJoin(dir, stem + "-x25519.key"), pathJoin(dir, stem + "-x25519.pub")};
+    return crypto::ensureKeyPair(files, pair, error) && readFile(files.pubPath, block);
+  };
+  return one(m.cliHome, "id", m.cliX25519) && one(m.serverCwd, "server", m.srvX25519) &&
+         one(m.otherHome, "id", m.otherX25519);
+}
+
+// the fingerprint of the one key of X25519 in a block
+std::string fingerprintOfBlock(const std::string &block) {
+  std::vector<std::array<uint8_t, 32>> keys = crypto::publicKeysInText(block);
+  return keys.empty() ? "" : crypto::fingerprintOf(keys[0]);
+}
+
+// What 'tls_fingerprint' pins: the sha-256 of the certificate of the server with TLS, the
+// fingerprint of its key of X25519 with the own crypto
 std::string serverFingerprint(const Machines &m) {
+  if (testsUseOwnCrypto()) {
+    return fingerprintOfBlock(m.srvX25519);
+  }
   std::string fingerprint;
   std::string error;
   Tls::certificateFingerprint(pathJoin(m.serverCwd, "server.crt"), fingerprint, error);
   return fingerprint;
 }
 
+// the hash of the public key of the server: what known_hosts keeps
 std::string serverKeyHash(const Machines &m) {
+  if (testsUseOwnCrypto()) {
+    return fingerprintOfBlock(m.srvX25519);
+  }
   std::string hash;
   Tls::publicKeyHashOfPem(m.srvPub, hash);
   return hash;
+}
+
+// The key of the server as a file of known_hosts can hold it: its PEM block with TLS, its
+// block of X25519 with the own crypto
+std::string serverKeyBlock(const Machines &m) {
+  return testsUseOwnCrypto() ? m.srvX25519 : m.srvPub;
+}
+
+// The keys for the clients directory of the server: the PEM blocks given, and with the own
+// crypto the blocks of X25519 of the same machines next to them
+std::string keysFor(const Machines &m, const std::string &pem) {
+  std::string keys = pem;
+  if (testsUseOwnCrypto()) {
+    if (pem.find(m.cliPub) != std::string::npos) {
+      keys += m.cliX25519;
+    }
+    if (pem.find(m.otherPub) != std::string::npos) {
+      keys += m.otherX25519;
+    }
+  }
+  return keys;
 }
 
 // the temporary directory with the three machines and the config of the client
@@ -141,6 +194,9 @@ bool prepareMachines(Machines &m) {
   bool ok = makeIdentity(m.cliHome, m.cliPub, m.cliCert);
   ok = makeKeys(m.serverCwd, "server.", m.srvPub, m.srvCert) && ok; // the server finds it there and keeps it
   ok = makeIdentity(m.otherHome, m.otherPub, m.otherPub) && ok; // the certificate is not needed here
+  if (testsUseOwnCrypto()) {
+    ok = makeOwnKeys(m) && ok;
+  }
   m.knownHosts = pathJoin(m.cliHome, "known_hosts");
   m.clientsDir = pathJoin(m.serverCwd, "clients");
   writeTestConfig(m.workdir, m.targetDir, m.cliHome, SERVER_PORT);
@@ -155,7 +211,7 @@ void setKeys(const Machines &m, const std::string &keys) {
   removeRecursively(m.clientsDir);
   makeDirs(m.clientsDir);
   if (!keys.empty()) {
-    writeFile(pathJoin(m.clientsDir, "key.pub"), keys);
+    writeFile(pathJoin(m.clientsDir, "key.pub"), keysFor(m, keys));
   }
 }
 
@@ -261,20 +317,25 @@ void caseImplSetting(Machines &m) {
   if (!startServer(m, m.cliPub, server)) {
     return;
   }
-  RunResult result = client(m, {"sync"}, "");
-  bool explicitOpenssl = result.exitCode == 0 && listFiles(m.workdir) == listFiles(m.targetDir) &&
-                         contains(result.output, "TLS (openssl): ");
-  check(explicitOpenssl, "tls_impl: openssl — the sync works as without the key (exit " +
-                             std::to_string(result.exitCode) + ")");
+  // the implementation of the server named in the config: the sync works; the other one: the
+  // handshake fails at once and the client says what to look at (what is said first depends
+  // on the other implementation: an alert of TLS that is not of this protocol, or just the
+  // end of the connection — the hint about tls_impl is there in both cases)
+  const bool own = testsUseOwnCrypto();
+  const char *same = own ? "self-crypto" : "openssl";
+  const char *other = own ? "openssl" : "self-crypto";
   writeTestConfig(m.workdir, m.targetDir, m.cliHome, SERVER_PORT,
-                  {{"tls_fingerprint", serverFingerprint(m)}, {"tls_impl", "self-crypto"}});
+                  {{"tls_fingerprint", serverFingerprint(m)}, {"tls_impl", same}});
+  RunResult result = client(m, {"sync"}, "");
+  bool works = result.exitCode == 0 && listFiles(m.workdir) == listFiles(m.targetDir) &&
+               contains(result.output, std::string("TLS (") + same + "): ");
+  check(works, withGot(std::string("tls_impl: ") + same + " — the sync works as without the key", result.output));
+  writeTestConfig(m.workdir, m.targetDir, m.cliHome, SERVER_PORT, {{"tls_impl", other}});
   result = client(m, {"sync"}, "");
-  // what is said first depends on the server: an alert of TLS that is not of this protocol, or
-  // just the end of the connection — the hint about tls_impl is there in both cases
   check(result.exitCode == 12 && contains(result.output, "tls_impl of this server in config.yml has to be the one") &&
             !exists(m.knownHosts) && listFiles(m.targetDir) == listFiles(m.workdir),
-        withGot("tls_impl: self-crypto against a server of openssl: the handshake fails at once, the client says "
-                "what to look at (tls_impl), exit code 12",
+        withGot(std::string("tls_impl: ") + other + " against a server of " + same +
+                    ": the handshake fails at once, the client says what to look at (tls_impl), exit code 12",
                 result.output));
   writeTestConfig(m.workdir, m.targetDir, m.cliHome, SERVER_PORT, {{"tls_impl", "self"}});
   result = client(m, {"sync"}, "");
@@ -327,7 +388,7 @@ void caseQuestion(Machines &m) {
   check(changed, "a known server shows another key: the client refuses without a question");
 
   std::cout << "--- known_hosts with the key of the server as PEM ---\n";
-  writeFile(m.knownHosts, m.srvPub);
+  writeFile(m.knownHosts, serverKeyBlock(m));
   expectSynced(m, "");
   result = client(m, {"sync"}, "");
   check(contains(result.output, "(known_hosts)"), "a PEM key in known_hosts: the server is trusted on any address");
@@ -338,7 +399,7 @@ void caseQuestion(Machines &m) {
 
 void caseKeysFile(Machines &m) {
   std::cout << "--- the keys of the machines ---\n";
-  writeFile(m.knownHosts, m.srvPub); // the client trusts the server
+  writeFile(m.knownHosts, serverKeyBlock(m)); // the client trusts the server
   TestServer server;
   if (!startServer(m, m.cliPub, server)) {
     return;
@@ -346,15 +407,19 @@ void caseKeysFile(Machines &m) {
   expectSynced(m, "");
   setKeys(m, m.otherPub);
   expectKeyRefused(m, "the key of another machine is in the keys");
-  setKeys(m, "# the machine of Alice\n\n" + m.cliCert + "\n# a second key:\n" + m.otherPub);
+  // a certificate instead of the public key lets the machine in (TLS); with the own crypto
+  // there are no certificates: the key in a file with comments does
+  setKeys(m, "# the machine of Alice\n\n" + (testsUseOwnCrypto() ? m.cliPub : m.cliCert) + "\n# a second key:\n" +
+              m.otherPub);
   expectSynced(m, "");
   RunResult result = client(m, {"sync"}, "");
-  check(result.exitCode == 0, "a certificate instead of the public key lets the machine in (exit " +
-                                  std::to_string(result.exitCode) + ")");
+  std::string letIn = testsUseOwnCrypto() ? "the key of the machine in a file with comments and another key lets it in"
+                                          : "a certificate instead of the public key lets the machine in";
+  check(result.exitCode == 0, letIn + " (exit " + std::to_string(result.exitCode) + ")");
   setKeys(m, ""); // one file per machine: only the other one
   writeFile(pathJoin(m.clientsDir, "other.pub"), m.otherPub);
   expectKeyRefused(m, "a file of another machine in the clients directory");
-  writeFile(pathJoin(m.clientsDir, "this-machine.pub"), m.cliPub); // added while the server runs
+  writeFile(pathJoin(m.clientsDir, "this-machine.pub"), keysFor(m, m.cliPub)); // added while the server runs
   result = client(m, {"sync"}, "");
   check(result.exitCode == 0, "a file with the key of the machine added to the clients directory while the server "
                               "runs lets it in at once (exit " + std::to_string(result.exitCode) + ")");
@@ -409,16 +474,23 @@ void checkIdentities(
 ) {
   const std::vector<std::pair<std::string, std::string>> machines = {
       {cliHome, "id."}, {otherHome, "id."}, {serverDir, "server."}};
+  const bool own = testsUseOwnCrypto();
   for (const auto &machine : machines) {
+    std::string stem = machine.second.substr(0, machine.second.size() - 1); // "id", "server"
     std::vector<std::string> found;
     for (const std::string &name : listDir(machine.first)) {
-      if (startsWith(name, machine.second)) {
+      // with the own crypto the pair of X25519 is there too: <stem>-x25519.key and .pub
+      if (startsWith(name, stem) && (own || name.find("-x25519") == std::string::npos)) {
         found.push_back(name);
       }
     }
-    check(found == std::vector<std::string>({machine.second + "crt", machine.second + "key", machine.second + "pub"}),
-          "the keys of " + baseName(machine.first) + " are " + machine.second + "key, " + machine.second +
-              "crt and " + machine.second + "pub");
+    std::vector<std::string> expected = {machine.second + "crt", machine.second + "key", machine.second + "pub"};
+    if (own) {
+      expected.insert(expected.begin(), {stem + "-x25519.key", stem + "-x25519.pub"});
+    }
+    check(found == expected,
+          "the keys of " + baseName(machine.first) + " are " + (own ? "the pair of X25519, " : "") +
+              machine.second + "key, " + machine.second + "crt and " + machine.second + "pub");
     unsigned int keyMode = 0;
     check(fileMode(pathJoin(machine.first, machine.second + "key"), keyMode) && keyMode == 0600,
           "the private key of " + baseName(machine.first) + " is readable by the owner only (mode " +

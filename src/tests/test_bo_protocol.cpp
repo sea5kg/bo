@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <iostream>
 
+#include "bo/crypto/bo_keys.h"
 #include "bo_global.h"
 #include "bo_test_protocol.h"
 
@@ -53,12 +54,25 @@ void testWelcomeAndParams(ProtocolState &state) {
   std::vector<std::string> lines = split(client.welcome, '\n');
   std::vector<std::string> expected = {"Welcome to bo server (" WSJCPP_APP_VERSION ")", "TARGET_DIR? "};
   check(client.tlsEstablished && lines == expected, "welcome message inside TLS: " + pythonListRepr(lines));
-  std::string certificateError;
   std::string ofFile;
-  Tls::certificateFingerprint(pathJoin(state.serverWorkDir, "server.crt"), ofFile, certificateError);
+  if (testsUseOwnCrypto()) {
+    // the own crypto: the fingerprint of the key of X25519 of the server
+    std::string publicKey;
+    if (readFile(pathJoin(state.serverWorkDir, "server-x25519.pub"), publicKey)) {
+      std::vector<std::array<uint8_t, 32>> keys = crypto::publicKeysInText(publicKey);
+      if (!keys.empty()) {
+        ofFile = crypto::fingerprintOf(keys[0]);
+      }
+    }
+  } else {
+    std::string certificateError;
+    Tls::certificateFingerprint(pathJoin(state.serverWorkDir, "server.crt"), ofFile, certificateError);
+  }
   bool shown = client.socket().peerFingerprint(state.fingerprint) && !state.fingerprint.empty();
   check(shown && state.fingerprint == ofFile,
-        "the certificate of the server (server.crt in its config directory) is shown in the handshake");
+        testsUseOwnCrypto()
+            ? "the key of the server (server-x25519.pub in its config directory) is shown in the handshake"
+            : "the certificate of the server (server.crt in its config directory) is shown in the handshake");
   checkReply(client.cmd("TARGET_DIR", state.targetDir), "ACCEPTED " + state.targetDir, "TARGET_DIR echo");
   checkReply(client.cmd("SUB_DIR", "sub"), "ACCEPTED sub", "SUB_DIR echo");
   checkReply(client.cmd("SUB_DIR"), "ACCEPTED ", "SUB_DIR without value: 'ACCEPTED ' + space");

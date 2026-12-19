@@ -5,6 +5,7 @@
         "Cython",
         "dmypy",
         "DNDEBUG",
+        "DWSJCPP",
         "ECONNREFUSED",
         "Evgenii",
         "executescript",

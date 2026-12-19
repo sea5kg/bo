@@ -9,6 +9,7 @@
 
 #include <iostream>
 
+#include "bo/crypto/bo_keys.h"
 #include "bo_test_protocol.h"
 
 namespace bo {
@@ -64,7 +65,9 @@ void testTls(ProtocolState &state) {
   g_stranger = pathJoin(state.testDir, "stranger");
   std::string error;
   makeDirs(g_stranger);
-  if (!Tls::ensureIdentity(g_stranger, error)) {
+  crypto::X25519KeyPair ownKey;
+  if (!Tls::ensureIdentity(g_stranger, error) ||
+      !crypto::ensureKeyPair(crypto::clientKeyFiles(g_stranger), ownKey, error)) {
     check(false, "the identity of a stranger: " + error);
     return;
   }
@@ -83,11 +86,13 @@ void testClients(ProtocolState &state) {
   std::string keysDir = pathJoin(state.serverWorkDir, "clients");
   std::string keys = allKeys(keysDir);
   std::string strangerPub;
-  if (keys.empty() || !readFile(pathJoin(g_stranger, "id.pub"), strangerPub)) {
+  std::string ownKey;
+  if (keys.empty() || !readFile(pathJoin(g_stranger, "id.pub"), strangerPub) ||
+      !readFile(crypto::clientKeyFiles(g_stranger).pubPath, ownKey)) {
     check(false, "the keys of the test server and the key of the stranger are read");
     return;
   }
-  writeFile(pathJoin(keysDir, "stranger.pub"), strangerPub);
+  writeFile(pathJoin(keysDir, "stranger.pub"), strangerPub + ownKey); // both keys of the stranger
   {
     RawClient client(SERVER_PORT, g_stranger);
     check(client.tlsEstablished && startsWith(client.welcome, "Welcome to bo server"),

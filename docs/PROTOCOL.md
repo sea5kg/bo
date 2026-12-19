@@ -784,8 +784,9 @@ The exchange on the wire:
   text of the protocol encrypted, with its tag of 16 bytes; a frame is not longer than 65535
   bytes, a longer text goes in several frames. A frame that is not right (changed on the way,
   or given for the second time) breaks the connection.
-- There is no notice of the end in this exchange: the end of the data is the socket shut down
-  for writing.
+- There is no notice of the end in this exchange: the end of the data is the connection closed
+  between two frames (the socket shut down for writing, or just closed); a connection closed in
+  the middle of a frame is a failure.
 
 **Server.** The settings are in `bo-server.yml` in the directory of the server (the current
 directory, or the one given by `bo server --config-dir <dir>`); without the file the server

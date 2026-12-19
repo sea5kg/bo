@@ -40,6 +40,9 @@
 
 import sys
 import os
+import shutil
+import urllib.error
+import urllib.request
 
 
 class UtilsFiles:
@@ -132,3 +135,15 @@ class UtilsFiles:
                 _ret = False
             _idx += 1
         return _ret
+
+    @staticmethod
+    def download(url, path):
+        """ downloads the url into the file. Returns the text of the error, or None when it worked """
+        try:
+            request = urllib.request.Request(url, headers={"User-Agent": "bo-build"})
+            with urllib.request.urlopen(request, timeout=120) as response:
+                with open(path, "wb") as file:
+                    shutil.copyfileobj(response, file)
+        except (OSError, urllib.error.URLError, ValueError) as err:
+            return str(err)
+        return None

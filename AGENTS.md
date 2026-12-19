@@ -44,7 +44,10 @@ Guidance for AI coding agents working in this repository.
 - `test_bo_self_crypto` is a unit test without the server (the own crypto of bo: `src/bo/crypto/`,
   Monocypher in `src/third_party/monocypher/`, the notes are in `misc/self_crypto.md`). The new
   tests of that crypto go there, not into the tests with the server.
+- `BO_TEST_TLS_IMPL=self-crypto` in the environment runs ctest and `python3 tests/command_tests.py`
+  over the own crypto of bo (`tls-impl: self-crypto`) instead of TLS, with the same counts: run it
+  after a change in `src/bo/crypto/`, `src/bo/bo_self_crypto.*` or in `src/tests/`.
 - `./pm.py check` - the license headers and the version in the files (a new file in `src/`,
   a script or a `CMakeLists.txt` starts with the same license header as its neighbours).
 - CI (`.github/workflows/ci.yml`): `./pm.py check`, then a fresh `cmake` build in `build/`
-  and ctest.
+  and ctest, once over TLS and once with `BO_TEST_TLS_IMPL=self-crypto`.

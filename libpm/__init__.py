@@ -45,6 +45,8 @@ from .command_check import CommandCheck
 from .command_clean import CommandClean
 from .command_code_stats import CommandCodeStats
 from .command_py_check import CommandPyCheck
+from .command_tests import CommandTests
+from .utils_compression import UtilsCompression
 from .utils_copyrights import UtilsCopyrights
 from .utils_log import UtilsLog
 from .utils_files import UtilsFiles
@@ -86,6 +88,7 @@ def make_commands(config):
         CommandCodeStats(config),
         CommandPyCheck(config),
         CommandCheck(config),
+        CommandTests(config),
     ]
 
 
