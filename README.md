@@ -215,14 +215,18 @@ The tests are written in C++ (`src/tests/`); `./build_simple.sh` runs them all t
 How to run one test, point the tests to another binary and check the windows build under
 Wine — see [docs/TESTS.md](docs/TESTS.md).
 
-The tests of the commands are written in python; one command runs them all (the scenarios
-with a server in `tests/scenarios/`, and the commands without the server in
-`tests/command_tests.py`):
+The tests of the commands are written in python (`libpm/tests/`: `test_scenario_*.py` start a
+server, `test_command_*.py` run `bo` alone, `test_scenario_wine.py` runs the windows build
+under Wine); one command runs them all:
 
 ```sh
-$ python3 tests/command_tests.py            # everything, about ten seconds
-$ python3 tests/command_tests.py pubkey     # only the tests with 'pubkey' in the name
+$ ./pm.py tests                        # everything: ten seconds, and eleven minutes more when wine is here
+$ ./pm.py tests pubkey                 # only the tests with 'pubkey' in the name
+$ ./pm.py tests wine                   # only the tests under wine
 ```
+
+Every line names what the test works on (`[client:lin-server:lin, openssl]`), and a test that
+can not run where it is — the ones under wine without wine — is `SKIP` with the reason.
 
 The whole suite can run over the own crypto of bo (`tls-impl: self-crypto`) instead of TLS —
 `BO_TEST_TLS_IMPL=self-crypto` in the environment, for ctest and for the python tests alike:

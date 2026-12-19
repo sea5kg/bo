@@ -51,7 +51,8 @@ std::string scenarioDir(const std::string &name) {
 // starts the server in the directory; when it did not start, the reason is in the message
 bool checkStarted(TestServer &server, const std::string &dir, const std::string &message) {
   std::string error;
-  return check(server.start(dir, error), error.empty() ? message : message + ": " + error);
+  bool started = server.start(dir, error); // first: the message is made of the error then
+  return check(started, error.empty() ? message : message + ": " + error);
 }
 
 // 'bo server' in the directory: the server has to exit at once (a broken configuration)
@@ -1620,6 +1621,7 @@ void testTlsImplSetting() {
           withGot("... a client with 'tls_impl: openssl' does not get in: it is said at once what to look at",
                   wrong.output));
   }
+  own.stop(); // the port is set free for the next server: the same one, over TLS
   writeFile(config.configPath(), "tls-impl: openssl\n" + settingsText);
   TestServer server;
   if (checkStarted(server, dir, "'tls-impl: openssl': the server starts as usual")) {

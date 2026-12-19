@@ -36,11 +36,14 @@
 #
 ##################################################################################
 
-""" subcommand clean removed temporary files """
+""" subcommand 'tests': the tests of bo written in python (the package libpm.tests) — the
+scenarios with a server and the commands without it. They need the built bo. The environment
+BO_TEST_TLS_IMPL=self-crypto runs them over the own crypto of bo instead of TLS """
 
 import sys
 from .utils_log import UtilsLog
 from .pm_config import PmConfig
+from .utils_tests import UtilsTests
 
 
 class CommandTests:
@@ -58,14 +61,17 @@ class CommandTests:
         """ registering sub command """
         _parser_tests = subparsers.add_parser(
             name=self.__subcommand_name,
-            description='Run tests'
+            description='Run the tests of bo written in python (the scenarios with a server '
+                        'and the commands without it): pm.py tests [word ...]'
+        )
+        _parser_tests.add_argument(
+            'words',
+            nargs='*',
+            help='only the tests with one of these words in the name (all of them without)'
         )
         _parser_tests.set_defaults(subparser=self.__subcommand_name)
 
-    def execute(self, _):
+    def execute(self, args):
         """ executing """
-        self.__log.info("Testing...")
-        root_dir = self.__config.get_root_dir()
-        self.__log.info("Root dir: %s", root_dir)
-        self.__log.info("Not implemented yet")
-        sys.exit(1)
+        self.__log.info("Running the tests in python (%s)...", self.__config.get_root_dir())
+        sys.exit(UtilsTests.run(args.words))

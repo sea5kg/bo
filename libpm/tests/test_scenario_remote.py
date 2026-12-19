@@ -1,9 +1,55 @@
+#!/usr/bin/env python3
+##################################################################################
+#
+# bo v0.2.2
+#
+# ______
+# ___  /_______    ____________  _______________
+# __  __ \  __ \   __  ___/_  / / /_  __ \  ___/
+# _  /_/ / /_/ /   _(__  )_  /_/ /_  / / / /__
+# /_.___/\____/    /____/ _\__, / /_/ /_/\___/
+#                         /____/
+#
+# MIT License
+#
+# Copyright (c) 2025-2026 Evgenii Sopov
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+# Original repository: https://github.com/sea5kg/bo
+#
+##################################################################################
+
+""" The scenarios of 'bo diff' and of the remote commands: ls, run, ps, run in the background,
+kill-process, the rights """
+
 import time
 
-from bo_scenario import Scenario, run_all
+from ..utils_tests import PLATFORM
+from ..utils_bo_scenario import Scenario, run_all
+
+
+KIND = "client:" + PLATFORM + "-server:" + PLATFORM  # the client and the server: bo of this machine
 
 
 def test_remote_ls():
+    """'bo remote ls' and 'bo remote ls -R' list the files of the server"""
     with Scenario("remote-ls") as s:
         s.project.write({"src/main.cpp": "int main() {}\n"})
         s.bo("sync")
@@ -13,6 +59,7 @@ def test_remote_ls():
 
 
 def test_remote_run():
+    """'bo remote run' runs a command on the server and shows its output"""
     with Scenario("remote-run") as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
@@ -21,6 +68,7 @@ def test_remote_run():
 
 
 def test_remote_run_in_background():
+    """'bo remote run -b' starts a command in the background; '-o' names the file its output goes to"""
     with Scenario("remote-background") as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
@@ -36,6 +84,7 @@ def test_remote_run_in_background():
 
 
 def test_remote_ps():
+    """'bo remote ps' lists the processes started in the background; '-l' with their log files, '-a' every process"""
     with Scenario("remote-ps") as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
@@ -49,6 +98,7 @@ def test_remote_ps():
 
 
 def test_remote_rights():
+    """The rights remote-run and remote-ps: a client without them is refused (exit code 15), a client with them works"""
     rights = {
         "default": {"remote-run": False, "remote-ps": "none"},
         "clients": {"bot": {"remote-run": True, "remote-ps": "all"}},
@@ -69,6 +119,9 @@ def test_remote_rights():
 
 
 def test_remote_kill_process():
+    """'bo remote kill-process': only what bo started is a candidate, and only with the right
+
+        remote-kill; two matches need --all"""
     # the right remote-kill: only the processes bo started may be stopped
     with Scenario("remote-kill", rights={"default": {"remote-kill": "bo"}}) as s:
         s.project.write({"hello.txt": "hello\n"})
@@ -76,7 +129,7 @@ def test_remote_kill_process():
         s.bo("remote", "run", "-b", "sleep 60")
 
         # the list and the question; 'n' — nothing is killed
-        shown = s.bo("remote", "kill-process", "^sleep 60$", input="n\n", ok=False)
+        shown = s.bo("remote", "kill-process", "^sleep 60$", answer="n\n", ok=False)
         assert shown.returncode == 1
         assert "sleep 60" in shown.stdout and "Kill 1 process? [y/N]" in shown.stdout
         assert "  running  " in s.bo("remote", "ps").stdout
@@ -106,6 +159,7 @@ def test_remote_kill_process():
 
 
 def test_diff():
+    """'bo diff' shows what would be synchronized: the new files before the first sync, nothing after it"""
     with Scenario("diff") as s:
         s.project.write({"hello.txt": "hello\n"})
 

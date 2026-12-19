@@ -46,18 +46,36 @@ The tests of the commands are written in python; they are not in ctest (they sta
 and take longer). One command runs them all:
 
 ```sh
-$ python3 tests/command_tests.py            # everything, about ten seconds
-$ python3 tests/command_tests.py pubkey     # only the tests with 'pubkey' in the name
+$ ./pm.py tests                      # everything: ten seconds, and eleven minutes more under wine
+$ ./pm.py tests pubkey               # only the tests with 'pubkey' in the name
+$ ./pm.py tests wine                 # only the tests under wine
 ```
 
-Two kinds of them: the scenarios of `tests/scenarios/test_*.py` — a server, the project of
-the client and `bo` run in it (`tests/scenarios/bo_scenario.py`); and the command tests of
-`tests/command_tests.py` — `bo` without the server (both keys of a machine by `bo config
-pubkey`, `bo server init` with the keys for the own crypto); and the scenarios of
-`tests/scenarios/test_self_crypto.py` — the own crypto of bo on both sides: the sync, the
+Every line of the output names what the test works on, in brackets: `bo` alone on linux, or
+the client and the server by their platform (`lin`, `win`, `mac`) and, after the comma, the
+implementation of the secure connection — for the scenarios it is the one `BO_TEST_TLS_IMPL`
+names. A test that can not run where it is is `SKIP` with the reason:
+
+```text
+OK    test_sync                                           (0.3 sec)  [client:lin-server:lin, openssl]
+OK    test_wine_suites_tls                              (242.1 sec)  [client:lin-server:win, openssl]
+SKIP  test_wine_suites_tls                  [client:lin-server:win, openssl]  wine is not installed (...)
+```
+
+A file of tests where every test is of one kind says it in `KIND` (and `CRYPTO`); a test of
+another kind in the same file is marked with `kind()` — both in `libpm/utils_tests.py`. A test
+raises `unittest.SkipTest` with the reason when it can not run.
+
+They are the package `libpm/tests/`: a file `test_*.py` there, a function `test_*` of it is
+one test. Three kinds of them: `test_scenario_*.py` — a server, the project of the client and
+`bo` run in it (`libpm/utils_bo_scenario.py`); `test_command_*.py` — `bo` without the server
+(`libpm/utils_bo_commands.py`): both keys of a machine by `bo config pubkey`, `bo server init`
+with the keys for the own crypto; and `test_scenario_wine.py` — the windows build under Wine
+(below). `test_scenario_self_crypto.py` is the own crypto of bo on both sides: the sync, the
 question about the key of the server, a client without its key of X25519, the pinning by
 `tls_fingerprint`, a changed key of the server, and a side of TLS against a side of the own
-crypto. A file of a scenario can be started itself too (`python3 tests/scenarios/test_sync.py`).
+crypto. A file can be started itself too (`python3 -m libpm.tests.test_scenario_sync`). The
+runner is `libpm/utils_tests.py`, the subcommand `libpm/command_tests.py`.
 
 ## Running
 
@@ -75,7 +93,7 @@ the python scenarios all speak it, and the same counts are expected:
 
 ```sh
 $ BO_TEST_TLS_IMPL=self-crypto tmp/release/tests/test_bo_protocol
-$ BO_TEST_TLS_IMPL=self-crypto python3 tests/command_tests.py
+$ BO_TEST_TLS_IMPL=self-crypto ./pm.py tests
 $ cd tmp/release && BO_TEST_TLS_IMPL=self-crypto ctest
 ```
 
@@ -95,14 +113,31 @@ $ BO_TEST_SERVER="wine ./bo.exe" tmp/release/tests/test_bo_protocol
 
 ## The windows build under Wine
 
-`tests/wine_check.sh` runs the windows archive under Wine (when it is installed): the tests
-with the windows server, and the windows client with the windows server on paths with
-non-ASCII letters — the part of the code that ctest can not reach. Both are run twice, over
-TLS and over the own crypto of bo (it takes the random numbers from BCryptGenRandom there).
-The exit code is 0 when everything expected passes. A line `NOTE:` about a wineserver that
-was killed is not a failure: once in a while the wineserver of the prefix does not go away
-and keeps the port of a server that was stopped.
+`test_scenario_wine.py` is a part of the python tests, and `./pm.py tests wine` runs only it
+(about eleven minutes). It needs wine, the windows archive — `./pm.py build --win` makes
+`bo-win-<version>.zip` — and the built tests (`./build_simple.sh`); without wine or without
+the archive the tests are skipped, and the line says what is missing (the suites are skipped
+too when the tests of C++ are not built). Three tests, each over TLS and over the own crypto
+of bo (the windows build takes the random numbers for it from BCryptGenRandom):
+
+- `test_wine_suites_tls` and `test_wine_suites_self_crypto`: the suites of C++ with the
+  windows server under Wine (`BO_TEST_SERVER="wine bo.exe"`), the client is `./bo` of this
+  machine. Under Wine the windows server runs the commands through cmd.exe with CRLF line
+  ends: the checks that compare the output of a remote command with a posix shell are known
+  to fail there and are not counted.
+- `test_wine_windows_client_non_ascii_paths`: the windows client with the windows server on
+  paths with non-ASCII letters — in the working directory, in the target directory, in BO_HOME
+  and in the directory of a remote command. The suites can not reach this: they give posix
+  paths to the client.
+
+The wine prefix (about 1.2 GB) and the logs live in a directory of its own in the temporary
+directory of the system (`BO_WINE_CHECK_DIR` names another place). The prefix is made anew
+for every run and removed when the tests are over: where the temporary directory is tmpfs it
+would keep 1.2 GB of the RAM between the runs otherwise. When a test fails, the files are kept
+and the place is said; `BO_WINE_CHECK_KEEP=1` keeps them always. A line `NOTE:` about a
+wineserver that was killed is not a failure: once in a while the wineserver of the prefix does
+not go away and keeps the port of a server that was stopped.
 
 ```sh
-$ tests/wine_check.sh
+$ ./pm.py tests wine
 ```

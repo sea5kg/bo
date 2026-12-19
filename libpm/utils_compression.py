@@ -38,17 +38,17 @@
 
 """ Utils Network Files """
 
-import sys
 import io
 import os
 import subprocess
 import shutil
 import zipfile
 
-if sys.version_info >= (3, 14):
+try:
     from compression import zstd
     HAS_ZSTD = True
-else:
+except ImportError:  # python older than 3.14
+    zstd = None
     HAS_ZSTD = False
 
 try:

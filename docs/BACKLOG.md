@@ -20,6 +20,7 @@
   project). It is used only when it is named in `config.yml` (`ignore_file`); without the key
   nothing changes. Its patterns work together with `ignore` of the config
 - Redesign from bo_yaml to wsjcpp-yaml (need fix)
+- `bo remote run -b App` and after `bo remote run kill-process App` - kill process not working
 
 ## The own crypto of bo (tls-impl: self-crypto): the steps
 
@@ -44,10 +45,13 @@ other: a client and a server are switched together. What is left:
    server and the client follow `tls-impl` / `tls_impl`; the keys in `clients`, the pinning
    and known_hosts work as with openssl~~ (done: `TlsSession` is the interface, `Tls` and
    `SelfCryptoSession` (`src/bo/bo_self_crypto.{h,cpp}`) are the two behind it; the python
-   scenarios of `tests/scenarios/test_self_crypto.py` run it on both sides)
-5. The tests on the new handshake (the raw client of test_bo_protocol, test_bo_tls, the
+   scenarios of `libpm/tests/test_scenario_self_crypto.py` run it on both sides)
+5. ~~The tests on the new handshake (the raw client of test_bo_protocol, test_bo_tls, the
    scenarios) and the switch of the whole suite: `BO_TEST_TLS_IMPL` and the parameter
-   `tls_impl` of a python scenario
+   `tls_impl` of a python scenario~~ (done: `BO_TEST_TLS_IMPL=self-crypto` runs ctest and the
+   python tests over the own crypto of bo, with the same counts; the parameter `tls_impl` of
+   a scenario and the variable are honoured by `libpm/utils_bo_scenario.py`;
+   `./pm.py tests` runs both variants under Wine too)
 
 When the steps are done, the items of v0.3.0 about the own mTLS and about removing OpenSSL
 are taken up.
@@ -73,6 +77,7 @@ are taken up.
 - Add optional web interface on server (?).
 - Add multiuser workarounds (need verify some scenarios)
 - Improve in command line "|" ">" "&&" - need parser of command line
+- Added keeping running processes between restarts (or just statistics for bo remote run ps)
 
 ## Next Releases
 

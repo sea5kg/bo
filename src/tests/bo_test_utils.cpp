@@ -9,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <sstream>
 
 #include "bo/bo_self_crypto.h"
 #include "bo/crypto/bo_keys.h"
@@ -60,6 +61,45 @@ bool portAnswers(int port) {
   }
   probe.close();
   return true;
+}
+
+// A socket that listens on the port, by a file of /proc/net/tcp: "0A" is the state LISTEN, the
+// port is the hexadecimal number after the last colon of the local address
+bool listenerInProcNetTcp(const std::string &file, int port) {
+  std::string text;
+  if (!readFile(file, text)) {
+    return false;
+  }
+  std::istringstream lines(text);
+  std::string line;
+  std::getline(lines, line); // the header
+  while (std::getline(lines, line)) {
+    std::istringstream fields(line);
+    std::string number;
+    std::string local;
+    std::string remote;
+    std::string state;
+    if (!(fields >> number >> local >> remote >> state) || state != "0A") {
+      continue;
+    }
+    size_t colon = local.rfind(':');
+    if (colon != std::string::npos && std::strtol(local.c_str() + colon + 1, nullptr, 16) == port) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Does a socket listen on the port? Under linux it is read from /proc/net/tcp: a connection is
+// not the way to tell it under wine. The wineserver of the prefix keeps the listening socket of
+// a server that was killed, nobody accepts the connections, the backlog gets full — and then
+// the connections do not get through at all, as if there were no socket
+bool portListened(int port) {
+#ifdef __linux__
+  return listenerInProcNetTcp("/proc/net/tcp", port) || listenerInProcNetTcp("/proc/net/tcp6", port);
+#else
+  return portAnswers(port);
+#endif
 }
 
 #ifndef _WIN32
@@ -421,6 +461,16 @@ bool TestServer::start(const std::string &workDir, std::string &error) {
   for (const std::string &arg : m_extraArgs) {
     args.push_back(arg);
   }
+  // Something listens on the port already: the socket of a server that is gone, kept by the
+  // wineserver of the prefix (see freePort). It is dealt with first — the waits below would
+  // take minutes otherwise
+  if (portListened(m_port)) {
+    freePort();
+    if (portListened(m_port)) {
+      error = "another server listens on the port " + std::to_string(m_port) + " already";
+      return false;
+    }
+  }
   if (!m_process->start(args, workDir, error)) {
     return false;
   }
@@ -512,10 +562,10 @@ void TestServer::stop() {
 // itself a moment after the death of the server, and once in a while does not (it does not
 // react to 'wineserver -k' either). Such a wineserver is killed
 void TestServer::freePort() {
-  for (int attempt = 0; attempt < 50 && portAnswers(m_port); attempt++) {
+  for (int attempt = 0; attempt < 50 && portListened(m_port); attempt++) {
     sleepSeconds(0.1); // 5 seconds at the most
   }
-  if (!portAnswers(m_port)) {
+  if (!portListened(m_port)) {
     return;
   }
 #ifndef _WIN32
@@ -524,7 +574,7 @@ void TestServer::freePort() {
   if (wineserver > 0 && ::kill(static_cast<pid_t>(wineserver), SIGKILL) == 0) {
     std::cout << "NOTE: the port " << m_port << " is still listened on 5 seconds after the server was killed: "
                  "the wineserver of the prefix (pid " << wineserver << ") is killed" << std::endl;
-    for (int attempt = 0; attempt < 100 && portAnswers(m_port); attempt++) {
+    for (int attempt = 0; attempt < 100 && portListened(m_port); attempt++) {
       sleepSeconds(0.1);
     }
   }

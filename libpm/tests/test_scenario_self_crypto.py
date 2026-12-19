@@ -1,3 +1,41 @@
+#!/usr/bin/env python3
+##################################################################################
+#
+# bo v0.2.2
+#
+# ______
+# ___  /_______    ____________  _______________
+# __  __ \  __ \   __  ___/_  / / /_  __ \  ___/
+# _  /_/ / /_/ /   _(__  )_  /_/ /_  / / / /__
+# /_.___/\____/    /____/ _\__, / /_/ /_/\___/
+#                         /____/
+#
+# MIT License
+#
+# Copyright (c) 2025-2026 Evgenii Sopov
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in all
+# copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+# Original repository: https://github.com/sea5kg/bo
+#
+##################################################################################
+
 """The own crypto of bo ('tls-impl: self-crypto' of the server, 'tls_impl' of the client): the
 handshake Noise_XX_25519_ChaChaPoly_SHA256 instead of TLS, both machines proving the second
 key of X25519."""
@@ -10,7 +48,13 @@ import re
 import shutil
 import subprocess
 
-from bo_scenario import BO, Scenario, run_all
+from ..utils_bo_scenario import BO, Scenario, run_all
+from ..utils_tests import PLATFORM, kind
+
+KIND = "client:" + PLATFORM + "-server:" + PLATFORM  # the client and the server: bo of this machine
+
+
+CRYPTO = "self-crypto"  # both sides speak the own crypto of bo
 
 
 def fingerprint(public_key_file):
@@ -31,13 +75,15 @@ def client_config(scenario, tls_impl, fingerprint_of_server=None):
         line for line in (scenario.home / "config.yml").read_text(encoding="utf-8").splitlines()
         if "tls_impl:" not in line and "tls_fingerprint:" not in line
     ]
-    lines.append('        tls_impl: "%s"' % tls_impl)
+    lines.append(f'        tls_impl: "{tls_impl}"')
     if fingerprint_of_server is not None:
         lines.append("        tls_fingerprint: " + fingerprint_of_server)
     (scenario.home / "config.yml").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def test_self_crypto_sync():
+    """The own crypto of bo on both sides: the sync, the question about the key of the server, the
+    other commands over the same channel, and no errors in the log of the server"""
     with Scenario("self-crypto", tls_impl="self-crypto") as s:
         s.project.write({"src/main.cpp": "int main() {}\n", "hello.txt": "hello\n"})
         expected = {"src/main.cpp": "int main() {}\n", "hello.txt": "hello\n"}
@@ -72,8 +118,8 @@ def test_self_crypto_sync():
 
 
 def test_self_crypto_needs_the_second_key_of_the_client():
-    # The server has the PEM key of the machine only: the own crypto proves the other key, and
-    # the machine is refused — the client shows the key it needs
+    """The server has the PEM key of the machine only: the own crypto proves the other key, and
+    the machine is refused — the client shows the key it needs"""
     with Scenario("self-crypto-key", tls_impl="self-crypto") as s:
         s.project.write({"hello.txt": "hello\n"})
         pem = (s.home / "id.pub").read_text(encoding="utf-8")
@@ -87,9 +133,10 @@ def test_self_crypto_needs_the_second_key_of_the_client():
         assert "Rejected 127.0.0.1:" in s.server_log() and "the key is not in" in s.server_log()
 
 
+@kind(KIND, crypto="openssl+self-crypto")
 def test_self_crypto_does_not_understand_openssl():
-    # The implementations do not understand each other: whichever side is of the own crypto,
-    # the handshake fails at once and the client is told what to look at
+    """The implementations do not understand each other: whichever side is of the own crypto,
+    the handshake fails at once and the client is told what to look at"""
     with Scenario("self-crypto-openssl-server", tls_impl="openssl") as s:
         s.project.write({"hello.txt": "hello\n"})
         client_config(s, "self-crypto")
@@ -113,8 +160,8 @@ def test_self_crypto_does_not_understand_openssl():
 
 
 def test_self_crypto_pinning():
-    # tls_fingerprint is the fingerprint of the key of X25519 of the server: the right one lets
-    # the client in without the question, a wrong one stops it before anything is sent
+    """tls_fingerprint is the fingerprint of the key of X25519 of the server: the right one lets
+    the client in without the question, a wrong one stops it before anything is sent"""
     with Scenario("self-crypto-pin", tls_impl="self-crypto") as s:
         s.project.write({"hello.txt": "hello\n"})
         key = fingerprint(s.settings / "server-x25519.pub")
@@ -129,7 +176,8 @@ def test_self_crypto_pinning():
 
 
 def test_self_crypto_a_changed_key_of_the_server():
-    # The server is trusted by known_hosts; then it has another key: refused before anything is sent
+    """The server is trusted by known_hosts; then it has another key: refused before anything
+    is sent"""
     with Scenario("self-crypto-changed", tls_impl="self-crypto") as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")

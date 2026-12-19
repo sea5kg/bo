@@ -35,88 +35,33 @@
 # Original repository: https://github.com/sea5kg/bo
 #
 ##################################################################################
-"""The tests of the commands of bo in python, all of them by one command:
 
-    python3 tests/command_tests.py              # everything
-    python3 tests/command_tests.py pubkey       # only the tests with 'pubkey' in the name
+"""The command tests of bo in python: 'bo' alone, without the server — both keys of a machine
+by 'bo config pubkey', and 'bo server init' with the keys for the own crypto.
 
-Two kinds of them:
-
-  - the scenarios of tests/scenarios/test_*.py: a server, the project of the client and
-    'bo' run in it (tests/scenarios/bo_scenario.py);
-  - the command tests of this file: 'bo' alone, without the server — the keys of a machine,
-    'bo server init' and the like.
-
-They need the built bo of the repository (or the one named in the environment BO). They are
-not in ctest: the C++ tests are (docs/TESTS.md), and these take longer and start servers.
-The exit code is 0 when every test passed.
+Run by 'pm.py tests' (every python test by one command), or itself:
+    python3 -m libpm.tests.test_command_keys
 """
 
 import base64
-from contextlib import contextmanager
 import hashlib
-import importlib.util
 import os
-import re
 import shutil
-import subprocess
-import sys
-import tempfile
-import time
-import traceback
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-SCENARIOS = ROOT / "tests" / "scenarios"
-sys.path.insert(0, str(SCENARIOS))
+from ..utils_bo_commands import X25519_BEGIN, X25519_END, fingerprints, place, reason, run_bo, x25519_block
+from ..utils_bo_scenario import run_all
+from ..utils_tests import PLATFORM
 
-from bo_scenario import BO  # noqa: E402  (the path above is what makes it importable)
-
-X25519_BEGIN = "-----BEGIN BO X25519 PUBLIC KEY-----"
-X25519_END = "-----END BO X25519 PUBLIC KEY-----"
-
-
-# ---------------------------------------------------------------------
-# the helpers of the command tests
-
-@contextmanager
-def place(prefix):
-    """A directory of its own in the temporary directory of the system: a BO_HOME, or the
-    directory of the settings of the server"""
-    directory = Path(tempfile.mkdtemp(prefix="bo-command-" + prefix + "-"))
-    try:
-        yield directory
-    finally:
-        shutil.rmtree(directory, ignore_errors=True)
-
-
-def run_bo(home, *args, cwd=None):
-    """'bo <args>' with BO_HOME = home (and in it, unless cwd is given)"""
-    return subprocess.run(
-        [BO, *args], cwd=str(cwd or home), env={**os.environ, "BO_HOME": str(home)},
-        input="", capture_output=True, text=True, encoding="utf-8",
-    )
-
-
-def x25519_block(text):
-    """The block of the public key of X25519 in the output of bo (the match, or None)"""
-    return re.search(re.escape(X25519_BEGIN) + r"\n(.*?)\n" + re.escape(X25519_END), text, re.S)
-
-
-def fingerprints(text):
-    """Every 'Public key sha256: ...' of the output, in their order"""
-    return re.findall(r"Public key sha256: ([0-9a-f]{64})", text)
-
-
-def reason(result):
-    """The ERROR lines of bo (what it says on a failure)"""
-    return "\n".join(line for line in (result.stdout + result.stderr).splitlines() if "ERROR" in line)
+KIND = "bo:" + PLATFORM  # bo alone: there is no server
 
 
 # ---------------------------------------------------------------------
 # 'bo config pubkey': both keys of the machine
 
 def test_pubkey_prints_both_keys():
+    """'bo config pubkey' makes both pairs of keys of the machine and prints both public keys
+
+        with their fingerprints"""
     with place("pubkey") as home:
         result = run_bo(home, "config", "pubkey")
         assert result.returncode == 0, reason(result)
@@ -138,10 +83,13 @@ def test_pubkey_prints_both_keys():
         assert private[0] not in result.stdout, "the private key is printed"
         if os.name != "nt":
             mode = (home / "id-x25519.key").stat().st_mode & 0o777
-            assert mode == 0o600, "the private key is not for the owner only: %o" % mode
+            assert mode == 0o600, f"the private key is not for the owner only: {mode:o}"
 
 
 def test_pubkey_keeps_the_key_and_restores_the_public_one():
+    """A lost public key of X25519 is written from the private one again; a foreign one is
+
+        refused; without the private key a new pair is made"""
     with place("pubkey") as home:
         first = run_bo(home, "config", "pubkey")
         printed = fingerprints(first.stdout)
@@ -169,6 +117,7 @@ def test_pubkey_keeps_the_key_and_restores_the_public_one():
 
 
 def test_pubkey_refuses_a_broken_private_key():
+    """A private key of X25519 that is not a key: refused with the reason"""
     with place("pubkey") as home:
         run_bo(home, "config", "pubkey")
         (home / "id-x25519.key").write_text("this is not a key\n", encoding="utf-8")
@@ -180,6 +129,7 @@ def test_pubkey_refuses_a_broken_private_key():
 # 'bo server init': the keys of the server for the own crypto
 
 def test_server_init_makes_the_keys_for_the_own_crypto():
+    """'bo server init' makes the keys of the server, the pair of X25519 included; run again, it keeps everything"""
     with place("server") as settings:
         made = run_bo(settings, "server", "init", "--config-dir", settings)
         assert made.returncode == 0, reason(made)
@@ -196,6 +146,8 @@ def test_server_init_makes_the_keys_for_the_own_crypto():
 
 
 def test_server_init_with_an_own_key_for_the_own_crypto():
+    """server-key-private-x25519 names a private key: its public one is made next to it; one of
+    the two without the other is a mistake of the settings"""
     with place("server") as settings:
         made = run_bo(settings, "server", "init", "--config-dir", settings)
         assert made.returncode == 0, reason(made)
@@ -231,44 +183,5 @@ def test_server_init_with_an_own_key_for_the_own_crypto():
         assert apart.returncode == 24 and "goes only together" in reason(apart), reason(apart)
 
 
-# ---------------------------------------------------------------------
-# the runner
-
-def functions_of(module):
-    """the functions test_* of a module: (the name, the function), sorted by the name"""
-    return sorted((name, value) for name, value in vars(module).items() if name.startswith("test_") and callable(value))
-
-
-def all_tests():
-    """(the name, the function) of every test: the command tests of this file, then the scenarios"""
-    yield from functions_of(sys.modules[__name__])
-    for path in sorted(SCENARIOS.glob("test_*.py")):
-        spec = importlib.util.spec_from_file_location(path.stem, path)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[path.stem] = module
-        spec.loader.exec_module(module)
-        yield from functions_of(module)
-
-
-def run(words):
-    """Runs the tests with a word of 'words' in the name (all of them when there is none).
-    Returns the exit code"""
-    tests = [(name, test) for name, test in all_tests() if not words or any(word in name for word in words)]
-    failed = []
-    started = time.time()
-    for name, test in tests:
-        before = time.time()
-        try:
-            test()
-            print("OK    %s (%.1f sec)" % (name, time.time() - before))
-        except Exception:  # noqa: BLE001  (a test fails by any exception: the others go on)
-            failed.append(name)
-            print("FAIL  %s" % name)
-            traceback.print_exc(file=sys.stdout)
-    print()
-    print("=== %d passed, %d failed (%.0f sec) ===" % (len(tests) - len(failed), len(failed), time.time() - started))
-    return 1 if failed else 0
-
-
 if __name__ == "__main__":
-    sys.exit(run(sys.argv[1:]))
+    run_all(globals())
