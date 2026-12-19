@@ -36,15 +36,24 @@ Guidance for AI coding agents working in this repository.
   from the packages of conda-forge, checked by sha256). Not verified on a real mac yet
   (README.md, 'macOS (not verified yet)').
 - Incremental build: `cmake --build tmp/release -j$(nproc)`, then `cd tmp/release && ctest --output-on-failure`.
-- The tests of the commands in python are run by `python3 tests/command_tests.py` (with a word
-  in the argument: only the tests with it in the name): the scenarios with a server
-  (`tests/scenarios/test_*.py`) and the command tests without it (`tests/command_tests.py`). They
-  are not in ctest. A new test with the server goes into `tests/scenarios/`, a new one without
-  the server into `tests/command_tests.py`.
+- The tests of the commands in python are run by `./pm.py tests` (with words in the
+  arguments: only the tests with one of them in the name): the package `libpm/tests/`, a file
+  `test_*.py` there is a module of tests. They are not in ctest. A new test with the server goes
+  into a file `test_scenario_<what>.py` (the helpers: `libpm/utils_bo_scenario.py`), a new one
+  without the server into `test_command_<what>.py` (`libpm/utils_bo_commands.py`).
+- The tests under wine (`libpm/tests/test_scenario_wine.py`, about eleven minutes) are a part of
+  `./pm.py tests`: the suites with the windows server and the windows client with the windows
+  server on non-ASCII paths, over TLS and over the own crypto. They need wine, the windows archive
+  (`./pm.py build --win`) and the built tests; without wine or without the archive they are SKIP
+  with the reason. `./pm.py tests wine` runs only them.
+- Every line of `./pm.py tests` names what the test works on (`[client:lin-server:lin, openssl]`):
+  a new file of tests says it in its `KIND` (and `CRYPTO`), a test of another kind in the same
+  file is marked with `kind()` (`libpm/utils_tests.py`); a test that can not run where it is
+  raises `unittest.SkipTest` with the reason.
 - `test_bo_self_crypto` is a unit test without the server (the own crypto of bo: `src/bo/crypto/`,
   Monocypher in `src/third_party/monocypher/`, the notes are in `misc/self_crypto.md`). The new
   tests of that crypto go there, not into the tests with the server.
-- `BO_TEST_TLS_IMPL=self-crypto` in the environment runs ctest and `python3 tests/command_tests.py`
+- `BO_TEST_TLS_IMPL=self-crypto` in the environment runs ctest and `./pm.py tests`
   over the own crypto of bo (`tls-impl: self-crypto`) instead of TLS, with the same counts: run it
   after a change in `src/bo/crypto/`, `src/bo/bo_self_crypto.*` or in `src/tests/`.
 - `./pm.py check` - the license headers and the version in the files (a new file in `src/`,

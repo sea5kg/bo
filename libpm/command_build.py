@@ -146,6 +146,34 @@ If macos refuses to start bo after the archive was downloaded (the program is no
 
 The configuration and the identity of the client live in ~/.bo-by-sea5kg
 (the environment variable BO_HOME points bo to another directory).
+
+Not verified on a real mac yet
+------------------------------
+This archive was built on another system, with zig. Whether bo starts and works on a real
+mac has not been checked yet: please report what you see. From the simple to the thorough:
+
+1. bo starts:
+     ./bo help
+   If macos refuses to start it (the program is not signed):
+     xattr -d com.apple.quarantine bo
+
+2. The usage above, on one machine: './bo server init' in a directory and './bo server'
+   there; './bo config init' and './bo config pubkey' in a project directory, the key as a
+   file in clients/ of the server; './bo sync'. This is TLS: it shows whether the two
+   libraries next to bo are loaded.
+
+3. The same without the libraries: 'tls-impl: self-crypto' in bo-server.yml of the server
+   and 'tls_impl: "self-crypto"' for the server in config.yml of the client make both talk
+   the own crypto of bo instead of TLS (README.md of the sources, 'The own crypto of bo').
+
+4. The thorough one, with the sources of bo (github.com/sea5kg/bo): the tests built on the
+   mac are pointed at this bo:
+     cmake -S . -B build && cmake --build build -j4
+     BO_TEST_CLIENT=<this directory>/bo BO_TEST_SERVER=<this directory>/bo ctest --test-dir build
+     BO_TEST_CLIENT=<this directory>/bo BO_TEST_SERVER=<this directory>/bo \\
+         BO_TEST_TLS_IMPL=self-crypto ctest --test-dir build
+   The first runs over TLS, the second over the own crypto of bo; the counts are the ones of
+   docs/TESTS.md. The tests have not run on a mac before either: what fails may be theirs.
 """
 
 
@@ -291,7 +319,9 @@ class CommandBuild:
             "-I", "src/third_party/monocypher",
         ]
 
-    def __compile_c(self, root_dir, cc, source, obj_file, what_it_is, what):
+    def __compile_c(  # pylint: disable=too-many-arguments,too-many-positional-arguments
+        self, root_dir, cc, source, obj_file, what_it_is, what
+    ):
         """ A file in C (SQLite for the cache of the files, Monocypher for the own crypto) is
         made into an object file by the C compiler of the toolchain (cc is the command).
         Returns the path of the object file; what names the step in the messages """

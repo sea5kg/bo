@@ -29,9 +29,9 @@ The known defects. An item is removed once it is fixed (see `AGENTS.md`).
 
 - [ ] **On real windows the server is verified, the client is not.** The windows branches
   (`bo_socket.cpp`, `bo_process.cpp`, `bo_utils.cpp`, `bo_tls.cpp`, `bo_client_config.cpp`) are built
-  with MinGW-w64 GCC 13 and run under Wine 10 (`tests/wine_check.sh`): all the tests with the
+  with MinGW-w64 GCC 13 and run under Wine 10 (`./pm.py tests wine`): all the tests with the
   windows server, the windows client with the windows server on non-ASCII paths (UTF-8), TLS
-  and mTLS. Verified on real windows (the maintainer, 2026 Dec 03; the service under a
+  and mTLS, and the own crypto of bo. Verified on real windows (the maintainer, 2026 Dec 03; the service under a
   regular account — 2026 Dec 05): `bo server` in a console and as a service (`bo win-service`,
   the whole cycle; under LocalSystem and under a regular account — `--user system|<name>`),
   TLS and mTLS with a linux client (refused without a key, accepted after the key is added).
