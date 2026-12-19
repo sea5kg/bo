@@ -224,6 +224,10 @@ $ python3 tests/command_tests.py            # everything, about ten seconds
 $ python3 tests/command_tests.py pubkey     # only the tests with 'pubkey' in the name
 ```
 
+The whole suite can run over the own crypto of bo (`tls-impl: self-crypto`) instead of TLS —
+`BO_TEST_TLS_IMPL=self-crypto` in the environment, for ctest and for the python tests alike:
+see [docs/TESTS.md](docs/TESTS.md).
+
 ## Security
 
 The connection between the client and the server is always TLS, from its first byte: nothing

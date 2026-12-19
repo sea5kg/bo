@@ -18,7 +18,8 @@ test_bo_remote     remote commands, error handling and the CLI, 'bo diff', 'bo r
                    of sea5kg: 180 checks
 test_bo_tls        TLS, the keys of the machines, the fingerprint pinning and the trust question,
                    'tls_impl' of the client (the own crypto against a server of TLS does not
-                   understand it): 62 checks
+                   understand it): 62 checks. With BO_TEST_TLS_IMPL=self-crypto the same
+                   checks over the own crypto of bo (the keys of X25519, the fingerprints)
 test_bo_server     the settings of the server (bo-server.yml, 'bo server init', --config-dir), the
                    clients directories and the keys of the server (server.key, server-key-private),
                    the cache of the files (the scan, the refresh, a base of an earlier version), the
@@ -36,7 +37,7 @@ test_bo_self_crypto
                    vectors of the Noise protocol (noise-c and Cacophony) and on fresh keys; base64
                    and the files of the keys of X25519 (the private key in base64, the block of
                    the public key, the fingerprint, what is made and what is refused). No server,
-                   a fraction of a second: 66 checks
+                   a fraction of a second: 67 checks
 ```
 
 ## The tests in python
@@ -65,6 +66,24 @@ $ ./build_simple.sh                 # the build, then ctest runs all the tests a
 $ tmp/release/tests/test_bo_tls     # one test directly
 ```
 
+## The own crypto of bo instead of TLS
+
+`BO_TEST_TLS_IMPL=self-crypto` in the environment makes the whole suite run over the own
+crypto of bo (`tls-impl: self-crypto` of the server, `tls_impl: self-crypto` of the client)
+instead of TLS: the server of the tests, the raw client of the protocol, the client `bo` and
+the python scenarios all speak it, and the same counts are expected:
+
+```sh
+$ BO_TEST_TLS_IMPL=self-crypto tmp/release/tests/test_bo_protocol
+$ BO_TEST_TLS_IMPL=self-crypto python3 tests/command_tests.py
+$ cd tmp/release && BO_TEST_TLS_IMPL=self-crypto ctest
+```
+
+A server whose settings a test writes itself keeps the implementation named in them — TLS
+when nothing is named — and the clients of that test speak the same one; so the tests of the
+certificates and of `tls-impl` itself go on over TLS. Without the variable, or with
+`BO_TEST_TLS_IMPL=openssl`, everything is as before.
+
 ## Another binary
 
 `BO_TEST_CLIENT` and `BO_TEST_SERVER` point the tests to another command, for example a
@@ -78,8 +97,11 @@ $ BO_TEST_SERVER="wine ./bo.exe" tmp/release/tests/test_bo_protocol
 
 `tests/wine_check.sh` runs the windows archive under Wine (when it is installed): the tests
 with the windows server, and the windows client with the windows server on paths with
-non-ASCII letters — the part of the code that ctest can not reach. The exit code is 0 when
-everything expected passes:
+non-ASCII letters — the part of the code that ctest can not reach. Both are run twice, over
+TLS and over the own crypto of bo (it takes the random numbers from BCryptGenRandom there).
+The exit code is 0 when everything expected passes. A line `NOTE:` about a wineserver that
+was killed is not a failure: once in a while the wineserver of the prefix does not go away
+and keeps the port of a server that was stopped.
 
 ```sh
 $ tests/wine_check.sh

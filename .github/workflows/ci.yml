@@ -17,3 +17,6 @@ jobs:
     - name: Run the tests (via ctest, against the built binary)
       run: |
         ctest --test-dir build --output-on-failure
+    - name: "Run the tests once more over the own crypto of bo (tls-impl: self-crypto instead of TLS)"
+      run: |
+        BO_TEST_TLS_IMPL=self-crypto ctest --test-dir build --output-on-failure

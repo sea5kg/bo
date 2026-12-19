@@ -886,12 +886,13 @@ void testChannel() {
     channels.initiatorChannel.seal(frame, text.data(), text.size(), error);
     channels.initiatorChannel.seal(second, more.data(), more.size(), error);
     size_t cut = 1;
-    bool inParts = true;
+    bool inParts = !channels.responderChannel.hasPartialFrame(); // nothing was started yet
     for (size_t position = 0; position < frame.size();) {
       size_t take = cut < frame.size() - position ? cut : frame.size() - position;
       cut = cut % 7 + 1;
       inParts = channels.responderChannel.open(frame.data() + position, take, got, error) &&
-                (got.empty() || position + take == frame.size());
+                (got.empty() || position + take == frame.size()) &&
+                channels.responderChannel.hasPartialFrame() == (position + take < frame.size());
       position += take;
       if (!inParts) {
         break;
@@ -899,6 +900,8 @@ void testChannel() {
       whole.insert(whole.end(), got.begin(), got.end());
     }
     check(inParts && whole == text, withGot("... a frame in parts: nothing comes until it is whole", error));
+    check(!channels.responderChannel.hasPartialFrame(),
+          "... a frame that is whole is not a partial one any more (the peer may close the connection)");
     std::vector<uint8_t> third;
     std::vector<uint8_t> less(2, 3);
     channels.initiatorChannel.seal(third, less.data(), less.size(), error);

@@ -38,7 +38,6 @@
 
 """ subcommand build: the windows build (--win), the macos build (--mac) """
 
-import hashlib
 import io
 import logging
 import os
@@ -47,11 +46,12 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import urllib.error
-import urllib.request
 import zipfile
 
 from .pm_config import PmConfig
+from .utils_files import UtilsFiles
+from .utils_hashes import UtilsHashes
+from .utils_compression import UtilsCompression
 
 logging.basicConfig()
 
@@ -341,18 +341,6 @@ class CommandBuild:
                 if b"activeCodePage" not in file.read():
                     print("WARNING: bo.exe was built without the manifest")
 
-    @staticmethod
-    def __download(url, path):
-        """ downloads the url into the file. Returns the text of the error, or None when it worked """
-        try:
-            request = urllib.request.Request(url, headers={"User-Agent": "bo-build"})
-            with urllib.request.urlopen(request, timeout=120) as response:
-                with open(path, "wb") as file:
-                    shutil.copyfileobj(response, file)
-        except (OSError, urllib.error.URLError, ValueError) as err:
-            return str(err)
-        return None
-
     def __download_tls_libs(self, libs_dir):
         """ the TLS libraries for windows in the directory (downloaded once). Without them the
         build stops: bo.exe is shipped only together with them """
@@ -365,7 +353,7 @@ class CommandBuild:
         os.makedirs(libs_dir)
         zip_path = os.path.join(libs_dir, WIN_OPENSSL_NAME)
         not_shipped = "the archive bo-win-<version>.zip is not made: bo.exe is shipped only with the TLS libraries"
-        error = self.__download(WIN_OPENSSL_URL, zip_path)
+        error = UtilsFiles.download(WIN_OPENSSL_URL, zip_path)
         if error is not None:
             self.__fail(
                 1,
@@ -376,9 +364,7 @@ class CommandBuild:
                     "the error: " + error,
                 ]
             )
-        with open(zip_path, "rb") as file:
-            digest = hashlib.sha256(file.read()).hexdigest()
-        if digest != WIN_OPENSSL_SHA256:
+        if UtilsHashes.sha256_by_file(zip_path) != WIN_OPENSSL_SHA256:
             shutil.rmtree(libs_dir, ignore_errors=True)
             self.__fail(
                 1,
@@ -431,18 +417,8 @@ class CommandBuild:
         with open(os.path.join(package_dir, "README.txt"), "w", encoding="utf-8") as file:
             file.write(readme)
         archive = "bo-win-" + self.__config.get_version() + ".zip"
-        self.__write_archive(root_dir, package_dir, archive)
+        UtilsCompression.write_archive(root_dir, package_dir, archive)
         self.__success("windows archive -> " + archive + " (with the TLS libraries)")
-
-    @staticmethod
-    def __write_archive(root_dir, package_dir, archive):
-        """ the files of the directory as the zip archive in the root of the repository """
-        archive_path = os.path.join(root_dir, archive)
-        if os.path.exists(archive_path):
-            os.remove(archive_path)
-        with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as zipper:
-            for name in sorted(os.listdir(package_dir)):
-                zipper.write(os.path.join(package_dir, name), arcname=name)
 
     # ---------------------------------------------------------------------
     # the macos build
@@ -536,7 +512,7 @@ class CommandBuild:
         os.makedirs(libs_dir)
         url = MAC_OPENSSL_URL + package["dir"] + "/" + package["name"]
         package_path = os.path.join(libs_dir, package["name"])
-        error = self.__download(url, package_path)
+        error = UtilsFiles.download(url, package_path)
         if error is not None:
             self.__fail(
                 1,
@@ -547,9 +523,7 @@ class CommandBuild:
                     "the error: " + error,
                 ]
             )
-        with open(package_path, "rb") as file:
-            digest = hashlib.sha256(file.read()).hexdigest()
-        if digest != package["sha256"]:
+        if UtilsHashes.sha256_by_file(package_path) != package["sha256"]:
             shutil.rmtree(libs_dir, ignore_errors=True)
             self.__fail(
                 1,
@@ -585,7 +559,7 @@ class CommandBuild:
             names = [name for name in members if name.startswith(prefix)]
             if len(names) != 1:
                 return False
-            raw = self.__unpack_zstd(members[names[0]])
+            raw = UtilsCompression.unpack_zstd(members[names[0]])
             if raw is None:
                 shutil.rmtree(libs_dir, ignore_errors=True)  # the package is of no use here
                 self.__fail(
@@ -608,24 +582,6 @@ class CommandBuild:
                     os.chmod(target, 0o755 if target.endswith(".dylib") else 0o644)
         return True
 
-    @staticmethod
-    def __unpack_zstd(data):
-        """ the unpacked bytes of a zstd stream, or None when there is nothing here to do
-        it: python 3.14+, the module 'zstandard' or the program 'zstd' is needed """
-        try:
-            from compression import zstd  # python 3.14+
-            return zstd.decompress(data)
-        except ImportError:
-            pass
-        try:
-            import zstandard
-            return zstandard.ZstdDecompressor().stream_reader(io.BytesIO(data)).read()
-        except ImportError:
-            pass
-        if shutil.which("zstd") is not None:
-            return subprocess.run(["zstd", "-d", "-c"], input=data, stdout=subprocess.PIPE, check=False).stdout
-        return None
-
     def __pack_macos(self, root_dir, arch, binary, libs_dir):
         """ bo-mac-<arch>-<version>.zip in the root of the repository: bo, the license, the
         README and the TLS libraries (always together: see __download_macos_tls_libs) """
@@ -647,7 +603,7 @@ class CommandBuild:
         with open(os.path.join(package_dir, "README.txt"), "w", encoding="utf-8") as file:
             file.write(readme)
         archive = "bo-mac-" + arch + "-" + self.__config.get_version() + ".zip"
-        self.__write_archive(root_dir, package_dir, archive)
+        UtilsCompression.write_archive(root_dir, package_dir, archive)
         self.__success("macos archive -> " + archive + " (with the TLS libraries)")
 
     # ---------------------------------------------------------------------

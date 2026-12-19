@@ -6,6 +6,9 @@
 #      in the working directory, in the target directory, in BO_HOME (the TLS identity is
 #      created there) and in the directory of a remote command. The suites can not do this:
 #      they give posix paths to the client.
+#   Both are run twice: over TLS (openssl) and over the own crypto of bo (the suites with
+#   BO_TEST_TLS_IMPL=self-crypto, the server with 'tls-impl: self-crypto'): the windows build
+#   has its own source of random numbers (BCryptGenRandom) for it.
 # Needs wine (wine64), the built ./bo and the tests (./build_simple.sh makes both; to unpack
 # the archive: unzip or python3). Run it from anywhere:
 #   tests/wine_check.sh
@@ -57,12 +60,27 @@ STATUS=0
 TESTS_DIR="${BO_TEST_TESTS_DIR:-$PWD/tmp/release/tests}"  # made by build_simple.sh
 
 free_port() {
-    # the server of a previous scenario must be gone (nothing else listens on the port of bo)
+    # The server of a previous scenario must be gone (nothing else listens on the port of bo).
+    # Once in a while the wineserver does not react to 'wineserver -k' and keeps the listening
+    # socket of a server that was killed: such a one is killed (the tests do the same between
+    # their servers)
     for _ in $(seq 1 10); do
         if ! ss -ltn 2> /dev/null | grep -q ":$PORT "; then
             return 0
         fi
         wineserver -k > /dev/null 2>&1
+        sleep 1
+    done
+    for pid in $(pgrep -x wineserver); do
+        if tr '\0' '\n' < "/proc/$pid/environ" 2> /dev/null | grep -q -x "WINEPREFIX=$WINEPREFIX"; then
+            echo "NOTE: the wineserver $pid keeps the port $PORT after 'wineserver -k': it is killed"
+            kill -9 "$pid"
+        fi
+    done
+    for _ in $(seq 1 10); do
+        if ! ss -ltn 2> /dev/null | grep -q ":$PORT "; then
+            return 0
+        fi
         sleep 1
     done
     echo "!!! something still listens on the port $PORT"
@@ -80,25 +98,30 @@ echo "=== 1. the tests with the windows server ($ARCHIVE) ==="
 export BO_TEST_CLIENT="$PWD/bo"
 export BO_TEST_SERVER="wine $BO_EXE"
 KNOWN='remote run |remote command works|output line is not truncated|bo remote run -b. returns at once|bo remote run -b. without -o|bo remote run -b.: the command was still running|bo remote ps.: a process that goes on'  # cmd.exe and CRLF under wine; a posix shell for the background command
-for test in test_bo_sync test_bo_remote test_bo_tls test_bo_server test_bo_protocol; do
-    if [ ! -x "$TESTS_DIR/$test" ]; then
-        echo "FAIL: $TESTS_DIR/$test not found (build it: ./build_simple.sh)"
-        STATUS=$((STATUS + 1))
-        continue
-    fi
-    timeout 900 "$TESTS_DIR/$test" > "$WORK/$test.log" 2>&1
-    code=$?
-    known=$(grep '^FAIL' "$WORK/$test.log" | grep -c -E "$KNOWN")
-    unexpected=$(grep '^FAIL' "$WORK/$test.log" | grep -v -E "$KNOWN")
-    echo "$test: $(grep -c '^OK' "$WORK/$test.log") OK, $known known under wine"
-    echo "$unexpected" | grep -v '^$' | cut -c1-150
-    STATUS=$((STATUS + $(echo "$unexpected" | grep -c -v '^$')))
-    if [ "$code" -ne 0 ] && [ "$known" -eq 0 ]; then
-        echo "FAIL: $test exited with the code $code"
-        STATUS=$((STATUS + 1))
-    fi
-    free_port || STATUS=$((STATUS + 1))
-done
+run_suites() {  # run_suites <prefix of the logs>: the suites with the windows server
+    for test in test_bo_sync test_bo_remote test_bo_tls test_bo_server test_bo_protocol; do
+        if [ ! -x "$TESTS_DIR/$test" ]; then
+            echo "FAIL: $TESTS_DIR/$test not found (build it: ./build_simple.sh)"
+            STATUS=$((STATUS + 1))
+            continue
+        fi
+        timeout 900 "$TESTS_DIR/$test" > "$WORK/$1$test.log" 2>&1
+        code=$?
+        known=$(grep '^FAIL' "$WORK/$1$test.log" | grep -c -E "$KNOWN")
+        unexpected=$(grep '^FAIL' "$WORK/$1$test.log" | grep -v -E "$KNOWN")
+        echo "$test: $(grep -c '^OK' "$WORK/$1$test.log") OK, $known known under wine"
+        echo "$unexpected" | grep -v '^$' | cut -c1-150
+        STATUS=$((STATUS + $(echo "$unexpected" | grep -c -v '^$')))
+        if [ "$code" -ne 0 ] && [ "$known" -eq 0 ]; then
+            echo "FAIL: $test exited with the code $code"
+            STATUS=$((STATUS + 1))
+        fi
+        free_port || STATUS=$((STATUS + 1))
+    done
+}
+run_suites ""
+echo "--- 1b. the same over the own crypto of bo (BO_TEST_TLS_IMPL=self-crypto) ---"
+BO_TEST_TLS_IMPL=self-crypto run_suites "own-crypto-"
 
 echo "=== 2. the windows client and the windows server with non-ascii paths ==="
 W="$WORK/w"
@@ -108,12 +131,12 @@ TARGET_DIR="$W/цель"
 SUB_DIR="HiDA/Lüdenscheid, SA"
 mkdir -p "$HOME_DIR" "$WORK_DIR/$SUB_DIR" "$TARGET_DIR" "$W/server_cwd"
 # the settings of the server (bo-server.yml) are read from the working directory; the server
-# lets in only the machines of its clients directories: the key of the windows client goes there first
+# lets in only the machines of its clients directories: the keys of the windows client go there first
 printf 'port: %s\n' "$PORT" > "$W/server_cwd/bo-server.yml"
 export BO_HOME="Z:${HOME_DIR//\//\\}" # the identity of the windows client is made in its home
 printf 'y\n' | (cd "$W" && timeout 120 wine "$BO_EXE" config pubkey > "$W/pubkey.log" 2>&1)
 mkdir -p "$W/server_cwd/clients"
-cp "$HOME_DIR/id.pub" "$W/server_cwd/clients/windows-client.pub"
+cat "$HOME_DIR/id.pub" "$HOME_DIR/id-x25519.pub" > "$W/server_cwd/clients/windows-client.pub"  # both keys
 printf 'hello\n' > "$WORK_DIR/Grüße.txt"
 printf 'привет\n' > "$WORK_DIR/$SUB_DIR/настройки.txt"
 
@@ -157,39 +180,63 @@ check() {  # check <description> <condition...>
     fi
 }
 
-(cd "$W/server_cwd" && exec wine "$BO_EXE" server > "$W/server.log" 2>&1) &
-SERVER_PID=$!
-for _ in $(seq 1 40); do
-    ss -ltn 2> /dev/null | grep -q ":$PORT " && break
+# one pass of the client and the server: non_ascii_paths <openssl|self-crypto> <what Grüße.txt
+# holds after the first sync> <what it is changed to>. The first pass is over TLS. The second one
+# is over the own crypto of bo: the server names it in its settings, the client in its config, and
+# known_hosts is dropped: the server has another key.
+non_ascii_paths() {
+    IMPL="$1"
+    BEFORE="$2"
+    HELLO="$3"
+    if [ "$IMPL" = "self-crypto" ]; then
+        printf 'tls-impl: self-crypto\n' >> "$W/server_cwd/bo-server.yml"
+        printf '        tls_impl: "self-crypto"\n' >> "$HOME_DIR/config.yml"
+        rm -f "$HOME_DIR/known_hosts"
+        TLS_LINE='TLS \(self-crypto\): the own crypto of bo'
+        IDENTITY="id-x25519.key"
+    else
+        TLS_LINE='TLS \(openssl\): OpenSSL'
+        IDENTITY="id.key"
+    fi
+    (cd "$W/server_cwd" && exec wine "$BO_EXE" server > "$W/server.log" 2>&1) &
+    SERVER_PID=$!
+    for _ in $(seq 1 40); do
+        ss -ltn 2> /dev/null | grep -q ":$PORT " && break
+        sleep 1
+    done
+
+    run_client "$WORK_DIR" "$W/sync1.log" sync
+    expect "the first sync over $IMPL" $? "$W/sync1.log" "$TLS_LINE"
+    check "the identity for $IMPL is created in a non-ascii BO_HOME" test -f "$HOME_DIR/$IDENTITY"
+    check "the files are in the non-ascii directories of the target" test "$(cat "$TARGET_DIR/$SUB_DIR/настройки.txt")" = "привет" -a "$(cat "$TARGET_DIR/Grüße.txt")" = "$BEFORE"
+    run_client "$WORK_DIR" "$W/sync2.log" sync
+    expect "a sync without changes has nothing to do" $? "$W/sync2.log" "Changes:  0 ,"
+    sleep 1.1
+    printf '%s\n' "$HELLO" > "$WORK_DIR/Grüße.txt"
+    run_client "$WORK_DIR" "$W/sync3.log" sync
+    expect "a changed file is noticed and synced" $? "$W/sync3.log" "Changes:  1 ,"
+    check "the new content is on the server" test "$(cat "$TARGET_DIR/Grüße.txt")" = "$HELLO"
+    run_client "$WORK_DIR/$SUB_DIR" "$W/remote.log" remote run cd
+    expect "a remote command runs in the non-ascii directory" $? "$W/remote.log" "Exit status: 0"
+    if grep -a -q "ERROR" "$W/server.log"; then
+        echo "FAIL: errors in the server log:"
+        grep -a "ERROR" "$W/server.log" | cut -c1-150
+        STATUS=$((STATUS + 1))
+    fi
+    kill "$SERVER_PID" 2> /dev/null
     sleep 1
-done
+    free_port || STATUS=$((STATUS + 1))
+}
 
 if grep -a -q "activeCodePage" "$BO_EXE"; then
     echo "OK: the manifest (activeCodePage UTF-8) is embedded in bo.exe"
 else
     echo "NOTE: bo.exe has no manifest inside (built without windres?)"
 fi
-run_client "$WORK_DIR" "$W/sync1.log" sync
-expect "the first sync (over TLS)" $? "$W/sync1.log" "TLS \(openssl\): OpenSSL"
-check "the TLS identity is created in a non-ascii BO_HOME" test -f "$HOME_DIR/id.key" -a -f "$HOME_DIR/id.crt"
-check "the files are in the non-ascii directories of the target" test "$(cat "$TARGET_DIR/$SUB_DIR/настройки.txt")" = "привет" -a "$(cat "$TARGET_DIR/Grüße.txt")" = "hello"
-run_client "$WORK_DIR" "$W/sync2.log" sync
-expect "a sync without changes has nothing to do" $? "$W/sync2.log" "Changes:  0 ,"
-sleep 1.1
-printf 'hello v2\n' > "$WORK_DIR/Grüße.txt"
-run_client "$WORK_DIR" "$W/sync3.log" sync
-expect "a changed file is noticed and synced" $? "$W/sync3.log" "Changes:  1 ,"
-check "the new content is on the server" test "$(cat "$TARGET_DIR/Grüße.txt")" = "hello v2"
-run_client "$WORK_DIR/$SUB_DIR" "$W/remote.log" remote run cd
-expect "a remote command runs in the non-ascii directory" $? "$W/remote.log" "Exit status: 0"
-if grep -a -q "ERROR" "$W/server.log"; then
-    echo "FAIL: errors in the server log:"
-    grep -a "ERROR" "$W/server.log" | cut -c1-150
-    STATUS=$((STATUS + 1))
-fi
-kill "$SERVER_PID" 2> /dev/null
-sleep 1
-free_port || STATUS=$((STATUS + 1))
+non_ascii_paths openssl hello "hello v2"
+echo "--- 2b. the same over the own crypto of bo ---"
+printf 'hello v3\n' > "$WORK_DIR/Grüße.txt"  # a change to send in the first sync of the pass
+non_ascii_paths self-crypto "hello v3" "hello v4"
 
 if [ "$STATUS" -eq 0 ]; then
     echo "=== SUCCESS: the windows build works under wine ==="

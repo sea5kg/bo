@@ -181,7 +181,8 @@ void testDefaultSettings() {
   {
     RawClient client;
     check(startsWith(client.welcome, "FAILED the public key of this client is not in the keys file"),
-          "with the default settings nobody may connect: there are no keys, the client is refused");
+          withGot("with the default settings nobody may connect: there are no keys, the client is refused",
+                  client.welcome));
   }
   std::string output;
   for (const std::string &line : server.outputTail(50)) {
@@ -195,11 +196,14 @@ void testDefaultSettings() {
   check(contains(output, "nobody is accepted") && contains(output, pathJoin(dir, "clients")),
         "the log of the server tells that there are no keys and where they have to be put");
   std::string publicKey;
+  std::string ownCryptoKey;
   readFile(testIdentity().pubPath, publicKey);
-  writeFile(pathJoin(pathJoin(dir, "clients"), "test-machine.pub"), publicKey);
+  readFile(testIdentityX25519().pubPath, ownCryptoKey); // the key of X25519 next to it, for the own crypto
+  writeFile(pathJoin(pathJoin(dir, "clients"), "test-machine.pub"), publicKey + ownCryptoKey);
   RawClient accepted;
   check(accepted.tlsEstablished && startsWith(accepted.welcome, "Welcome to bo server"),
-        "a key file put into the clients directory while the server runs lets the machine in at once");
+        withGot("a key file put into the clients directory while the server runs lets the machine in at once",
+                accepted.welcome));
 }
 
 // ---------------------------------------------------------------------

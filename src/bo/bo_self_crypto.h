@@ -73,7 +73,8 @@ public:
   bool peerPublicKeyHash(std::string &hash) const override;
 
   // There is no notice of the end in this protocol: the channel is just dropped, and the
-  // end of the data is the socket shut down for writing by the caller
+  // end of the data is the socket shut down for writing or closed by the caller (between
+  // two frames: read() gives 0 from then on; in the middle of a frame it is a failure)
   void shutdown() override;
   bool closeNotify() override;
   bool timedOut() const override;
@@ -84,13 +85,16 @@ private:
   // size (the messages carry no payload): another size is the peer of another protocol — said
   // at once by the length alone, not after the timeout
   bool receiveFrame(std::vector<uint8_t> &body, size_t expectedSize, std::string &error);
-  bool receiveIntoChannel(std::string &error); // of the channel: what came goes to m_pending
+  // of the channel: what came goes to m_pending. The peer that closed the connection
+  // between two frames is m_peerClosed (read() gives 0 from then on, like the end of TLS)
+  bool receiveIntoChannel(std::string &error);
   bool fail(std::string &error, const std::string &reason);
 
   BoSocketHandle m_socket = BO_INVALID_SOCKET;
   bool m_serverSide = false;
   bool m_established = false; // the handshake is over
   bool m_dropped = false;     // a failure: nothing more goes through
+  bool m_peerClosed = false;  // the peer closed the connection between two frames
   bool m_timedOut = false;
   crypto::NoiseHandshake m_handshake;
   crypto::NoiseChannel m_channel;

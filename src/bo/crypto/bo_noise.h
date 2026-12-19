@@ -141,6 +141,10 @@ public:
   // Has the channel got its keys (after a handshake that is over)?
   bool isReady() const;
 
+  // The peer started a frame that is not whole yet: the connection closed in the middle of
+  // a frame is not the normal end of the data
+  bool hasPartialFrame() const;
+
 private:
   friend class NoiseHandshake;
 

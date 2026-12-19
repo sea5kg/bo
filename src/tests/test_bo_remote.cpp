@@ -902,8 +902,12 @@ void testServerCacheFiles(
     check(false, "the cache of the files of the server is opened by the test: " + error);
     return;
   }
+  // the machine in the cache of the server: the hash of its public key — of the key of X25519
+  // with the own crypto (id-x25519.pub), of the certificate with TLS (id.pub)
   std::vector<std::string> clientKeys;
-  Tls::publicKeyHashesFromFile(pathJoin(boHome, "id.pub"), clientKeys, error);
+  Tls::publicKeyHashesFromFile(
+      testsUseOwnCrypto() ? crypto::clientKeyFiles(boHome).pubPath : pathJoin(boHome, "id.pub"), clientKeys, error
+  );
   std::string client = clientKeys.empty() ? "" : clientKeys[0];
   std::vector<std::string> dirs;
   bool oneTarget = cache.targets(dirs) && dirs == std::vector<std::string>{targetDir};
@@ -1159,7 +1163,7 @@ void testCachePath(const std::string &workdir, const std::string &targetDir, con
   // no cache_path in the config: the usual place without a question, written into the config
   std::string without = "bo_version: test\nworkdirs:\n  " + yamlQuote(workdir) + ":\n    servers:\n      base:\n" +
                         "        host: " + yamlQuote(SERVER_HOST) + "\n        port: " + std::to_string(SERVER_PORT) +
-                        "\n        target_dir: " + yamlQuote(targetDir) + "\n";
+                        "\n        target_dir: " + yamlQuote(targetDir) + "\n" + tlsImplLine(SERVER_PORT);
   writeFile(configFile, without);
   std::string content;
   RunResult result = runBo({"sync"}, workdir);

@@ -13,6 +13,7 @@
 #include <thread>
 #include <vector>
 
+#include "bo/crypto/bo_keys.h"
 #include "bo_process.h"
 #include "bo/bo_socket.h"
 
@@ -110,6 +111,14 @@ RunResult runBo(
 
 // 'bo server' (the command from BO_TEST_SERVER or the built bo) with its output collected
 // line by line, so that the pipe never blocks the server
+// The output of a server of the tests, as its reader thread collects it. The thread holds the
+// structure (and the process) itself: it may end long after TestServer is gone — see
+// TestServer::stop()
+struct ServerOutput {
+  std::mutex mutex;
+  std::vector<std::string> lines;
+};
+
 class TestServer {
 public:
   TestServer();
@@ -134,7 +143,10 @@ public:
   // accepts connections. Returns false and fills the error when the server did not start
   bool start(const std::string &workDir, std::string &error);
 
-  // kills the server
+  // Kills the server and stops reading its output — unless the pipe stays open: under wine
+  // the wineserver of the prefix with its services can keep it after the death of the
+  // server. The reader is left to itself then, after a wait; the lines that still come go
+  // on being collected while this object lives
   void stop();
 
   // Asks the server to stop (SIGTERM) and waits for it: the exit code of the server, -1
@@ -147,13 +159,18 @@ public:
   std::vector<std::string> outputTail(size_t count);
 
 private:
-  void drain();
+  // Reads the output of the process into the lines until the pipe is closed
+  static void drain(std::shared_ptr<process> process, std::shared_ptr<ServerOutput> output);
+  // Waits for the reader to end, patienceMs at the most. Returns false when it went on: it
+  // is left to itself then
+  bool joinReader(int patienceMs);
+  // Makes sure nothing listens on the port any more (see stop())
+  void freePort();
   void writeDefaultSettings(const std::string &workDir);
 
   std::shared_ptr<process> m_process;
+  std::shared_ptr<ServerOutput> m_output; // the lines of the output, with their mutex
   std::thread m_reader;
-  std::mutex m_mutex;
-  std::vector<std::string> m_lines;
   std::vector<std::string> m_extraArgs;
   int m_port;
   bool m_started;
@@ -165,6 +182,17 @@ int finish(TestServer &server);
 
 // The identity of the raw clients of the tests (made once, in bo-tests/test_identity)
 const Identity &testIdentity();
+
+// The implementation of the secure connection the tests run with: TLS of openssl, or — when
+// the environment BO_TEST_TLS_IMPL is 'self-crypto' — the own crypto of bo. Then every server
+// the tests starts with its default settings gets 'tls-impl: self-crypto', the raw clients
+// and bo itself speak the own crypto, and the keys of X25519 of the machines lie in the
+// clients directories: the same tests, another implementation under them
+bool testsUseOwnCrypto();
+
+// The key of X25519 of the raw clients of the tests, in the directory of their identity
+// (id-x25519.key, id-x25519.pub); it is made there when there is none
+const crypto::X25519KeyFiles &testIdentityX25519();
 
 // ---------------------------------------------------------------------
 // a raw client of the protocol
@@ -227,8 +255,14 @@ bool checkClosed(RawClient &client, const std::string &message);
 // ---------------------------------------------------------------------
 // the configuration of the client
 
+// The line 'tls_impl' for the server of a config written by a test by hand (the indentation
+// of writeTestConfig): with the own crypto of bo when the server of the tests on this port
+// works with it, "" with TLS (the default of the client)
+std::string tlsImplLine(int port);
+
 // Writes config.yml into boHome: one workdir with the server 'base' (the server port, the
-// cache file next to the config). settings: the lines added to the server, for example
+// cache file next to the config, 'tls_impl' as the server of this port works — see
+// tlsImplLine). settings: the lines added to the server, for example
 // {"tls_fingerprint", "pin"}.
 // Returns the path of the file
 std::string writeTestConfig(

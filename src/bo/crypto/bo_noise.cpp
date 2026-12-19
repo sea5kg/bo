@@ -304,6 +304,10 @@ bool NoiseChannel::broken(std::string &error, const std::string &reason) {
   return false;
 }
 
+bool NoiseChannel::hasPartialFrame() const {
+  return !m_incoming.empty();
+}
+
 bool NoiseChannel::isBroken() const {
   return m_broken;
 }
