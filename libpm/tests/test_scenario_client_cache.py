@@ -44,17 +44,20 @@ test_bo_remote in C++ """
 import hashlib
 import sys
 
-from ..utils_bo_scenario import Scenario, run_all, said
-from ..utils_tests import PLATFORM
+from ..utils_bo_scenario import Scenario, ScenarioConfig, run_all, said
+from ..utils_tests import PLATFORM, server_platform
 
-KIND = "client:" + PLATFORM + "-server:" + PLATFORM
+KIND = "cli:" + PLATFORM + "-srv:" + server_platform()
 
 
 def test_client_cache_path():
     """The cache of the client is <BO_HOME>/<md5 of the workdir, the target dir and the
     host>.sqlite; without cache_path in the config it gets its usual place without a question,
     and the path is written into the config — and the cache is used from there"""
-    with Scenario("cache-path") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("cache-path")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         what = f"{s.project.path}|{s.server_dir()}|127.0.0.1"
         usual = s.home / (hashlib.md5(what.encode("utf-8")).hexdigest() + ".sqlite")
@@ -73,7 +76,10 @@ def test_client_cache_broken():
     """The cache of the client that is not a base: the user is offered to make a new one — 'n' is
     error 601 and the file stays; without an answer (a script, cron) it is 'no' too; 'y' makes
     the cache anew and everything is sent once, into a new base — and then nothing is left"""
-    with Scenario("cache-broken") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("cache-broken")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n", "src/main.cpp": "int main() {}\n"})
         s.bo("sync")
         cache = s.home / "cache.sqlite"

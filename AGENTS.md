@@ -58,7 +58,7 @@ Guidance for AI coding agents working in this repository.
   server on non-ASCII paths, over TLS and over the own crypto. They need wine, the windows archive
   (`./pm.py build --win`) and the built tests; without wine or without the archive they are SKIP
   with the reason. `./pm.py tests wine` runs only them.
-- Every line of `./pm.py tests` names what the test works on (`[client:lin-server:lin, openssl]`):
+- Every line of `./pm.py tests` names what the test works on (`[cli:lin-srv:lin, openssl]`):
   a new file of tests says it in its `KIND` (and `CRYPTO`), a test of another kind in the same
   file is marked with `kind()` (`libpm/utils_tests.py`); a test that can not run where it is
   raises `unittest.SkipTest` with the reason.

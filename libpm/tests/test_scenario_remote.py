@@ -51,17 +51,20 @@ import threading
 import time
 from unittest import SkipTest
 
-from ..utils_bo_scenario import WINDOWS_SERVER, Scenario, file_has, run_all, said
-from ..utils_tests import PLATFORM
+from ..utils_bo_scenario import WINDOWS_SERVER, Scenario, ScenarioConfig, file_has, run_all, said
+from ..utils_tests import PLATFORM, server_platform
 
-KIND = "client:" + PLATFORM + "-server:" + PLATFORM
+KIND = "cli:" + PLATFORM + "-srv:" + server_platform()
 
 
 def test_remote_run_arguments_and_output():
     """'bo remote run': several arguments are passed, ones with spaces are quoted, the exit code
     is the one of the remote command, a command longer than 1024 bytes works, so does an output
     line longer than 4096 bytes, and an output that is not utf-8 is no traceback"""
-    with Scenario("remote-run-args") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("remote-run-args")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         assert "ARG1 ARG2\n" in s.bo("remote", "run", "echo", "ARG1", "ARG2").stdout
@@ -80,7 +83,10 @@ def test_remote_run_arguments_and_output():
 
 def test_remote_run_in_background_usage():
     """'bo remote run -b' without a command, and '-o' without the file: the usage, exit code 3"""
-    with Scenario("remote-background-usage") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("remote-background-usage")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         no_command = s.bo("remote", "run", "-b", ok=False)
@@ -93,7 +99,10 @@ def test_remote_run_in_background():
     """'bo remote run -b' returns at once with the pid, the command and the log; without -o the
     log is named by the server, in 'logs' next to its settings, with a header; the command was
     still running when bo was over, its output came into the log"""
-    with Scenario("remote-background") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("remote-background")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         started = time.time()
@@ -116,7 +125,10 @@ def test_remote_run_in_background_output_file():
     """'bo remote run -b -o <file>': the output goes to the file the client named, nothing else
     is written into it; of an existing file the command is started anew (the old output is
     gone)"""
-    with Scenario("remote-background-output") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("remote-background-output")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         named = s.dir / "output.log"
@@ -131,7 +143,10 @@ def test_remote_run_in_background_output_file():
 
 def test_remote_run_options_before_the_command():
     """The options are before the command: after it the words are the arguments of the command"""
-    with Scenario("remote-background-option") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("remote-background-option")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         waits = s.bo("remote", "run", "echo", "-b")
@@ -142,7 +157,10 @@ def test_remote_ps():
     """'bo remote ps' with an unknown option is the usage (exit code 3); the processes bo started
     before ('bo remote run -b') are listed, an ended one as 'exited'; '-l' with the log of every
     process; '-a' every process of the server, as the system tells them"""
-    with Scenario("remote-ps") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("remote-ps")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         s.bo("remote", "run", "-b", "-o", str(s.dir / "output.log"), "echo to the file")
@@ -164,7 +182,10 @@ def test_remote_ps():
 
 def test_remote_ps_running():
     """'bo remote ps': a process that goes on is 'running'"""
-    with Scenario("remote-ps-running") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("remote-ps-running")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         s.bo("remote", "run", "-b", "sleep 2")
@@ -176,7 +197,10 @@ def test_remote_ls():
     """'bo remote ls': the files and the directories of one level; '-R' all the levels; '-l
     <path>' the sizes, and the path of the project; in a subdirectory of the project that
     directory; a missing directory: exit code 1 with the reason"""
-    with Scenario("remote-ls") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("remote-ls")
+    with Scenario(sc_cfg) as s:
         s.project.write({
             "hello.txt": "hello\n",
             "lstest/a.txt": "abc\n",
@@ -204,14 +228,23 @@ def test_remote_rights():
         "default": {"remote-run": False, "remote-ps": "none"},
         "clients": {"bot": {"remote-run": True, "remote-ps": "all"}},
     }
-    with Scenario("remote-rights", rights=rights) as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("remote-rights")
+    sc_cfg.rights(rights)
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
 
         assert s.bo("remote", "run", "echo", "hi", ok=False).returncode == 15
         assert s.bo("remote", "ps", ok=False).returncode == 15
 
-    with Scenario("remote-rights-bot", rights=rights, client="bot") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("remote-rights-bot")
+    sc_cfg.rights(rights)
+    sc_cfg.client("bot")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
 
@@ -292,14 +325,21 @@ def test_remote_kill_process():
     process that is gone is not a candidate any more"""
     stop_text, (sleeper, expression) = kill_settings()
     # without the right (there is no 'rights' at all): refused
-    with Scenario("remote-kill-denied") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("remote-kill-denied")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         denied = s.bo("remote", "kill-process", "-y", "nothing", ok=False)
         out = said(denied)
         assert denied.returncode == 15 and "remote kill-process is not allowed for this client" in out, out
 
-    with Scenario("remote-kill", rights={"default": {"remote-kill": "bo"}}) as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("remote-kill")
+    sc_cfg.rights({"default": {"remote-kill": "bo"}})
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         started = s.bo("remote", "run", "-b", sleeper)
@@ -330,7 +370,11 @@ def test_remote_kill_two_matches():
     log"""
     stop_text, _ = kill_settings()
     windows = WINDOWS_SERVER
-    with Scenario("remote-kill-two", rights={"default": {"remote-kill": "bo"}}) as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("remote-kill-two")
+    sc_cfg.rights({"default": {"remote-kill": "bo"}})
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         one, two = ("ping -n 61 127.0.0.1", "ping -n 62 127.0.0.1") if windows else ("sleep 61", "sleep 62")
@@ -357,7 +401,11 @@ def test_remote_kill_not_by_bo_and_a_stubborn_one():
     started. The rights of posix systems"""
     if WINDOWS_SERVER or os.name != "posix":
         raise SkipTest("SIGTERM and the signals of posix are needed here")
-    with Scenario("remote-kill-posix", rights={"default": {"remote-kill": "bo"}}) as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("remote-kill-posix")
+    sc_cfg.rights({"default": {"remote-kill": "bo"}})
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         other = own_process()
@@ -384,7 +432,11 @@ def test_remote_kill_all():
     """remote-kill: all — a process bo did not start is stopped too (posix); the server itself
     is never a candidate: it is said so — and the server goes on answering"""
     windows = WINDOWS_SERVER
-    with Scenario("remote-kill-all", rights={"default": {"remote-kill": "all"}}) as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("remote-kill-all")
+    sc_cfg.rights({"default": {"remote-kill": "all"}})
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         if not windows and os.name == "posix":

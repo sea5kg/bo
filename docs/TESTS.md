@@ -79,14 +79,18 @@ $ ./pm.py tests wine                 # only the tests under wine
 ```
 
 Every line of the output names what the test works on, in brackets: `bo` alone on linux, or
-the client and the server by their platform (`lin`, `win`, `mac`) and, after the comma, the
-implementation of the secure connection — for the scenarios it is the one `BO_TEST_TLS_IMPL`
-names. A test that can not run where it is is `SKIP` with the reason:
+the client and the server by their platform (`cli:lin-srv:win` — `lin`, `win`, `mac`) and, after
+the comma, the implementation of the secure connection — for the scenarios it is the one
+`BO_TEST_TLS_IMPL` names. The lines are aligned by the longest name of a test. A test that can
+not run where it is is `SKIP` with the reason; under wine a test that is known to fail there
+(`SCENARIOS_KNOWN_UNDER_WINE` in `libpm/utils_bo_wine.py`) is `KNOWN`:
 
 ```text
-OK    test_sync                                           (0.3 sec)  [client:lin-server:lin, openssl]
-OK    test_wine_suites_tls                              (242.1 sec)  [client:lin-server:win, openssl]
-SKIP  test_wine_suites_tls                  [client:lin-server:win, openssl]  wine is not installed (...)
+OK    test_pubkey_prints_both_keys                                 (0.1 sec)  [bo:lin]
+OK    test_server_init_makes_the_settings_again_and_keeps_the_keys (0.3 sec)  [bo:lin]
+OK    test_sync                                                    (0.3 sec)  [cli:lin-srv:lin, openssl]
+SKIP  test_wine_suites_tls                                          [cli:lin-srv:win, openssl]  wine is not installed (...)
+KNOWN test_remote_run_in_background                                (0.5 sec)  [cli:lin-srv:win, openssl]  known to fail under wine
 ```
 
 A file of tests where every test is of one kind says it in `KIND` (and `CRYPTO`); a test of

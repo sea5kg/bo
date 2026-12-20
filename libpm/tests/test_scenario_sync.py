@@ -46,16 +46,19 @@ import sys
 import time
 from unittest import SkipTest
 
-from ..utils_bo_scenario import WINDOWS_SERVER, Scenario, mode_of, run_all, said
-from ..utils_tests import PLATFORM
+from ..utils_bo_scenario import WINDOWS_SERVER, Scenario, ScenarioConfig, mode_of, run_all, said
+from ..utils_tests import PLATFORM, server_platform
 
-KIND = "client:" + PLATFORM + "-server:" + PLATFORM
+KIND = "cli:" + PLATFORM + "-srv:" + server_platform()
 
 
 def test_sync():
     """The first synchronization sends everything; then a changed and a new file go, a deleted
     one is deleted on the server"""
-    with Scenario("sync") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("sync")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n", "src/main.cpp": "int main() {}\n"})
 
         sent = s.bo("sync")
@@ -72,7 +75,10 @@ def test_sync():
 
 def test_sync_of_one_directory():
     """'bo sync <dir>' sends that directory only; the next 'bo sync' sends the rest"""
-    with Scenario("sync-dir") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("sync-dir")
+    with Scenario(sc_cfg) as s:
         s.project.write({"src/main.cpp": "one\n", "docs/readme.md": "one\n"})
 
         s.bo("sync", "src")
@@ -88,7 +94,10 @@ def test_sync_whole_tree():
     128 characters and a deep directory; then a new, a changed and a deleted file, and a deleted
     directory — the whole tree has to match after every sync"""
     long_name = "long/" + "x" * 45 + "/" + "y" * 45 + "/" + "z" * 45 + ".txt"
-    with Scenario("sync-tree") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("sync-tree")
+    with Scenario(sc_cfg) as s:
         s.project.write({
             "hello.txt": "hello world\n",
             "sub/nested.txt": "nested content\n",
@@ -123,7 +132,10 @@ def test_sync_names_the_file_and_needs_no_snapshot_file():
     """The first sync names a file before it sends it (SEND FILE); the snapshot of the cache goes
     to the server from the memory — no file with it is made; a sync without changes has nothing
     to do; the server leaves no 'test' file in its working directory"""
-    with Scenario("sync-first") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("sync-first")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello world\n"})
         first = s.bo("sync")
         assert "SEND FILE hello.txt\n" in first.stdout, first.stdout
@@ -137,7 +149,10 @@ def test_sync_names_the_file_and_needs_no_snapshot_file():
 def test_sync_nested_and_empty_directories():
     """'bo sync' makes the nested directories; the directories that are empty after a delete are
     removed on the server; 'Changes' counts a modified file"""
-    with Scenario("sync-dirs") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("sync-dirs")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n", "sub/deep/deep.txt": "deep\n"})
         s.bo("sync")
         assert (s.server.path / "sub/deep/deep.txt").is_file()
@@ -154,7 +169,10 @@ def test_sync_files_the_server_can_not_write():
     """The files the server can not write are skipped and listed at the end with the reason (exit
     code 7), the files after them are synced, no temporary file is left; the next sync sends them
     again; once the obstacles are gone they are synced; a directory where nothing can be created"""
-    with Scenario("sync-skipped") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("sync-skipped")
+    with Scenario(sc_cfg) as s:
         s.project.write({
             "hello.txt": "hello\n",
             "skipped.txt": "to be synced\n",
@@ -176,7 +194,9 @@ def test_sync_files_the_server_can_not_write():
         assert summary.startswith(header), out[-600:]
         assert "skipped.txt: could not replace the file:" in summary, summary
         assert "blocker/inner.txt: could not create the directory" in summary, summary
-        assert elapsed >= 7.0, elapsed  # the server retries the move before skipping the file
+        # the server tries the move again only while the target is busy (a file another program
+        # holds for a moment, on windows): a directory in the place of the file is said at once
+        assert elapsed < 5.0, elapsed
         assert obstacle.is_dir() and blocker.is_file()  # the obstacles are not touched
         assert (s.server.path / "zz-last.txt").read_text(encoding="utf-8") == "last\n"
         assert not [name for name in s.server.path.iterdir() if name.name.startswith(".bo-")]
@@ -202,7 +222,10 @@ def test_sync_files_the_server_can_not_write():
 def test_sync_non_ascii_names():
     """Files with non-ascii names are synced; the mtimes of such files survive the cache file; a
     change of such a file is noticed and synced"""
-    with Scenario("sync-unicode") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("sync-unicode")
+    with Scenario(sc_cfg) as s:
         name = "MyApplication/Müllerberg, Bergland/настройки.txt"
         s.project.write({name: "привет\n", "Grüße.txt": "hello\n"})
         s.bo("sync")
@@ -232,7 +255,10 @@ def test_sync_one_path():
     <dir>': the files of the directory; '.' in a subdirectory of the project is that
     subdirectory; there is no key word for 'everything' — a word that is not a path of the
     project is a mistake (exit code 14); 'bo sync' without a path sends everything that changed"""
-    with Scenario("sync-path") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("sync-path")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello v5\n"})
         s.bo("sync")
         paths_waiting(s)
@@ -268,7 +294,10 @@ def test_sync_forced_paths():
     """-f with a path: only the files of the path go to the server again, the others do not; a
     file changed on the server is not sent again by a plain sync; '--force <file>'; 'bo sync -f'
     without a path sends every file again"""
-    with Scenario("sync-forced") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("sync-forced")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello v5\n"})
         s.bo("sync")
         paths_waiting(s)
@@ -299,7 +328,10 @@ def test_sync_deletions_and_the_mistakes():
     the directory it stays until the next sync; the first word may be the server; a path that is
     not in the project is exit code 14 with the reason, so is one outside the project; too many
     words: the usage, exit code 3"""
-    with Scenario("sync-delete") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("sync-delete")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello v5\n", "syncpath/one.txt": "one\n", "syncpath/sub/two.txt": "two\n",
                          "lonely.txt": "lonely\n"})
         s.bo("sync")
@@ -328,7 +360,10 @@ def test_sync_file_rights():
     a new base"""
     if WINDOWS_SERVER or os.name == "nt":
         raise SkipTest("the rights of files are a thing of posix systems, not of a windows server")
-    with Scenario("sync-mode") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("sync-mode")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         hello = s.project.path / "hello.txt"

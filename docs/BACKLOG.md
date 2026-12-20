@@ -92,6 +92,10 @@ are taken up.
 - Upload to several threads
 - Add new commands ls, rm, sync
 - Redesign work with database on https://github.com/sea5kg/sea5kg-sqlite3-wrapper
+- The waits of the server, candidates to make shorter or configurable: the timeout of the TLS
+  handshake (10 seconds — a client that speaks in the open holds a connection that long), the
+  stop on SIGTERM with an idle connection (about 5 seconds before the server closes it), and the
+  pauses between the attempts to move a busy file into place (7.5 seconds in total)
 
 
 ## Planned Features (auto-sync - testcase images + version control on server side git+lfs)

@@ -225,7 +225,7 @@ $ ./pm.py tests pubkey                 # only the tests with 'pubkey' in the nam
 $ ./pm.py tests wine                   # only the tests under wine
 ```
 
-Every line names what the test works on (`[client:lin-server:lin, openssl]`), and a test that
+Every line names what the test works on (`[cli:lin-srv:lin, openssl]`), and a test that
 can not run where it is — the ones under wine without wine — is `SKIP` with the reason.
 
 The whole suite can run over the own crypto of bo (`tls-impl: self-crypto`) instead of TLS —

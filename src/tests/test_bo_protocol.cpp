@@ -248,9 +248,14 @@ void testSkippedFile(ProtocolState &state) {
     std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
     reply = client.recv();
     double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-    std::cout << "  (the retries of the server took " << elapsed << " sec)" << std::endl;
-    checkStartsWith(reply, "SKIPPED ", "skipped file: SKIPPED with the reason");
-    check(elapsed >= 7.0, "skipped file: the server retries the move (5 attempts) before skipping the file");
+    std::cout << "  (the server answered in " << elapsed << " sec)" << std::endl;
+    checkStartsWith(reply, "SKIPPED could not replace the file",
+                    "skipped file: SKIPPED with the reason");
+    // the server tries the move again only while the target is busy (a file another program holds
+    // for a moment, on windows — not to be made here); a directory in the place of the file
+    // does not mend by waiting, so it is said at once
+    check(elapsed < 2.0, "skipped file: a directory in the place of the file is said at once, nobody waits for it (" +
+                             std::to_string(elapsed) + " sec)");
     client.send(ACTION_REQUEST);
     checkReply(client.recv(), "ACTION_SEND_ME_FILE zz-last.txt", "skipped file: the session goes on");
     client.send("last");

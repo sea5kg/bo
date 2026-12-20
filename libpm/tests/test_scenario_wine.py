@@ -49,7 +49,7 @@ from unittest import SkipTest
 from ..utils_bo_wine import WineBuild
 from ..utils_tests import PLATFORM, kind
 
-KIND = "client:" + PLATFORM + "-server:win"
+KIND = "cli:" + PLATFORM + "-srv:win"
 _STATE = {"build": None, "skip": None, "failure": None}  # made once; why it could not be made
 
 
@@ -101,7 +101,7 @@ def test_wine_suites_tls():
     checked(lambda build: build.suites(own_crypto=False))
 
 
-@kind("client:win-server:win", crypto="openssl+self-crypto")
+@kind("cli:win-srv:win", crypto="openssl+self-crypto")
 def test_wine_windows_client_non_ascii_paths():
     """ The windows client with the windows server on paths with non-ascii letters: in the
     working directory, in the target directory, in BO_HOME and in the directory of a remote

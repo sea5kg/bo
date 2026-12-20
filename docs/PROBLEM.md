@@ -36,7 +36,8 @@ The known defects. An item is removed once it is fixed (see `AGENTS.md`).
   the whole cycle; under LocalSystem and under a regular account — `--user system|<name>`),
   TLS and mTLS with a linux client (refused without a key, accepted after the key is added).
   Not verified on real windows: the client `bo` (sync and remote run from a windows machine),
-  non-ASCII paths (`Müllerberg, Bergland`), the retries when a file is busy, the output of remote
+  non-ASCII paths (`Müllerberg, Bergland`), the retries when a file is busy (a file held by another
+  program can not be made on linux: the case is not tried under wine), the output of remote
   commands.
 - [ ] **The output of remote commands on windows comes in the code page of the console**
   (CP866 or CP1251), not in UTF-8: `cmd.exe` and the programs print the way they print, and

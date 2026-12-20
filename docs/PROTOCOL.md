@@ -98,7 +98,7 @@ The client reads an answer in one call: up to 1024 bytes for commands and action
 | S→C | `ACTION_DELETED <path>` | the file is deleted on the server |
 | S→C | `ACTIONS_COMPLETED` | no more actions |
 | S→C | `WRONG_MD5` | the md5 of the received bytes does not match the expected one |
-| S→C | `SKIPPED <reason>` | the file could not be written on the server: its directory or the temporary file could not be created, or the file could not be moved into place even after 5 attempts; the file is skipped, the session goes on |
+| S→C | `SKIPPED <reason>` | the file could not be written on the server: its directory or the temporary file could not be created, or the file could not be moved into place (tried again while the target is busy, section 5); the file is skipped, the session goes on |
 | S→C | `FAILED` | an error on the server, the connection is closed |
 | S→C | `OUTPUT <text>` | a header or a line of the command output |
 | S→C | `OUTPUT_FINISHED <code>` | the command has finished with the exit code |
@@ -347,12 +347,15 @@ S->C  ACCEPTED  or  WRONG_MD5  or  SKIPPED <reason>
   matches, the temporary file is moved to the place of the target one; the mode of an
   existing file is kept, a new file gets `0644`. When it does not match — the temporary
   file is deleted, the target file stays as it was.
-- Moving the temporary file into place is tried up to 5 times — with pauses of 0.5, 1, 2 and
-  4 seconds between the attempts: on Windows the target file is often locked for a moment by
-  an antivirus, an indexer or an editor. When all the attempts fail, the server deletes the
-  temporary file and answers `SKIPPED <reason>` with the text of the system error; the target
-  file stays as it was. For a project file the session goes on (section 4.3); for the cache
-  snapshot such an answer is followed by closing the connection.
+- Moving the temporary file into place is tried again while the target file is busy: up to 5
+  times, with pauses of 0.5, 1, 2 and 4 seconds between the attempts — on Windows the target is
+  often locked for a moment by an antivirus, an indexer or an editor. What waiting can not mend
+  is said at once: a directory in the place of the file, a read-only file, a directory without
+  the right to write. When the move fails, the server deletes the temporary file and answers
+  `SKIPPED <reason>` with the text of the system error; the target file stays as it was. For a
+  project file the session goes on (section 4.3); for the cache snapshot such an answer is
+  followed by closing the connection. The client moves a file taken by `sync back` into place
+  the same way.
 - When the directory of the file can not be created, or the temporary file can not be created
   or opened, the server answers `SKIPPED <reason>` as well: it reads the `<size>` bytes that
   the client is sending anyway and discards them, so that the answer comes at the same point
@@ -661,7 +664,7 @@ Reaction of the server to errors:
 | `TARGET_DIR` is not inside one of `allowed-dirs` of the settings (section 10) | `FAILED the target directory is not in allowed-dirs of the server`, closes the connection |
 | A file of the snapshot leads outside `allowed-dirs`: a symbolic link inside `TARGET_DIR` | not written: `SKIPPED <reason>`; a deletion: `FAILED`, closes the connection |
 | File: md5 does not match | `WRONG_MD5`, closes the connection; the file on the server is not changed |
-| File: the directory or the temporary file could not be created, or the file could not be moved into place after 5 attempts (section 5) | `SKIPPED <reason>`, the connection stays open; the file on the server is not changed |
+| File: the directory or the temporary file could not be created, or the file could not be moved into place (section 5) | `SKIPPED <reason>`, the connection stays open; the file on the server is not changed |
 | After `RUN_COMMAND` something other than `OUTPUT_REQUEST` was received | `FAILED`, closes the connection |
 | `RUN_COMMAND_NOWAIT` is not a non-empty array of strings, the log can not be made or lies outside `allowed-dirs`, the process could not be started | `FAILED <reason>`, closes the connection |
 | `IGNORE` without `TARGET_DIR` before, or not a JSON array of strings | `FAILED`, closes the connection |

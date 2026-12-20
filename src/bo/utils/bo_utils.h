@@ -38,6 +38,7 @@
 #pragma once
 
 #include <cstdio>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -140,8 +141,30 @@ bool fileMtime(const std::string &path, long long &seconds, long long &nanosecon
 bool fileMode(const std::string &path, unsigned int &mode);
 bool setFileMode(const std::string &path, unsigned int mode);
 // Replaces the file 'to' with the file 'from' (the target is replaced on posix and on windows).
-// error: the reason of the failure, empty when the file is moved
-bool replaceFile(const std::string &from, const std::string &to, std::string &error);
+// error: the reason of the failure, empty when the file is moved; nativeCode: the code of the
+// system for it (errno, GetLastError), 0 when there is no failure
+bool replaceFile(const std::string &from, const std::string &to, std::string &error, int &nativeCode);
+
+// Can a failure of replaceFile go away by waiting? Only a file that another program holds for a
+// moment can (on windows: an antivirus, an indexer, an editor that has the target open); a
+// directory in the place of the file, a read-only file, a directory without the right to write,
+// a disk without space can not — and waiting for them only holds the work
+bool replaceFailureMayHeal(const std::string &to, int nativeCode);
+
+// How many times a move into place is tried while the target is busy, and the pauses between
+// the attempts (milliseconds)
+constexpr int REPLACE_ATTEMPTS = 5;
+constexpr int REPLACE_PAUSE_MS[REPLACE_ATTEMPTS - 1] = {500, 1000, 2000, 4000};
+
+// Moves the file into the place of another one like replaceFile, and tries again while the
+// target is busy: REPLACE_ATTEMPTS times with the growing pauses. What waiting can not mend is
+// said at once. onAttempt is told of every failure that a pause follows. Returns false with the
+// reason of the last failure
+bool moveFileIntoPlace(
+    const std::string &from, const std::string &to, const std::function<void(const std::string &)> &onAttempt,
+    std::string &error
+);
+
 bool readFile(const std::string &path, std::string &content);
 bool writeFile(const std::string &path, const std::string &content);
 // a new empty file in the dir (or in the system temp dir if the dir is empty)

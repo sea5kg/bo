@@ -41,6 +41,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -51,6 +52,7 @@
 #include <iostream>
 #include <iterator>
 #include <system_error>
+#include <thread>
 #ifdef __APPLE__
 #include <climits>
 #include <mach-o/dyld.h>
@@ -116,6 +118,28 @@ std::string toLower(std::string s) {
 }
 
 #ifdef _WIN32
+#ifdef _WIN32
+// the text of the system for the code of an error (without the line end it comes with)
+static std::string windowsErrorText(int code) {
+  wchar_t *text = nullptr;
+  const DWORD size = FormatMessageW(
+      FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, nullptr,
+      static_cast<DWORD>(code), 0, reinterpret_cast<wchar_t *>(&text), 0, nullptr
+  );
+  std::string described;
+  if (size > 0 && text != nullptr) {
+    described = wideToUtf8(std::wstring(text, size));
+    while (!described.empty() && (described.back() == '\r' || described.back() == '\n' || described.back() == ' ')) {
+      described.pop_back();
+    }
+  }
+  if (text != nullptr) {
+    LocalFree(text);
+  }
+  return described.empty() ? "the error " + std::to_string(code) + " of windows" : described;
+}
+#endif
+
 std::wstring utf8ToWide(const std::string &text) {
   int bytes = static_cast<int>(text.size());
   int size = MultiByteToWideChar(CP_UTF8, 0, text.data(), bytes, nullptr, 0);
@@ -823,15 +847,61 @@ bool setFileMode(const std::string &path, unsigned int mode) {
 #endif
 }
 
-bool replaceFile(const std::string &from, const std::string &to, std::string &error) {
+bool replaceFile(const std::string &from, const std::string &to, std::string &error, int &nativeCode) {
   error.clear();
-  std::error_code ec;
-  fs::rename(fs::u8path(from), fs::u8path(to), ec);
-  if (ec) {
-    error = ec.message();
-    return false;
+  nativeCode = 0;
+  // the calls of the system, not std::filesystem: their codes are the ones that tell a busy
+  // file from the rest (replaceFailureMayHeal)
+#ifdef _WIN32
+  if (MoveFileExW(utf8ToWide(from).c_str(), utf8ToWide(to).c_str(), MOVEFILE_REPLACE_EXISTING)) {
+    return true;
   }
-  return true;
+  nativeCode = static_cast<int>(GetLastError());
+  error = windowsErrorText(nativeCode);
+  return false;
+#else
+  if (::rename(from.c_str(), to.c_str()) == 0) {
+    return true;
+  }
+  nativeCode = errno;
+  error = std::error_code(nativeCode, std::generic_category()).message();
+  return false;
+#endif
+}
+
+bool replaceFailureMayHeal(const std::string &to, int nativeCode) {
+  std::error_code ec;
+  if (fs::is_directory(fs::u8path(to), ec)) {
+    return false; // a directory in the place of the file
+  }
+#ifdef _WIN32
+  const DWORD attributes = GetFileAttributesW(utf8ToWide(to).c_str());
+  if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY) != 0) {
+    return false; // a read-only file: no program is going to let it go
+  }
+  return nativeCode == ERROR_SHARING_VIOLATION || nativeCode == ERROR_LOCK_VIOLATION ||
+         nativeCode == ERROR_ACCESS_DENIED || nativeCode == ERROR_USER_MAPPED_FILE;
+#else
+  return nativeCode == EBUSY; // a file of the system that is in use (ETXTBSY is not a target of bo)
+#endif
+}
+
+bool moveFileIntoPlace(
+    const std::string &from, const std::string &to, const std::function<void(const std::string &)> &onAttempt,
+    std::string &error
+) {
+  for (int attempt = 1; attempt <= REPLACE_ATTEMPTS; attempt++) {
+    int nativeCode = 0;
+    if (replaceFile(from, to, error, nativeCode)) {
+      return true;
+    }
+    if (attempt == REPLACE_ATTEMPTS || !replaceFailureMayHeal(to, nativeCode)) {
+      return false;
+    }
+    onAttempt(error);
+    std::this_thread::sleep_for(std::chrono::milliseconds(REPLACE_PAUSE_MS[attempt - 1]));
+  }
+  return false; // not reached: the loop returns
 }
 
 bool readFile(const std::string &path, std::string &content) {

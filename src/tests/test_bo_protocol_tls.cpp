@@ -48,6 +48,9 @@ void testTls(ProtocolState &state) {
     // a client of the old protocol: it sends a command in the open and waits for the welcome
     std::string error;
     Socket plain = Socket::connect(SERVER_HOST, SERVER_PORT, 5, error);
+    // a welcome would come at once; the server closes the connection only at its timeout of the
+    // handshake (10 seconds), and that is not what is checked here — so a second is enough
+    plain.setTimeouts(1);
     plain.sendAll("TARGET_DIR /tmp\n");
     std::string answer;
     int r = plain.recv(answer, 256);

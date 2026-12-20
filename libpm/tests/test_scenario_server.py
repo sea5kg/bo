@@ -53,12 +53,16 @@ import subprocess
 import sys
 import time
 
-from ..utils_bo_scenario import (
-    BO, WINDOWS_SERVER, Scenario, body_of_block, fingerprint, run_all, said,
-)
-from ..utils_tests import PLATFORM, kind
+# the scenario of the client 'bot' with its rights is the same six lines as in
+# test_scenario_remote.py: a test of the rights from the side of the server
+# pylint: disable=duplicate-code
 
-KIND = "client:" + PLATFORM + "-server:" + PLATFORM
+from ..utils_bo_scenario import (
+    BO, WINDOWS_SERVER, Scenario, ScenarioConfig, body_of_block, fingerprint, run_all, said,
+)
+from ..utils_tests import PLATFORM, kind, server_platform
+
+KIND = "cli:" + PLATFORM + "-srv:" + server_platform()
 SERVER_KEYS = ("server.key", "server.crt", "server.pub", "server-x25519.key", "server-x25519.pub")
 
 
@@ -83,7 +87,10 @@ def refused_because_of_the_key(result):
 def test_server_uses_the_keys_of_init():
     """The server started in the directory made by 'bo server init' uses the keys made there:
     its log names the certificate (TLS) or the key of X25519 (the own crypto)"""
-    with Scenario("server-init") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("server-init")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         log = s.server_log()
@@ -98,7 +105,9 @@ def test_server_default_settings():
     """With the default settings nobody may connect — the clients directory is empty, and the
     log of the server says so and where the keys have to be put; a key file put into the clients
     directory while the server runs lets the machine in at once"""
-    with Scenario("server-default", client=None) as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.name("server-default")  # no client: the key of this machine does not go into clients
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         ok, out = refused_because_of_the_key(s.bo("sync", ok=False))
         assert ok, out
@@ -111,7 +120,10 @@ def test_server_default_settings():
 
 def test_server_port_of_the_settings():
     """The server listens on the port of its settings, and not on the default one"""
-    with Scenario("server-port") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("server-port")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         with socket.create_connection(("127.0.0.1", s.port), timeout=2):
@@ -127,7 +139,11 @@ def test_server_port_of_the_settings():
 def test_server_config_dir():
     """'bo server --config-dir <dir>': the settings and the keys are taken from another
     directory than the working one"""
-    with Scenario("server-config-dir", elsewhere=True) as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("server-config-dir")
+    sc_cfg.elsewhere(True)
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         assert (s.settings / "bo-server.yml").is_file() and all((s.settings / name).is_file() for name in SERVER_KEYS)
@@ -138,7 +154,11 @@ def test_server_clients_directories():
     """Several clients directories with relative paths: an empty one and a missing one — nobody
     may connect; a key in the first one lets the machine in, so does one in the second; when
     that directory disappears nobody may connect any more"""
-    with Scenario("server-clients", clients=["keys/first", "keys/second"]) as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("server-clients")
+    sc_cfg.clients(["keys/first", "keys/second"])
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         (s.settings / "keys/first").mkdir(parents=True)  # the second one does not exist
         ok, out = refused_because_of_the_key(s.bo("sync", ok=False))
@@ -160,7 +180,11 @@ def test_server_clients_directories():
 def test_server_clients_key():
     """A machine whose key is in the clients directory is let in; a machine with another key is
     refused with the reason"""
-    with Scenario("server-clients-key", client="known") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("server-clients-key")
+    sc_cfg.client("known")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")  # the key of this machine lies in clients/known.pub
         assert s.server.read() == {"hello.txt": "hello\n"}
@@ -180,7 +204,11 @@ def test_server_keys_of_the_settings():
     ('server-key-public'), and the log tells the key and the certificate it uses; the certificate
     is made from the key when it is missing; 'server-key-private' alone: the certificate is made
     and is enough for the server. The keys of openssl: TLS only"""
-    with Scenario("server-keys", tls_impl="openssl") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("server-keys")
+    sc_cfg.tls_impl("openssl")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         keys = s.dir / "mykeys"
         keys.mkdir()
@@ -222,7 +250,12 @@ def test_sync_in_allowed_dirs():
     """allowed-dirs: 'bo sync' into an allowed directory works; into a directory outside the
     list: exit code 13 with the reason, nothing is written; a symbolic link inside the target
     directory that leads out of the list: the file is not written through it (exit code 7)"""
-    with Scenario("server-allowed", allowed_dirs=["allowed"], target="allowed/proj") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("server-allowed")
+    sc_cfg.allowed_dirs(["allowed"])
+    sc_cfg.target("allowed/proj")
+    with Scenario(sc_cfg) as s:
         other = s.dir / "other"  # not allowed
         other.mkdir()
         s.project.write({"a.txt": "a\n"})
@@ -252,7 +285,12 @@ def test_server_tells_its_rights():
     """The log of the server tells the rights: a client that is not named gets 'default', and
     the machines that are named"""
     rights = {"default": {"remote-run": False, "remote-ps": "none"}, "clients": {"bot": {"remote-run": True}}}
-    with Scenario("server-rights", rights=rights, client="bot") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("server-rights")
+    sc_cfg.rights(rights)
+    sc_cfg.client("bot")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         log = s.server_log()
@@ -262,7 +300,10 @@ def test_server_tells_its_rights():
 def test_server_names_its_implementation():
     """The log of the server names the implementation of the secure connection: TLS of openssl,
     or the own crypto of bo with the fingerprint of the key of the server"""
-    with Scenario("server-impl") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("server-impl")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         log = s.server_log()

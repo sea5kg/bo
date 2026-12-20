@@ -43,17 +43,20 @@ that is not initialized the errors are clean. What was the CLI of test_bo_remote
 
 import sys
 
-from ..utils_bo_scenario import Scenario, quoted, run_all, said
-from ..utils_tests import PLATFORM
+from ..utils_bo_scenario import Scenario, ScenarioConfig, quoted, run_all, said
+from ..utils_tests import PLATFORM, server_platform
 
-KIND = "client:" + PLATFORM + "-server:" + PLATFORM
+KIND = "cli:" + PLATFORM + "-srv:" + server_platform()
 
 
 def test_command_stack():
     """'bo config command <name>' makes a command of the lines typed in (remote-run: ..., local:
     ...); 'bo <name>' runs every step, the local one after the remote one; a remote step that
     fails stops the stack (error 703)"""
-    with Scenario("command-stack") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("command-stack")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         stack = "remote-run: echo remote-one\nlocal: touch local_marker.txt\n\n"
@@ -73,7 +76,10 @@ def test_command_stack():
 def test_command_from_a_subdirectory():
     """'bo config command' and 'bo config remove-command' work from a subdirectory of the project;
     the command is saved under the root of the project, not under the subdirectory"""
-    with Scenario("command-subdir") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("command-subdir")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         subdir = s.project.path / "sub"
@@ -91,7 +97,10 @@ def test_command_from_a_subdirectory():
 def test_without_init():
     """In a directory that is not initialized the errors are clean (no traceback): 'bo config
     deinit' is error 5, 'bo remote run' is error 6"""
-    with Scenario("not-initialized") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("not-initialized")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         empty = s.dir / "not_initialized"

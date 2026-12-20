@@ -39,29 +39,74 @@
 
 """ The runner of the tests of bo written in python: the modules test_* of the package libpm.tests,
 and the functions test_* of them. The subcommand is 'pm.py tests' (command_tests). Every line of
-the output names what the test works on: '[client:lin-server:win, openssl]' — the client and
-the server by their platform, and the implementation of the secure connection. A test that can
-not run where it is (no wine, no windows archive) raises unittest.SkipTest with the reason and
-is SKIP in the output """
+the output names what the test works on: '[cli:lin-srv:win, openssl]' — the client and the
+server by their platform (lin, win, mac), and the implementation of the secure connection. The
+lines are aligned by the longest name of a test, the same when a file of tests is started itself
+(the tests under wine do it). A test that can not run where it is (no wine, no windows archive)
+raises unittest.SkipTest with the reason and is SKIP in the output """
 
 import importlib
 import os
 import pkgutil
+import re
+import shlex
 import sys
 import time
 import traceback
+from functools import lru_cache
+from pathlib import Path
 from unittest import SkipTest
 
 from . import tests as tests_package
 
 PLATFORM = {"linux": "lin", "win32": "win", "darwin": "mac"}.get(sys.platform, sys.platform)
-NAME_WIDTH = 52  # the column of the names in the output
+STATUS_WIDTH = 6  # the column of the status in the output: OK, FAIL, SKIP, KNOWN
+# The command the server of a scenario is started with ('server' is appended): BO, unless the
+# environment BO_SERVER names another one — the windows build under wine (the tests of
+# test_scenario_wine.py start the files of scenarios that way)
+SERVER_COMMAND = shlex.split(os.environ["BO_SERVER"]) if os.environ.get("BO_SERVER") else []
+# A server under wine is a windows program: it sees the files through Z:, so a path the client
+# names to it is written the windows way
+WINDOWS_SERVER = bool(SERVER_COMMAND) and os.path.basename(SERVER_COMMAND[0]).startswith("wine")
+
+
+def server_platform():
+    """ 'lin', 'win' or 'mac': where the server of the scenarios runs — the windows build under
+    wine when WINDOWS_SERVER says so, else this machine """
+    return "win" if WINDOWS_SERVER else PLATFORM
+
+
+@lru_cache(maxsize=1)
+def name_width():
+    """ The longest name of a test: the column of the names in the output is as wide as it, in
+    every line and in every run. The files are read, not imported: a module of tests needs the
+    built bo """
+    width = 1
+    for path in sorted(Path(tests_package.__file__).parent.glob("test_*.py")):
+        for name in re.findall(r"^def (test_\w+)\(", path.read_text(encoding="utf-8"), re.M):
+            width = max(width, len(name))
+    return width
+
+
+def test_line(status, name, tag="", seconds=None, note=""):
+    """ One line of the output: the status, the name in its column, the time the test took, what
+    it works on (in brackets), a note. The same for the runner and for a file of tests started
+    itself — the tests under wine repeat these lines """
+    line = f"{status:<{STATUS_WIDTH}}{name:<{name_width()}}"
+    if seconds is not None:
+        line += f" ({seconds:.1f} sec)"
+    if tag:
+        line += "  " + tag
+    if note:
+        line += "  " + note
+    return line
 
 
 def kind(what, crypto=None):
     """ Marks a test with what it works on, for the line of the runner. what: for example
-    'client:lin-server:win', or 'bo:lin' for a test without the server (lin, win, mac are the
-    platforms; PLATFORM is the one of this machine). crypto: the implementation of the secure
+    'cli:lin-srv:win', or 'bo:lin' for a test without the server (lin, win, mac are the
+    platforms; PLATFORM is the one of this machine, server_platform() the one of the server).
+    crypto: the implementation of the secure
     connection the test runs with; None: the one the environment BO_TEST_TLS_IMPL names, openssl
     when it says nothing. A file where every test is of one kind names it in KIND and CRYPTO
     instead of marking every test """
@@ -80,7 +125,7 @@ def tag_of(test):
     if not what:
         return ""
     crypto = getattr(test, "crypto", None) or getattr(module, "CRYPTO", None)
-    if "server" in what and crypto is None:
+    if "srv:" in what and crypto is None:
         crypto = os.environ.get("BO_TEST_TLS_IMPL", "").strip() or "openssl"
     return "[" + what + (", " + crypto if crypto else "") + "]"
 
@@ -132,20 +177,19 @@ class UtilsTests:
         for name, test in tests:
             before = time.time()
             tag = tag_of(test)
-            tag = ("  " + tag) if tag else ""
             try:
                 test()
             except SkipTest as reason:  # the test can not run here: no wine, no windows archive
                 skipped.append(name)
-                print(f"SKIP  {name:<{NAME_WIDTH}}{tag}  {reason}", flush=True)
+                print(test_line("SKIP", name, tag, note=str(reason)), flush=True)
                 continue
             # a test fails by any exception: the others go on
             except Exception:  # pylint: disable=broad-except
                 failed.append(name)
-                print(f"FAIL  {name:<{NAME_WIDTH}}{tag}", flush=True)
+                print(test_line("FAIL", name, tag), flush=True)
                 traceback.print_exc(file=sys.stdout)
                 continue
-            print(f"OK    {name:<{NAME_WIDTH}} ({time.time() - before:.1f} sec){tag}", flush=True)
+            print(test_line("OK", name, tag, time.time() - before), flush=True)
         print(flush=True)
         passed = len(tests) - len(failed) - len(skipped)
         seconds = time.time() - started

@@ -319,8 +319,8 @@ class CommandBuild:
             "-I", "src/third_party/monocypher",
         ]
 
-    def __compile_c(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-        self, root_dir, cc, source, obj_file, what_it_is, what
+    def __compile_c(  # pylint: disable=too-many-arguments
+        self, root_dir, cc, source, *, obj_file, what_it_is, what
     ):
         """ A file in C (SQLite for the cache of the files, Monocypher for the own crypto) is
         made into an object file by the C compiler of the toolchain (cc is the command).
@@ -342,7 +342,10 @@ class CommandBuild:
             ("Monocypher", "src/third_party/monocypher/monocypher.c"),
         ):
             objects.append(
-                self.__compile_c(root_dir, cc, source, os.path.join(out_dir, name.lower() + ".o"), name, what)
+                self.__compile_c(
+                    root_dir, cc, source, obj_file=os.path.join(out_dir, name.lower() + ".o"),
+                    what_it_is=name, what=what
+                )
             )
         return objects
 

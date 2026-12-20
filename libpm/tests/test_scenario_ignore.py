@@ -44,10 +44,10 @@ themselves (the syntax of .gitignore, the matcher) are tried without the server 
 import sys
 from contextlib import closing
 
-from ..utils_bo_scenario import Scenario, run_all, said, server_cache
-from ..utils_tests import PLATFORM
+from ..utils_bo_scenario import Scenario, ScenarioConfig, run_all, said, server_cache
+from ..utils_tests import PLATFORM, server_platform
 
-KIND = "client:" + PLATFORM + "-server:" + PLATFORM
+KIND = "cli:" + PLATFORM + "-srv:" + server_platform()
 
 
 def test_ignore_command():
@@ -55,7 +55,10 @@ def test_ignore_command():
     pattern and an unknown subcommand are the usage (exit code 3); 'add <pattern>' writes the
     pattern into config.yml, and again it is 'already' (exit code 3); 'ls' shows the patterns as
     they are written, in their order — a pattern with a space included"""
-    with Scenario("ignore-command") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("ignore-command")
+    with Scenario(sc_cfg) as s:
         config = s.home / "config.yml"
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
@@ -88,7 +91,10 @@ def test_ignore_in_sync():
     settings stay, a pattern that is not there is exit code 3; without the patterns the files
     are synchronized; a file that was synchronized before stays on the server when it gets
     ignored, and is not sent when it changes here"""
-    with Scenario("ignore-sync") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("ignore-sync")
+    with Scenario(sc_cfg) as s:
         config = s.home / "config.yml"
         target = s.server.path
         for pattern in ("*.log", "build/", "my dir/"):
@@ -138,7 +144,10 @@ def test_ignore_in_sync_back():
     not touched; 'bo sync back <file>' of an ignored file says so; it goes on working when such a
     file is gone from the disk; after the pattern is gone the files are deleted on the server as
     usual; 'ignore' in config.yml that is not a list is a mistake of the config"""
-    with Scenario("ignore-back") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("ignore-back")
+    with Scenario(sc_cfg) as s:
         config = s.home / "config.yml"
         target = s.server.path
         s.bo("ignore", "add", "my dir/")
@@ -165,10 +174,10 @@ def test_ignore_in_sync_back():
         assert "Ignored:" not in out and "Downloaded" not in out, out  # the server does not even offer it
         with closing(server_cache(s)) as cache:  # the server keeps the patterns and does not read what matches them
             rows = cache.execute("SELECT path FROM files WHERE target_dir = ?", (s.server_dir(),)).fetchall()
-            query = "SELECT ignore_patterns FROM targets WHERE target_dir = ?"
-            kept = cache.execute(query, (s.server_dir(),)).fetchone()
-        paths = [row[0] for row in rows]
-        assert "ignored/only_on_server.log" not in paths and "ignored/keep.txt" in paths, paths
+            kept = cache.execute(
+                "SELECT ignore_patterns FROM targets WHERE target_dir = ?", (s.server_dir(),)
+            ).fetchone()
+        assert ("ignored/only_on_server.log",) not in rows and ("ignored/keep.txt",) in rows, rows
         assert kept is not None and [line for line in kept[0].split("\n") if line] == ["my dir/", "*.log"], kept
         refused = s.bo("sync", "back", "ignored/app.log")
         assert "'ignored/app.log' is ignored" in said(refused), said(refused)

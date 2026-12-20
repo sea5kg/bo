@@ -94,6 +94,9 @@ SCENARIOS_KNOWN_UNDER_WINE = (
     "test_remote_run_in_background",
     "test_remote_ps_running",
 )
+# a line of a test in the output of a file of scenarios started as a program (utils_tests.test_line)
+TEST_LINE = re.compile(r"^(OK|FAIL|SKIP)\s+(test_\w+)\b")
+
 # the checks of the suites of C++ that are known to fail under wine (the docstring of the module
 # says why)
 KNOWN_UNDER_WINE = (
@@ -476,20 +479,34 @@ class WineBuild:
         return problems
 
     def _scenarios(self, name, own_crypto):
-        """ One file of scenarios of libpm/tests with the windows server under wine: its line
-        for the one who runs the tests, and its problems """
+        """ One file of scenarios of libpm/tests with the windows server under wine: the file is
+        started as a program, and its lines — the same as 'pm.py tests' prints, with the server
+        named as the one it works with — are repeated here; a test known to fail under wine is
+        KNOWN. Returns the problems: a test that failed and is not known to, a run that ended
+        without one line of a test """
         log = ("own-crypto-" if own_crypto else "") + name + ".log"
         extra_env = {
             "BO_SERVER": "wine " + str(self.bo_exe),
             "BO_TEST_TLS_IMPL": "self-crypto" if own_crypto else "openssl",
         }
         code, lines = self._logged([sys.executable, "-m", "libpm.tests." + name], log, extra_env)
-        failed = [line[5:].strip() for line in lines if line.startswith("FAIL")]
-        known = [line for line in failed if line in SCENARIOS_KNOWN_UNDER_WINE]
-        say(f"{name}: {sum(1 for line in lines if line.startswith('OK'))} OK, {len(known)} known under wine")
-        problems = [name + ": " + line[:150] for line in failed if line not in known]
-        if code != 0 and not failed:
-            problems.append(f"{name} exited with the code {code}")
+        problems = []
+        shown = 0
+        for line in lines:
+            found = TEST_LINE.match(line)
+            if found is None:
+                continue  # the steps of a test, a traceback: they are in the log
+            shown += 1
+            status, test = found.group(1), found.group(2)
+            if status == "FAIL" and test in SCENARIOS_KNOWN_UNDER_WINE:
+                say("KNOWN" + line[len("FAIL"):] + "  known to fail under wine")
+                continue
+            say(line)
+            if status == "FAIL":
+                problems.append(f"{name}: {test} failed under wine, its output is in {self.work / log}")
+        if code != 0 and shown == 0:
+            problems.append(f"{name} exited with the code {code} before any test ended, the output is in "
+                            f"{self.work / log}")
         return problems
 
     # ---------------------------------------------------------------------

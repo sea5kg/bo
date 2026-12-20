@@ -86,11 +86,6 @@ public:
 // the outcome of receiving one file
 enum class FileResult { Accepted, WrongMd5, Skipped };
 
-// Moving a received file into place is retried: on windows the target is often locked
-// for a moment (an antivirus, an indexer, an editor)
-constexpr int REPLACE_ATTEMPTS = 5;
-constexpr int REPLACE_PAUSE_MS[REPLACE_ATTEMPTS - 1] = {500, 1000, 2000, 4000};
-
 // ---------------------------------------------------------------------
 // strings
 
@@ -633,20 +628,22 @@ private:
     return reply("ACCEPTED " + std::to_string(m_sendBuffer));
   }
 
-  // Moves the file into place: up to REPLACE_ATTEMPTS times with growing pauses.
+  // Moves the file into place: again while the target is busy (moveFileIntoPlace in bo_utils —
+  // on windows it is often held for a moment by an antivirus, an indexer, an editor), but not
+  // when waiting can not help: a directory in the place of the file and the like is said at once.
   // Returns an empty string on success, the reason of the last failure otherwise
   std::string moveIntoPlace(const std::string &from, const std::string &to) {
     std::string error;
-    for (int attempt = 1; attempt <= REPLACE_ATTEMPTS; attempt++) {
-      if (replaceFile(from, to, error)) {
-        return "";
-      }
-      if (attempt < REPLACE_ATTEMPTS) {
-        log("Could not move the file to " + to + " (attempt " + std::to_string(attempt) + " of " +
-            std::to_string(REPLACE_ATTEMPTS) + "): " + error);
-        std::this_thread::sleep_for(std::chrono::milliseconds(REPLACE_PAUSE_MS[attempt - 1]));
-      }
-    }
+    int attempt = 0;
+    moveFileIntoPlace(
+        from, to,
+        [&](const std::string &reason) {
+          attempt++;
+          log("Could not move the file to " + to + " (attempt " + std::to_string(attempt) + " of " +
+              std::to_string(REPLACE_ATTEMPTS) + ", the file is busy): " + reason);
+        },
+        error
+    );
     return error;
   }
 

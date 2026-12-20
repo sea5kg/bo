@@ -43,10 +43,10 @@ yet; -f; the paths; the mistakes. What was the 'sync back' of test_bo_remote in 
 import sys
 import time
 
-from ..utils_bo_scenario import Scenario, run_all, said
-from ..utils_tests import PLATFORM
+from ..utils_bo_scenario import Scenario, ScenarioConfig, run_all, said
+from ..utils_tests import PLATFORM, server_platform
 
-KIND = "client:" + PLATFORM + "-server:" + PLATFORM
+KIND = "cli:" + PLATFORM + "-srv:" + server_platform()
 
 
 def test_sync_back():
@@ -55,7 +55,10 @@ def test_sync_back():
     left alone and named ('Not taken'); a file that is not on the server any more stays here;
     after it the cache is in step with the server; '-f' makes the version of the server win; when
     everything is taken already there is nothing to do, and what was taken is not sent back"""
-    with Scenario("sync-back") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("sync-back")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n", "difftest/added.txt": "added\n", "lstest/a.txt": "abc\n"})
         s.bo("sync")
         # what happened on the server: a build made files (a binary one too), a file was changed, one deleted
@@ -99,7 +102,10 @@ def test_sync_back_paths():
     directory its files; the path may be one of a file that is not here yet; the first word may
     be the server; a path that is neither here nor on the server is exit code 8 with the reason,
     one outside the project 14, too many words: the usage, exit code 3"""
-    with Scenario("sync-back-path") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("sync-back-path")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         s.server.write({"back/result.txt": "built on the server\n", "back/sub/data.bin": "data\n"})

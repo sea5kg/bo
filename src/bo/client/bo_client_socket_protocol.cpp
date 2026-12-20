@@ -739,7 +739,9 @@ FileReply BoClientSocketProtocol::getFile(
     m_skipReason = "what came is not the file the server named (md5 " + actualMd5 + ", expected " + expectedMd5 + ")";
     return FileReply::Skipped;
   }
-  if (!replaceFile(tmp, localPath, error)) {
+  // the same move into place as the server's: again while the target is busy, not when waiting
+  // can not help (moveFileIntoPlace in bo_utils)
+  if (!moveFileIntoPlace(tmp, localPath, [](const std::string &) {}, error)) {
     removeFile(tmp);
     m_skipReason = "could not move the file to " + localPath + ": " + error;
     return FileReply::Skipped;

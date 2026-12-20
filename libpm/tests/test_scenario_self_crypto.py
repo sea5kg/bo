@@ -45,10 +45,10 @@ import shutil
 import subprocess
 import sys
 
-from ..utils_bo_scenario import BO, Scenario, fingerprint, run_all, said
-from ..utils_tests import PLATFORM, kind
+from ..utils_bo_scenario import BO, Scenario, ScenarioConfig, fingerprint, run_all, said
+from ..utils_tests import PLATFORM, kind, server_platform
 
-KIND = "client:" + PLATFORM + "-server:" + PLATFORM  # the client and the server: bo of this machine
+KIND = "cli:" + PLATFORM + "-srv:" + server_platform()  # the client and the server: bo of this machine
 
 
 CRYPTO = "self-crypto"  # both sides speak the own crypto of bo
@@ -69,7 +69,11 @@ def client_config(scenario, tls_impl, fingerprint_of_server=None):
 def test_self_crypto_sync():
     """The own crypto of bo on both sides: the sync, the question about the key of the server, the
     other commands over the same channel, and no errors in the log of the server"""
-    with Scenario("self-crypto", tls_impl="self-crypto") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("self-crypto")
+    sc_cfg.tls_impl("self-crypto")
+    with Scenario(sc_cfg) as s:
         s.project.write({"src/main.cpp": "int main() {}\n", "hello.txt": "hello\n"})
         expected = {"src/main.cpp": "int main() {}\n", "hello.txt": "hello\n"}
         key = fingerprint(s.settings / "server-x25519.pub")
@@ -105,7 +109,11 @@ def test_self_crypto_sync():
 def test_self_crypto_needs_the_second_key_of_the_client():
     """The server has the PEM key of the machine only: the own crypto proves the other key, and
     the machine is refused — the client shows the key it needs"""
-    with Scenario("self-crypto-key", tls_impl="self-crypto") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("self-crypto-key")
+    sc_cfg.tls_impl("self-crypto")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         pem = (s.home / "id.pub").read_text(encoding="utf-8")
         (s.settings / "clients" / (s.client + ".pub")).write_text(pem, encoding="utf-8")
@@ -122,7 +130,11 @@ def test_self_crypto_needs_the_second_key_of_the_client():
 def test_self_crypto_does_not_understand_openssl():
     """The implementations do not understand each other: whichever side is of the own crypto,
     the handshake fails at once and the client is told what to look at"""
-    with Scenario("self-crypto-openssl-server", tls_impl="openssl") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("self-crypto-openssl-server")
+    sc_cfg.tls_impl("openssl")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         client_config(s, "self-crypto")
         wrong = s.bo("sync", ok=False)
@@ -134,7 +146,11 @@ def test_self_crypto_does_not_understand_openssl():
         assert spoken or closed, said(wrong)
         assert "tls_impl of this server in config.yml has to be the one the server names" in said(wrong)
         assert s.server.read() == {}
-    with Scenario("self-crypto-openssl-client", tls_impl="self-crypto") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("self-crypto-openssl-client")
+    sc_cfg.tls_impl("self-crypto")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         client_config(s, "openssl")
         wrong = s.bo("sync", ok=False)
@@ -147,7 +163,11 @@ def test_self_crypto_does_not_understand_openssl():
 def test_self_crypto_pinning():
     """tls_fingerprint is the fingerprint of the key of X25519 of the server: the right one lets
     the client in without the question, a wrong one stops it before anything is sent"""
-    with Scenario("self-crypto-pin", tls_impl="self-crypto") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("self-crypto-pin")
+    sc_cfg.tls_impl("self-crypto")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         key = fingerprint(s.settings / "server-x25519.pub")
         client_config(s, "self-crypto", key)
@@ -163,7 +183,11 @@ def test_self_crypto_pinning():
 def test_self_crypto_a_changed_key_of_the_server():
     """The server is trusted by known_hosts; then it has another key: refused before anything
     is sent"""
-    with Scenario("self-crypto-changed", tls_impl="self-crypto") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("self-crypto-changed")
+    sc_cfg.tls_impl("self-crypto")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.bo("sync")
         s.project.write({"later.txt": "later\n"})

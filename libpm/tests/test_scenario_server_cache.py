@@ -46,10 +46,10 @@ import time
 from contextlib import closing
 
 from ..utils_bo_commands import hash_of_key
-from ..utils_bo_scenario import Scenario, fingerprint, run_all, said, server_cache
-from ..utils_tests import PLATFORM
+from ..utils_bo_scenario import Scenario, ScenarioConfig, fingerprint, run_all, said, server_cache
+from ..utils_tests import PLATFORM, server_platform
 
-KIND = "client:" + PLATFORM + "-server:" + PLATFORM
+KIND = "cli:" + PLATFORM + "-srv:" + server_platform()
 SCANNED = "made/on/the/server.txt"  # a file that was on the disk before the first connection
 
 
@@ -105,7 +105,10 @@ def test_server_cache_of_the_files():
     it; a file that was on the disk before the first connection is read by the scan, without a
     client, and nothing else is in the cache; a changed file gets its new md5 and a later time,
     a deleted one is gone"""
-    with Scenario("server-cache") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("server-cache")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello world\n", "src/main.cpp": "int main() {}\n"})
         s.server.write({SCANNED: "not from bo\n"})
         s.bo("sync")

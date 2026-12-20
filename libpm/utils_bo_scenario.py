@@ -37,8 +37,9 @@
 ##################################################################################
 
 """ A scenario of bo: a server, the project of the client and 'bo' run in it.
-
-    with Scenario("sync") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.name("sync")
+    with Scenario(cfg) as s:
         s.project.write({"hello.txt": "hello\\n"})
         s.bo("sync")
         assert s.server.read() == {"hello.txt": "hello\\n"}
@@ -59,7 +60,6 @@ import base64
 import hashlib
 import os
 from pathlib import Path
-import shlex
 import shutil
 import socket
 import sqlite3
@@ -69,6 +69,8 @@ import tempfile
 import time
 import traceback
 from unittest import SkipTest
+
+from .utils_tests import SERVER_COMMAND, WINDOWS_SERVER
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -83,12 +85,10 @@ def binary():
 
 BO = binary()
 
-# The command the server of a scenario is started with ('server' is appended): BO, unless the
-# environment BO_SERVER names another one
-SERVER = shlex.split(os.environ["BO_SERVER"]) if os.environ.get("BO_SERVER") else []
-# A server under wine is a windows program: it sees the files through Z:, so a path the client
-# names to it is written the windows way
-WINDOWS_SERVER = bool(SERVER) and os.path.basename(SERVER[0]).startswith("wine")
+# The command the server of a scenario is started with ('server' is appended), and whether it
+# is the windows build under wine: utils_tests knows (it names the platform of the server in
+# the lines of the output)
+SERVER = SERVER_COMMAND
 
 
 def tls_impl_from_environment():
@@ -215,6 +215,60 @@ class Files:
         }
 
 
+class ScenarioConfig:
+    """ config for scenarios """
+    def __init__(self):
+        self.__options = {
+            "name": "bo",
+            "rights": None,
+            "client": None,
+            "tls_impl": None,
+            "clients": None,
+            "allowed_dirs": None,
+            "target": None,
+            "elsewhere": False,
+        }
+
+    def __opt(self, name, val=None):
+        if name not in self.__options:
+            sys.exit("Unknown scenario option '" + name + "'")
+        if val is not None:
+            self.__options[name] = val
+        return self.__options[name]
+
+    def name(self, val=None):
+        """ scenario.name """
+        return self.__opt("name", val)
+
+    def rights(self, val=None):
+        """ scenario.rights """
+        return self.__opt("rights", val)
+
+    def client(self, val=None):
+        """ scenario.client """
+        return self.__opt("client", val)
+
+    def tls_impl(self, val=None):
+        """ scenario.tls_impl """
+        return self.__opt("tls_impl", val)
+
+    def clients(self, val=None):
+        """ scenario.clients """
+        return self.__opt("clients", val)
+
+    def allowed_dirs(self, val=None):
+        """ scenario.allowed_dirs """
+        return self.__opt("allowed_dirs", val)
+
+    def target(self, val=None):
+        """ scenario.target """
+        return self.__opt("target", val)
+
+    def elsewhere(self, val=None):
+        """ scenario.elsewhere """
+        return self.__opt("elsewhere", val)
+
+
 class Scenario:  # pylint: disable=too-many-instance-attributes
     """A scenario of bo: the server in a directory of its own, the project of the client and
     its BO_HOME; 'with Scenario() as s:' starts the server and stops it. The attributes:
@@ -223,10 +277,7 @@ class Scenario:  # pylint: disable=too-many-instance-attributes
     and bo(*args) runs the client in the project"""
 
     # the attributes are what a test works with: the directories, the server, the settings
-    def __init__(  # pylint: disable=too-many-arguments,too-many-positional-arguments
-        self, name="bo", rights=None, client="key", tls_impl=None, clients=None, allowed_dirs=None, target=None,
-        elsewhere=False
-    ):
+    def __init__(self, cfg: ScenarioConfig):
         # rights: 'rights' of bo-server.yml; client: the name of the file of the key of this machine
         # (None: the key is not put into clients — the test does with the keys what it needs);
         # tls_impl: the implementation of the secure connection on both sides ('openssl' or
@@ -237,18 +288,21 @@ class Scenario:  # pylint: disable=too-many-instance-attributes
         # of the server (the directory 'server' of the scenario by default) — a relative path is
         # of the directory of the scenario; elsewhere: the
         # server runs in another directory and gets '--config-dir' with its settings
-        self.rights = rights
-        self.client = client
-        self.tls_impl = tls_impl if tls_impl is not None else tls_impl_from_environment()
-        self.clients = clients
-        self.elsewhere = elsewhere
-        self.dir = Path(tempfile.mkdtemp(prefix="bo-scenario-" + name + "-"))
+        self.__cfg = cfg
+        self.rights = cfg.rights()
+        self.client = cfg.client()
+        self.tls_impl = cfg.tls_impl() if cfg.tls_impl() is not None else tls_impl_from_environment()
+        self.clients = cfg.clients()
+        self.elsewhere = cfg.elsewhere()
+        self.dir = Path(tempfile.mkdtemp(prefix="bo-scenario-" + self.__cfg.name() + "-"))
         self.project = Files(self.dir / "project")
-        self.server = Files(self.place(target) if target else self.dir / "server")
-        self.allowed_dirs = [self.place(path) for path in allowed_dirs] if allowed_dirs is not None else None
+        self.server = Files(self.place(cfg.target()) if cfg.target() else self.dir / "server")
+        self.allowed_dirs = None
+        if cfg.allowed_dirs() is not None:
+            self.allowed_dirs = [self.place(path) for path in cfg.allowed_dirs()]
         self.home = self.dir / "home"
         self.settings = self.dir / "server-settings"
-        self.server_cwd = self.dir / "elsewhere" if elsewhere else self.settings
+        self.server_cwd = self.dir / "elsewhere" if cfg.elsewhere() else self.settings
         self.port = free_port()
         self.process = None
         self.log = None
@@ -385,26 +439,28 @@ class Scenario:  # pylint: disable=too-many-instance-attributes
 
 def run_all(tests):
     """Runs the functions test_* of the module when the file is started itself (python3 -m
-    libpm.tests.test_scenario_sync) — the tests under wine do it. Every line is printed at
-    once. Returns the exit code: 1 when a test failed"""
+    libpm.tests.test_scenario_sync) — the tests under wine do it — and prints the same lines
+    as 'pm.py tests' (utils_tests.test_line), with the server named as the one it works with.
+    Returns the exit code: 1 when a test failed"""
+    from .utils_tests import tag_of, test_line  # pylint: disable=import-outside-toplevel
+    names = sorted(name for name, test in tests.items() if name.startswith("test_") and callable(test))
     failed = 0
     skipped = 0
-    for name, test in sorted(tests.items()):
-        if not name.startswith("test_") or not callable(test):
-            continue
+    for name in names:
+        test = tests[name]
+        before = time.time()
         try:
             test()
         except SkipTest as reason:
             skipped += 1
-            print(f"SKIP {name}: {reason}", flush=True)
+            print(test_line("SKIP", name, tag_of(test), note=str(reason)), flush=True)
             continue
         # a test fails by any exception: the others go on
         except Exception:  # pylint: disable=broad-except
             failed += 1
-            print("FAIL " + name, flush=True)
+            print(test_line("FAIL", name, tag_of(test)), flush=True)
             traceback.print_exc(file=sys.stdout)
             continue
-        print("OK  " + name, flush=True)
-    print(f"=== {len([name for name in tests if name.startswith('test_')]) - failed - skipped} passed, "
-          f"{failed} failed, {skipped} skipped ===", flush=True)
+        print(test_line("OK", name, tag_of(test), time.time() - before), flush=True)
+    print(f"=== {len(names) - failed - skipped} passed, {failed} failed, {skipped} skipped ===", flush=True)
     return 1 if failed else 0

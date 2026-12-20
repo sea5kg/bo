@@ -43,10 +43,10 @@ the 'bo diff' of test_bo_remote in C++ """
 import sys
 import time
 
-from ..utils_bo_scenario import Scenario, run_all, said
-from ..utils_tests import PLATFORM
+from ..utils_bo_scenario import Scenario, ScenarioConfig, run_all, said
+from ..utils_tests import PLATFORM, server_platform
 
-KIND = "client:" + PLATFORM + "-server:" + PLATFORM
+KIND = "cli:" + PLATFORM + "-srv:" + server_platform()
 
 
 def test_diff():
@@ -54,7 +54,10 @@ def test_diff():
     files listed with the summary (exit code 1); in a subdirectory of the project that directory
     only; it does not touch the server and does not change the cache: the next sync sends
     everything"""
-    with Scenario("diff") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("diff")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n", "difftest/keep.txt": "keep\n", "difftest/other.txt": "other\n"})
         s.bo("sync")
         quiet = s.bo("diff")

@@ -50,11 +50,11 @@ import subprocess
 import sys
 
 from ..utils_bo_scenario import (
-    BO, WINDOWS_SERVER, Scenario, body_of_block, fingerprint, run_all, said, tls_impl_from_environment,
+    BO, WINDOWS_SERVER, Scenario, ScenarioConfig, body_of_block, fingerprint, run_all, said, tls_impl_from_environment,
 )
-from ..utils_tests import PLATFORM
+from ..utils_tests import PLATFORM, server_platform
 
-KIND = "client:" + PLATFORM + "-server:" + PLATFORM
+KIND = "cli:" + PLATFORM + "-srv:" + server_platform()
 IMPL = tls_impl_from_environment()
 OTHER_IMPL = "openssl" if IMPL == "self-crypto" else "self-crypto"
 MARKER = "the server public key sha256 "  # printed by the client after the handshake
@@ -159,7 +159,10 @@ def test_trust_on_the_question():
     """ The client without settings: the sync works, the server is trusted on the question, and
     is not asked about again; known_hosts gets the line '<host>:<port> <hash of the key of the
     server>' """
-    with Scenario("trust-question") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("trust-question")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         expect_synced(s, answer="y\n")  # the first contact: the question about the key of the server
         again = s.bo("sync", ok=False)
@@ -171,7 +174,10 @@ def test_trust_on_the_question():
 def test_trust_pinned_by_the_fingerprint():
     """ tls_fingerprint of the config is the key of the server: no question is asked, and
     known_hosts is not made """
-    with Scenario("trust-pinned") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("trust-pinned")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.write_config(tls_fingerprint=server_fingerprint(s))
         expect_synced(s)  # pinned: there is no question to answer
@@ -180,7 +186,10 @@ def test_trust_pinned_by_the_fingerprint():
 
 def test_trust_a_wrong_fingerprint():
     """ tls_fingerprint of another key: the client refuses the server, nothing is synced """
-    with Scenario("trust-wrong") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("trust-wrong")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.write_config(tls_fingerprint="0" * 64)
         expect_refused(s, 12, "does not match")
@@ -190,7 +199,10 @@ def test_trust_impl_of_the_config():
     """ 'tls_impl' of the config: the implementation of the server works as without the field;
     the other one does not get through the handshake, and the client says what to look at;
     another value is a mistake of the config """
-    with Scenario("trust-impl") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("trust-impl")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         s.write_config(tls_fingerprint=server_fingerprint(s), tls_impl=IMPL)
         synced = s.bo("sync", ok=False)
@@ -213,7 +225,10 @@ def test_trust_the_question():
     tells how to trust it; 'y' trusts it and adds the line to known_hosts, and it is not asked
     about again. A known server with another key is refused without a question; known_hosts
     with the key of the server itself trusts it on any address """
-    with Scenario("trust-unknown") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("trust-unknown")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         known_hosts = s.home / "known_hosts"
         line = f"127.0.0.1:{s.port} {server_key_hash(s)}"
@@ -249,7 +264,10 @@ def test_trust_the_keys_of_the_machines():
     TLS), so does a file with comments and another key; one file per machine; a key added while
     the server runs lets the machine in at once; an empty directory and a missing one refuse
     everybody """
-    with Scenario("trust-keys") as s:
+    sc_cfg = ScenarioConfig()
+    sc_cfg.client("key")
+    sc_cfg.name("trust-keys")
+    with Scenario(sc_cfg) as s:
         s.project.write({"hello.txt": "hello\n"})
         (s.home / "known_hosts").write_text(server_key_block(s), encoding="utf-8")  # the client trusts the server
         this = machine(s.home)
