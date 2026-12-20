@@ -61,8 +61,11 @@ The units are an executable for a group — a file `test_bo_units_<group>.cpp` w
 $ ctest --test-dir tmp/release -L unit -j4      # only the tests that start no server, in parallel
 ```
 
-`test_bo_units_cache_server` is bound by the disk: thousands of small transactions of SQLite,
-each with a fsync — about 25 seconds where a fsync is slow; the other units take under two.
+The units open their bases without the fsync of every commit (`setFsyncOfCommits(false)` of
+`server_database` and `client_database`, a switch for the tests): they try what the bases keep,
+not whether they survive a power loss — and thousands of small transactions of SQLite, each
+with a fsync, took half a minute on a slow disk. The servers and the clients of the other tests
+keep the default.
 
 ## The tests in python
 

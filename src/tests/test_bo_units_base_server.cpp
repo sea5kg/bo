@@ -221,6 +221,9 @@ void testServerDatabase() {
 int main() {
   using namespace bo::test;
   initTests();
+  // the bases are tried for what they keep, not for surviving a power loss: without the fsync
+  // of every commit the test takes seconds, not half a minute
+  bo::server_database::setFsyncOfCommits(false);
   std::cout << "=== bo units: the base of the server ===" << std::endl;
 
   testServerDatabase();

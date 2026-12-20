@@ -300,7 +300,7 @@ void testUnicodePaths(ProtocolState &state) {
   }
   std::vector<std::string> created;
   for (const std::string &name : listDir(target)) {
-    if (name.find("denscheid") != std::string::npos || startsWith(name, "Gr")) {
+    if (name.find("Müllerberg") != std::string::npos || startsWith(name, "Gr")) {
       created.push_back(name);
     }
   }

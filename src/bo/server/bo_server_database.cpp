@@ -48,6 +48,9 @@ constexpr char SERVER_DATABASE_NAME[] = "server_database";
 
 namespace {
 
+// does every commit make the disk flush the base? (server_database::setFsyncOfCommits)
+bool g_fsync_of_commits = true;
+
 // The columns the tables had before the wrapper came (the server of v0.2.2): a table 'files'
 // or 'targets' without them is a base of another program
 const char *FILE_COLUMNS[] = {"target_dir", "path", "md5", "size", "updated_at", "client"};
@@ -415,7 +418,15 @@ std::shared_ptr<server_database> server_database::create_by_path(const std::stri
     error = "Could not open the base " + db->filepath() + ": " + shortError(error);
     return nullptr;
   }
+  if (!g_fsync_of_commits && !db->execute_queries("PRAGMA synchronous = OFF;", error)) {
+    error = "Could not switch the fsync of the commits off in the base " + db->filepath() + ": " + shortError(error);
+    return nullptr;
+  }
   return std::make_shared<server_database_impl>(db);
+}
+
+void server_database::setFsyncOfCommits(bool enabled) {
+  g_fsync_of_commits = enabled;
 }
 
 } // namespace bo

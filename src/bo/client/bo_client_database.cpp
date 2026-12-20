@@ -42,6 +42,9 @@
 // below has to be the same word
 constexpr char CLIENT_DATABASE_NAME[] = "client_database";
 
+// does every commit make the disk flush the base? (client_database::setFsyncOfCommits)
+bool g_fsync_of_commits = true;
+
 // prepare updates
 
 CLASS_DATABASE_UPDATE_BEGIN(client_database, initial, v001, "Init table files") {
@@ -238,6 +241,11 @@ std::shared_ptr<client_database> client_database::create(
         error = "Could not open the base " + db->filepath() + ": " + shortError(error);
         return nullptr;
     }
+    if (!g_fsync_of_commits && !db->execute_queries("PRAGMA synchronous = OFF;", error)) {
+        error = "Could not switch the fsync of the commits off in the base " + db->filepath() + ": "
+            + shortError(error);
+        return nullptr;
+    }
     return std::make_shared<client_database_impl>(db);
 }
 
@@ -249,7 +257,16 @@ std::shared_ptr<client_database> client_database::create_by_path(const std::stri
         error = "Could not open the base " + db->filepath() + ": " + shortError(error);
         return nullptr;
     }
+    if (!g_fsync_of_commits && !db->execute_queries("PRAGMA synchronous = OFF;", error)) {
+        error = "Could not switch the fsync of the commits off in the base " + db->filepath() + ": "
+            + shortError(error);
+        return nullptr;
+    }
     return std::make_shared<client_database_impl>(db);
+}
+
+void client_database::setFsyncOfCommits(bool enabled) {
+    g_fsync_of_commits = enabled;
 }
 
 } // namespace bo

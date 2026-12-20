@@ -85,6 +85,12 @@ public:
   // of another program
   static std::shared_ptr<server_database> create_by_path(const std::string &filepath, std::string &error);
 
+  // Every commit of a base makes the disk flush what was written (the default): the base
+  // survives a crash of the machine. The tests switch it off for the bases they open — they
+  // try what the base keeps, not whether it survives a power loss, and thousands of small
+  // commits, a fsync each, take half a minute on a slow disk
+  static void setFsyncOfCommits(bool enabled);
+
   virtual ~server_database() = default;
 
   // All the files of the target directory, sorted by the path

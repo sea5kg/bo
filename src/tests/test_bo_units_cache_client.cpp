@@ -6,6 +6,7 @@
 #include <iostream>
 
 #include "bo/client/bo_client_files_cache.h"
+#include "bo_client_database.h"
 #include "sqlite3.h"
 #include "bo_test_utils.h"
 
@@ -96,6 +97,9 @@ void testFilesCache() {
 int main() {
   using namespace bo::test;
   initTests();
+  // the bases are tried for what they keep, not for surviving a power loss: without the fsync
+  // of every commit the test takes seconds, not half a minute
+  bo::client_database::setFsyncOfCommits(false);
   std::cout << "=== bo units: the cache of the client ===" << std::endl;
 
   testFilesCache();
