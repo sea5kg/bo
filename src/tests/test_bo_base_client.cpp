@@ -1,7 +1,7 @@
 // The units of bo without the server — the base of the client on the wrapper of sea5kg (bo_client_database). What the
 // cache of the files is moved to: the files are written, read back, replaced and removed; the updates of the base; a
-// foreign base. An executable of its own, test_bo_units_base_client; the others are the files test_bo_units_*.cpp next
-// to it. The exit code is 0 when every check passed.
+// foreign base. An executable of its own, test_bo_base_client; the others are the files test_bo_<group>.cpp next to
+// it. The exit code is 0 when every check passed.
 
 #include <iostream>
 
@@ -32,7 +32,7 @@ void makeRawBase(const std::string &path, const std::string &sql) {
 // the files is moved to
 
 void testClientDatabase() {
-  std::string dir = prepareTestDir("test_bo_units/client_database");
+  std::string dir = prepareTestDir("units/client_database");
   std::string error;
   std::shared_ptr<client_database> db = client_database::create(dir, "cache.db", error);
   check(db != nullptr && isFile(pathJoin(dir, "cache.db")), "create(): the base is made and opened");

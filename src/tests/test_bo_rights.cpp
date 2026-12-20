@@ -1,6 +1,6 @@
-// The units of bo without the server — the rights of the clients. 'rights' in bo-server.yml as the settings read them:
-// 'default' and the named clients. An executable of its own, test_bo_units_rights; the others are the files
-// test_bo_units_*.cpp next to it. The exit code is 0 when every check passed.
+// The units of bo without the server — the rights of the clients. 'rights' in bo-server.yml as the settings read
+// them: 'default' and the named clients. An executable of its own, test_bo_rights; the others are the files
+// test_bo_<group>.cpp next to it. The exit code is 0 when every check passed.
 
 #include <iostream>
 

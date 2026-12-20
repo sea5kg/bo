@@ -1,7 +1,7 @@
 // The units of bo without the server — the cache of the files of the server (BoServerCacheFiles). The files received,
 // deleted, read from the disk by the scan and by the refresh, kept in the file, a base of an earlier version, written
-// from several threads. An executable of its own, test_bo_units_cache_server; the others are the files
-// test_bo_units_*.cpp next to it. The exit code is 0 when every check passed.
+// from several threads. An executable of its own, test_bo_cache_server; the others are the files test_bo_<group>.cpp
+// next to it. The exit code is 0 when every check passed.
 
 #include <algorithm>
 #include <iostream>

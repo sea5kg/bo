@@ -1,7 +1,7 @@
 // The units of bo without the server — the base of the server on the wrapper of sea5kg (bo_server_database). What the
 // cache of the files works through: the files, the disk in one transaction, the patterns, the updates of the base, a
-// base of an earlier version, a base of another program. An executable of its own, test_bo_units_base_server; the
-// others are the files test_bo_units_*.cpp next to it. The exit code is 0 when every check passed.
+// base of an earlier version, a base of another program. An executable of its own, test_bo_base_server; the others
+// are the files test_bo_<group>.cpp next to it. The exit code is 0 when every check passed.
 
 #include <iostream>
 

@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <iomanip>
 #include <iostream>
 #include <sstream>
 
@@ -314,7 +315,13 @@ std::string prepareTestDir(const std::string &name) {
 }
 
 std::string unitsDir(const std::string &name) {
-  return prepareTestDir(pathJoin("test_bo_units", name));
+  return prepareTestDir(pathJoin("units", name));
+}
+
+std::string smallTargetDir() {
+  std::string dir = pathJoin(pathJoin(BO_TEST_BINARY_DIR, "bo-tests"), "target_dir");
+  makeDirs(dir);
+  return dir;
 }
 
 void setEnvVar(const std::string &name, const std::string &value) {
@@ -747,7 +754,11 @@ RawClient::RawClient(int port, const std::string &identityDir) {
     return;
   }
   tlsEstablished = true;
-  m_socket.setTimeouts(10); // the session itself: the usual timeout of the raw client
+  // The session itself: the usual timeout of the raw client. A reply may take a while on a disk
+  // that is busy (right after a build the first commits of the base of the server were seen to
+  // take more than ten seconds), and a reply that comes too late puts the whole conversation
+  // one answer off — so it is waited for as long as for the handshake
+  m_socket.setTimeouts(30);
   welcome = recv();
 }
 
@@ -763,8 +774,15 @@ void RawClient::send(const std::string &data) {
 
 std::string RawClient::recv() {
   std::string data;
+  auto start = std::chrono::steady_clock::now();
   if (m_socket.recv(data, 1024) <= 0) {
     data.clear(); // the connection is closed, lost or timed out
+    if (m_socket.timedOut()) {
+      // A failed check would only show the empty answer: how long the client waited is said here
+      double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+      std::cout << std::fixed << std::setprecision(1) << "note: the raw client got nothing in " << waited
+                << " s (timeout)" << std::endl;
+    }
   }
   return data;
 }

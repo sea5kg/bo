@@ -1,7 +1,10 @@
+/.git
 /.github
 /.opencode
 /.vscode
 /docs
-/libpm
 /private
 /tmp
+/build
+/bo
+/bo-*.zip

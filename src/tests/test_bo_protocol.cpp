@@ -93,8 +93,8 @@ void detectWindowsServer(ProtocolState &state) {
   if (state.serverIsWindows) {
     std::cout << "NOTE: the server runs on windows: cmd /c, CRLF, no file modes" << std::endl;
   }
-  std::string data;
-  client.readAll(data);
+  // the connection is closed with the client: the server keeps it otherwise, there is nothing
+  // to read to the end of it
 }
 
 // ---------------------------------------------------------------------

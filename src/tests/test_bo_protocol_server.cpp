@@ -271,7 +271,8 @@ void testAccessClientsKey() {
     RawClient client(ACCESS_PORT, knownDir);
     checkReply(client.welcome, "Welcome to bo server (" WSJCPP_APP_VERSION ")\nTARGET_DIR? ",
                "a machine whose key is in the clients directory is let in");
-    checkReply(client.cmd("TARGET_DIR", "/tmp"), "ACCEPTED /tmp", "... and the session goes on");
+    std::string targetDir = smallTargetDir();
+    checkReply(client.cmd("TARGET_DIR", targetDir), "ACCEPTED " + targetDir, "... and the session goes on");
   }
   {
     RawClient client(ACCESS_PORT, unknownDir);
@@ -520,7 +521,7 @@ void testAccessRights() {
           "the log of the server tells the rights");
     {
       RawClient client(ACCESS_PORT); // the key of the test lies in test-machine.pub
-      client.cmd("TARGET_DIR", "/tmp");
+      client.cmd("TARGET_DIR", smallTargetDir());
       checkReply(client.cmd("RUN_COMMAND", "[\"echo hi\"]"), "ACCEPTED ['echo hi']",
                  "rights: a client with remote-run may run a command");
       std::vector<std::string> outputLines = client.readOutput();
@@ -653,7 +654,7 @@ void testAccessKillProcess() {
       return;
     }
     RawClient client(ACCESS_PORT);
-    client.cmd("TARGET_DIR", "/tmp");
+    client.cmd("TARGET_DIR", smallTargetDir());
     checkReply(client.cmd("KILL_PROCESS", "sleep"), noRight,
                "remote-kill: without 'rights' a client may not stop anything");
     std::string data;
@@ -671,14 +672,14 @@ void testAccessKillProcess() {
     }
     {
       RawClient client(ACCESS_PORT);
-      client.cmd("TARGET_DIR", "/tmp");
+      client.cmd("TARGET_DIR", smallTargetDir());
       checkReply(client.cmd("KILL_PROCESS"), "FAILED KILL_PROCESS needs a regular expression",
                  "KILL_PROCESS without an expression: FAILED");
       checkClosed(client, "... and the connection is closed");
     }
     {
       RawClient client(ACCESS_PORT);
-      client.cmd("TARGET_DIR", "/tmp");
+      client.cmd("TARGET_DIR", smallTargetDir());
       std::string reply = client.cmd("KILL_PROCESS", "([");
       check(startsWith(reply, "FAILED KILL_PROCESS is not a regular expression: "),
             withGot("KILL_PROCESS with a broken expression: FAILED with the reason", reply));
@@ -689,7 +690,7 @@ void testAccessKillProcess() {
           withGot("a process is started by bo in the background", started.output));
     {
       RawClient client(ACCESS_PORT); // the exchange itself
-      client.cmd("TARGET_DIR", "/tmp");
+      client.cmd("TARGET_DIR", smallTargetDir());
       checkReply(client.cmd("KILL_PROCESS", sleeperRe), "ACCEPTED KILL 1",
                  "KILL_PROCESS: ACCEPTED KILL <how many processes match>");
       std::string end;
@@ -712,7 +713,7 @@ void testAccessKillProcess() {
       return;
     }
     RawClient alive(ACCESS_PORT);
-    alive.cmd("TARGET_DIR", "/tmp");
+    alive.cmd("TARGET_DIR", smallTargetDir());
     checkReply(alive.cmd("KILL_PROCESS", "^nothing-such-60317$"), "ACCEPTED KILL 0",
                "... and the server goes on answering");
     checkReply(alive.cmd("PROCESS_REQUEST"), "FAILED nothing matches '^nothing-such-60317$'",

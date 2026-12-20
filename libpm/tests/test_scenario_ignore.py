@@ -39,7 +39,7 @@
 """ The scenarios of 'bo ignore': add / show / remove, and that 'bo sync', 'bo sync back' and
 'bo diff' do not touch what is ignored — the server keeps the patterns of the client and does not
 even read what matches them. What was the 'bo ignore' of test_bo_remote in C++. The patterns
-themselves (the syntax of .gitignore, the matcher) are tried without the server in test_bo_units"""
+themselves (the syntax of .gitignore, the matcher) are tried without the server in test_bo_ignore"""
 
 import sys
 from contextlib import closing

@@ -18,6 +18,14 @@ The known defects. An item is removed once it is fixed (see `AGENTS.md`).
 - [ ] **A long output line can be cut.** The client keeps reading the answer while the data
   keeps coming (a 2 ms window); when there is a pause inside one line, the rest is lost.
   Section 9.
+- [ ] **The scan of a target directory blocks the cache of the files for every connection.**
+  `TARGET_DIR` makes the server read the md5 of every file of the directory into the cache in the
+  background (`onTargetDir` in `bo_server.cpp`), and `BoServerCacheFiles::refresh` holds the lock
+  of the cache while the files are read inside the transaction (`apply_disk_files` in
+  `bo_server_database.cpp`): a synchronization of another connection — to any directory — waits
+  in `updated`/`deleted` until the whole directory is read. With a big directory that is longer
+  than a client waits for its answer. Seen in the conformance test, which named `/tmp` of the
+  machine as the target directory: the checks that came right after waited for that.
 - [ ] **The private keys are not protected with a password** (`id.key` of the client,
 - [ ] **The own crypto of bo (`tls-impl: self-crypto`) was not looked through by a
   cryptographer.** It is the handshake Noise_XX_25519_ChaChaPoly_SHA256 made of the primitives of

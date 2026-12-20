@@ -1,6 +1,6 @@
-// The units of bo without the server — the patterns of 'bo ignore'. The syntax of .gitignore, the matcher, 'ignore' of
-// the config as the rules. An executable of its own, test_bo_units_ignore; the others are the files
-// test_bo_units_*.cpp next to it. The exit code is 0 when every check passed.
+// The units of bo without the server — the patterns of 'bo ignore'. The syntax of .gitignore, the matcher, 'ignore'
+// of the config as the rules. An executable of its own, test_bo_ignore; the others are the files test_bo_<group>.cpp
+// next to it. The exit code is 0 when every check passed.
 
 #include <iostream>
 

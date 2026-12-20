@@ -7,28 +7,28 @@ python (`libpm/tests/`): every scenario, `bo` running against `bo server` (below
 commands of `bo` alone.
 
 ```text
-test_bo_units_cache_server
+test_bo_cache_server
                    [unit] the cache of the files of the server (BoServerCacheFiles): the files
                    received, deleted, read from the disk by the scan and by the refresh, kept in
                    the file, a base of an earlier version, written from several threads: 42 checks
-test_bo_units_base_server
+test_bo_base_server
                    [unit] the base of the server on the wrapper of sea5kg (bo_server_database):
                    the files, the disk in one transaction, the patterns, the updates of the base,
                    a base of another program: 16 checks
-test_bo_units_cache_client
+test_bo_cache_client
                    [unit] the cache of the client (BoFilesCache, an SQLite base): made by load(),
                    kept in the file, the single rows written at once, a base of another program:
                    13 checks
-test_bo_units_base_client
+test_bo_base_client
                    [unit] the base of the client on the wrapper of sea5kg (bo_client_database):
                    the files written, read back, replaced and removed; the updates of the base;
                    a foreign base: 13 checks
-test_bo_units_ignore
+test_bo_ignore
                    [unit] the patterns of 'bo ignore': the syntax of .gitignore, the matcher:
                    6 checks
-test_bo_units_rights
+test_bo_rights
                    [unit] 'rights' of bo-server.yml as the settings read them: 7 checks
-test_bo_units_processes
+test_bo_processes
                    [unit] the list of the background processes of the server, and the start time
                    of a process: 4 checks
 test_bo_self_crypto
@@ -52,7 +52,7 @@ test_bo_protocol   [conformance] the conformance test of the protocol (docs/PROT
 ```
 
 A test of the server's settings through the raw socket goes into `test_bo_protocol_server.cpp`.
-The units are an executable for a group — a file `test_bo_units_<group>.cpp` with its own
+The units are an executable for a group — a file `test_bo_<group>.cpp` with its own
 `main()` — so that ctest shows every group apart; what they all are made of is compiled once
 (an object library in `src/tests/CMakeLists.txt`). A new group is a new file, added to
 `BO_TEST_UNITS` there.

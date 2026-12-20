@@ -4,13 +4,13 @@
 # are linked into the tests; the applications under test are separate processes.
 #
 #   test_bo_protocol   the conformance test of the protocol (docs/PROTOCOL.md), a raw socket
-#   test_bo_units_*     the units of bo without the server, an executable for a group: the cache
+#   test_bo_<group>    the units of bo without the server, an executable for a group: the cache
 #                       of the files of the server, its base, the cache of the client, its base,
 #                       the patterns of 'bo ignore', the rights of the settings, the processes
 #   test_bo_self_crypto  the own crypto of bo (SHA-256, HMAC, HKDF, X25519, the Noise handshake)
 #
 # What a suite needs to run is the label of it in ctest: 'unit' (no server is started:
-# test_bo_units_*, test_bo_self_crypto) and 'conformance' (test_bo_protocol speaks to the server
+# BO_TEST_UNITS, test_bo_self_crypto) and 'conformance' (test_bo_protocol speaks to the server
 # through a raw socket). For example, the fast ones: ctest -L unit. The scenarios — bo against
 # a server — are the tests in python (libpm/tests, ./pm.py tests)
 
@@ -60,18 +60,18 @@ set(BO_TEST_CACHE_SOURCES
     ${BO_TEST_WRAPPER}
 )
 # The units of bo without the server: the classes themselves, no 'bo' is started. An
-# executable for a group of them — a file test_bo_units_<group>.cpp with its own main() — so
+# executable for a group of them — a file test_bo_<group>.cpp with its own main() — so
 # that ctest shows every group apart: the cache of the files of the server, its base, the cache
 # of the client, its base, the patterns of 'bo ignore', the rights, the processes. What they all
 # are made of is compiled once, as an object library
 set(BO_TEST_UNITS
-    test_bo_units_cache_server
-    test_bo_units_base_server
-    test_bo_units_cache_client
-    test_bo_units_base_client
-    test_bo_units_ignore
-    test_bo_units_rights
-    test_bo_units_processes
+    test_bo_cache_server
+    test_bo_base_server
+    test_bo_cache_client
+    test_bo_base_client
+    test_bo_ignore
+    test_bo_rights
+    test_bo_processes
 )
 add_library(bo_test_units_objects OBJECT
     bo_test_utils.cpp

@@ -1,7 +1,7 @@
 // The units of bo without the server — the processes of the server. The list of the processes the server started in
 // the background (what 'bo remote ps' shows), and the start time of a process. An executable of its own,
-// test_bo_units_processes; the others are the files test_bo_units_*.cpp next to it. The exit code is 0 when every
-// check passed.
+// test_bo_processes; the others are the files test_bo_<group>.cpp next to it. The exit code is 0 when every check
+// passed.
 
 #include <iostream>
 

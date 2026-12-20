@@ -19,6 +19,7 @@
         "mkdocs",
         "mmacosx",
         "Monocypher",
+        "opencode",
         "pthread",
         "pytype",
         "rescan",

@@ -100,7 +100,9 @@ services:
       - ./bo-projects:/var/bo-projects
 ```
 
-Where /export will be has some clients implemented binaries.
+`/export` gets the archives of the client for every platform (`bo-<platform>-v<version>.zip`) and an
+example client (`bo-client.example`) whose key is known to the server already — only while `/export`
+is a mounted volume.
 
 ## Build and install
 

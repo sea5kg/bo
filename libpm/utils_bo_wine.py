@@ -492,7 +492,8 @@ class WineBuild:
         code, lines = self._logged([sys.executable, "-m", "libpm.tests." + name], log, extra_env)
         problems = []
         shown = 0
-        for line in lines:
+        failed_at = -1  # the line of the last failure that is not known: its traceback follows it
+        for number, line in enumerate(lines):
             found = TEST_LINE.match(line)
             if found is None:
                 continue  # the steps of a test, a traceback: they are in the log
@@ -504,6 +505,13 @@ class WineBuild:
             say(line)
             if status == "FAIL":
                 problems.append(f"{name}: {test} failed under wine, its output is in {self.work / log}")
+                failed_at = number
+        if failed_at >= 0:  # why it failed: the traceback of the test, as far as it goes
+            say(f"      the output is in {self.work / log}; what the test said:")
+            for line in lines[failed_at + 1:failed_at + 16]:
+                if TEST_LINE.match(line) or line.startswith("==="):
+                    break
+                say("      " + line[:150])
         if code != 0 and shown == 0:
             problems.append(f"{name} exited with the code {code} before any test ended, the output is in "
                             f"{self.work / log}")

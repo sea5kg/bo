@@ -39,7 +39,7 @@ constexpr int SCRIPTED_PORT = 4320; // the scripted server of the test listens h
 void testUnknownCommand(ProtocolState &state) {
   (void)state;
   RawClient client;
-  client.cmd("TARGET_DIR", "/tmp");
+  client.cmd("TARGET_DIR", smallTargetDir());
   checkReply(client.cmd("FOO", "bar"), "\n 'FOO' unknown command\n\n", "unknown command reply");
   checkClosed(client, "unknown command: the connection is closed");
 }

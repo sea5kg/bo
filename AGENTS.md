@@ -64,9 +64,9 @@ Guidance for AI coding agents working in this repository.
   raises `unittest.SkipTest` with the reason.
 - The tests of C++ that start no server are `test_bo_self_crypto` (the own crypto of bo:
   `src/bo/crypto/`, Monocypher in `src/third_party/monocypher/`) and the units
-  `test_bo_units_<group>` — the label `unit` in ctest
+  `test_bo_<group>` — the label `unit` in ctest
   (`ctest -L unit -j4`); `test_bo_protocol` is `conformance`.
-- The units are an executable for a group, a file `test_bo_units_<group>.cpp` with its own
+- The units are an executable for a group, a file `test_bo_<group>.cpp` with its own
   `main()`: `cache_server`, `base_server`, `cache_client`, `base_client`, `ignore`, `rights`,
   `processes`. A new test that needs neither the server nor bo goes into the file of its group;
   a new group is a new file, added to `BO_TEST_UNITS` in `src/tests/CMakeLists.txt`. A new test

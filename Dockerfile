@@ -18,7 +18,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Zig for macOS cross-compilation
-RUN curl -fsSL "https://ziglang.org{ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" -o /tmp/zig.tar.xz \
+RUN curl -fsSL "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz" -o /tmp/zig.tar.xz \
     && tar -xJf /tmp/zig.tar.xz -C /opt \
     && mv "/opt/zig-x86_64-linux-${ZIG_VERSION}" /opt/zig \
     && ln -s /opt/zig/zig /usr/local/bin/zig \
@@ -38,13 +38,16 @@ RUN test -f /src/VERSION && BO_VER=$(tr -d '[:space:]' < /src/VERSION | sed 's/^
     # Pack Linux release archive (matching bo-win / bo-mac structure)
     && mkdir -p /tmp/linux-pkg \
     && cp build/bo /tmp/linux-pkg/bo \
-    && cp README.md LICENSE /tmp/linux-pkg/ 2>/dev/null || true \
-    && (cd /tmp/linux-pkg && zip -r "/dist/bo-linux-v${BO_VER}.zip" .) \
-    && rm -rf /tmp/linux-pkg \
-    # 2. Build Windows and macOS release archives
-    && python3 ./pm.py build --win \
+    && cp README.md /tmp/linux-pkg/ \
+    && (cp LICENSE /tmp/linux-pkg/ || true) \
+    && (cd /tmp/linux-pkg && zip -q -r "/dist/bo-linux-v${BO_VER}.zip" .) \
+    && rm -rf /tmp/linux-pkg
+
+# 2. Build Windows and macOS release archives. The tools are installed above, so a failure
+#    here is a failure of the build, not an image without the archives
+RUN python3 ./pm.py build --win \
     && python3 ./pm.py build --mac \
-    && cp -f /src/bo-*.zip /dist/ 2>/dev/null || true
+    && cp -f /src/bo-*.zip /dist/
 
 # ==========================================
 # Stage 2: Final server runtime image

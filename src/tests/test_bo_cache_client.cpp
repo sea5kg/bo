@@ -1,7 +1,7 @@
-// The units of bo without the server — the cache of the client (BoFilesCache, an SQLite base). Made by load(), kept in
-// the file, the single rows are written at once; a base of another program, a YAML cache of an earlier version. An
-// executable of its own, test_bo_units_cache_client; the others are the files test_bo_units_*.cpp next to it. The exit
-// code is 0 when every check passed.
+// The units of bo without the server — the cache of the client (BoFilesCache, an SQLite base). Made by load(), kept
+// in the file, the single rows are written at once; a base of another program, a YAML cache of an earlier version. An
+// executable of its own, test_bo_cache_client; the others are the files test_bo_<group>.cpp next to it. The exit code
+// is 0 when every check passed.
 
 #include <iostream>
 
@@ -16,7 +16,7 @@ namespace test {
 // the cache of the client: an SQLite base (BoFilesCache)
 
 void testFilesCache() {
-  std::string dir = prepareTestDir("test_bo_units/files_cache");
+  std::string dir = prepareTestDir("units/files_cache");
   std::string work = pathJoin(dir, "work");
   std::string dbPath = pathJoin(dir, "cache.sqlite");
   writeFile(pathJoin(work, "a.txt"), "a\n");

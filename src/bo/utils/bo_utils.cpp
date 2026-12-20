@@ -41,6 +41,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -118,7 +119,6 @@ std::string toLower(std::string s) {
 }
 
 #ifdef _WIN32
-#ifdef _WIN32
 // the text of the system for the code of an error (without the line end it comes with)
 static std::string windowsErrorText(int code) {
   wchar_t *text = nullptr;
@@ -138,7 +138,6 @@ static std::string windowsErrorText(int code) {
   }
   return described.empty() ? "the error " + std::to_string(code) + " of windows" : described;
 }
-#endif
 
 std::wstring utf8ToWide(const std::string &text) {
   int bytes = static_cast<int>(text.size());

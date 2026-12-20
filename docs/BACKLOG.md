@@ -87,8 +87,6 @@ are taken up.
 ## Next Releases
 
 - Prepare for ppa (?)
-- Docker image (?)
-- prepare linux binaries zip
 - Upload to several threads
 - Add new commands ls, rm, sync
 - Redesign work with database on https://github.com/sea5kg/sea5kg-sqlite3-wrapper

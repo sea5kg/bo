@@ -172,15 +172,33 @@ def free_port():
         return probe.getsockname()[1]
 
 
+def port_open(port):
+    """Does something accept connections on the port?"""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+            return True
+    except OSError:
+        return False
+
+
 def wait_port(port, attempts=100):
     """Waits until something accepts connections on the port (a tenth of a second an attempt)"""
     for _ in range(attempts):
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-                return
-        except OSError:
-            time.sleep(0.1)
+        if port_open(port):
+            return
+        time.sleep(0.1)
     raise RuntimeError(f"the server did not start on the port {port}")
+
+
+def wait_port_free(port, attempts=30):
+    """Waits until nothing accepts connections on the port any more: the socket of a server that
+    was stopped can stay for a moment (under wine the wineserver keeps it). Returns false when
+    the port still answers"""
+    for _ in range(attempts):
+        if not port_open(port):
+            return True
+        time.sleep(0.1)
+    return not port_open(port)
 
 
 class Files:
@@ -382,6 +400,9 @@ class Scenario:  # pylint: disable=too-many-instance-attributes
     def start_server(self):
         """Starts the server of the scenario: it reads its settings and its keys at the start.
         Under wine it starts slowly now and then: 40 seconds are given there"""
+        # the socket of the server that was stopped must be gone, or the port would answer before
+        # the new server is up
+        wait_port_free(self.port)
         # the file is closed in stop_server(): the server goes on writing into it
         self.log = (self.dir / "server.log").open("ab")  # pylint: disable=consider-using-with
         # the server goes on after this method: it is stopped in stop_server()
@@ -392,7 +413,15 @@ class Scenario:  # pylint: disable=too-many-instance-attributes
         self.process = subprocess.Popen(  # pylint: disable=consider-using-with
             command, cwd=self.server_cwd, stdin=subprocess.DEVNULL, stdout=self.log, stderr=subprocess.STDOUT,
         )
-        wait_port(self.port, 400 if WINDOWS_SERVER else 100)
+        # The port alone is not enough: under wine the socket of the stopped server can stay in
+        # the wineserver, and the port answers before the new server printed a line. The server
+        # is believed on its own line — and that one comes with everything it tells at the start
+        # (the keys, the rights), what the tests read right after the start
+        for _ in range(400 if WINDOWS_SERVER else 100):
+            if port_open(self.port) and "Start service listening" in self.server_log():
+                return
+            time.sleep(0.1)
+        raise RuntimeError(f"the server did not start on the port {self.port}")
 
     def stop_server(self):
         """Stops the server (killed when it does not end in 10 seconds)"""
@@ -403,6 +432,7 @@ class Scenario:  # pylint: disable=too-many-instance-attributes
             except subprocess.TimeoutExpired:
                 self.process.kill()
             self.process = None
+            wait_port_free(self.port)
         if self.log is not None:
             self.log.close()
             self.log = None
