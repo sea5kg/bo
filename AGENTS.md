@@ -24,6 +24,13 @@ Guidance for AI coding agents working in this repository.
   logs, the comments in the code. The documentation too: `README.md`, `docs/`, `CHANGELOG.md`,
   the commit messages.
 
+## The private repository
+
+- The work is done in a private repository and ported into the public one by hand. Its own rules
+  are in `private/AGENTS.md` there — the directory is ignored in the public repository and may
+  be absent here (`.opencode/opencode.jsonc` names the file to the agent; a missing one is
+  skipped).
+
 ## Build and test
 
 - `./build_simple.sh` - configure (`tmp/release`), build, the optional windows cross build
@@ -56,8 +63,8 @@ Guidance for AI coding agents working in this repository.
   file is marked with `kind()` (`libpm/utils_tests.py`); a test that can not run where it is
   raises `unittest.SkipTest` with the reason.
 - The tests of C++ that start no server are `test_bo_self_crypto` (the own crypto of bo:
-  `src/bo/crypto/`, Monocypher in `src/third_party/monocypher/`, the notes are in
-  `misc/self_crypto.md`) and the units `test_bo_units_<group>` — the label `unit` in ctest
+  `src/bo/crypto/`, Monocypher in `src/third_party/monocypher/`) and the units
+  `test_bo_units_<group>` — the label `unit` in ctest
   (`ctest -L unit -j4`); `test_bo_protocol` is `conformance`.
 - The units are an executable for a group, a file `test_bo_units_<group>.cpp` with its own
   `main()`: `cache_server`, `base_server`, `cache_client`, `base_client`, `ignore`, `rights`,

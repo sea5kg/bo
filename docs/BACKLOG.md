@@ -34,7 +34,7 @@ other: a client and a server are switched together. What is left:
 2. ~~The handshake Noise_XX_25519_ChaChaPoly_SHA256, the transport and the frames: both sides
    come to the same keys; a foreign key, a changed or a repeated message is a refusal; the
    check against the official vectors of Noise~~ (done: on the official vectors of noise-c
-   and Cacophony, `misc/self_crypto.md` says what was found in them)
+   and Cacophony)
 3. ~~The keys and the files for self-crypto: raw keys of 32 bytes, `bo config pubkey`,
    `server-key-private` / `server-key-public`, the fingerprints~~ (done: the keys of X25519
    are `id-x25519.key` / `id-x25519.pub` of the client and `server-x25519.key` /
@@ -64,6 +64,12 @@ are taken up.
 - Remove OpenSSL when the own crypto (`tls-impl: self-crypto` of the server, `tls_impl` of
   the client) is made and checked: the library loaded at run time, the TLS libraries in the
   windows and macos archives, and `openssl` as the default of the setting
+- The caches in the SQLite bases are written a row at a time: every file a client sends costs
+  the server a commit of the cache of the files, and every change of a file costs the client a
+  commit of its cache. A commit makes the disk flush it twice (about 6 ms on a virtual disk:
+  a synchronization of 3000 files is about 18 seconds of pure waiting). Keep the updates of one
+  synchronization and give them to the base in one transaction — the way `apply_disk_files`
+  does it for the scan of the disk
 
 ## [v0.4.0]
 

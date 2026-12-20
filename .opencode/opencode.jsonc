@@ -1,0 +1,6 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // The rules of the private repository: the directory is ignored in the public repository, and
+  // a missing file is skipped there
+  "instructions": ["private/AGENTS.md"]
+}

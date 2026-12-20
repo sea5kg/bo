@@ -181,3 +181,7 @@ cython_debug/
 
 # the cache of the files of the server: made by bo server in its config directory
 bo-server-cache-files.sqlite
+
+# The rules and the notes of the private repository (the work is done there and ported here by
+# hand): the directory is not a part of the public repository
+private/

@@ -1,0 +1,4 @@
+# what opencode writes here is not a part of the repository; the configuration is
+*
+!.gitignore
+!opencode.jsonc
