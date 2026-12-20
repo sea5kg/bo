@@ -69,6 +69,39 @@ Documentation:
 * [docs/PROBLEM.md](docs/PROBLEM.md) - the known problems
 * [docs/BACKLOG.md](docs/BACKLOG.md) - what is planned
 
+## Docker
+
+```
+$ docker build -t bo-server:v0.2.2 .
+```
+
+Run from command line:
+```
+docker run \
+  --name bo-server \
+  -p 4319:4319 \
+  -v $(pwd)/export:/export \
+  -v $(pwd)/bo-config:/etc/bo-server \
+  -v $(pwd)/bo-projects:/var/bo-projects \
+  bo-server:v0.2.2
+```
+
+docker-compose.yml:
+```
+services:
+  bo-server:
+    image: sea5kg/bo:v0.2.2
+    restart: unless-stopped
+    ports:
+      - "4319:4319"
+    volumes:
+      - ./export:/export
+      - ./bo-config:/etc/bo-server
+      - ./bo-projects:/var/bo-projects
+```
+
+Where /export will be has some clients implemented binaries.
+
 ## Build and install
 
 Requirements: a C++17 compiler and CMake 3.18 or newer. OpenSSL is not needed for the build:
