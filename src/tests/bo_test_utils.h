@@ -79,6 +79,10 @@ std::map<std::string, std::string> listFiles(const std::string &root);
 // empty. The binary directory is taken from BO_TEST_BINARY_DIR (set by cmake)
 std::string prepareTestDir(const std::string &name);
 
+// The directory of a test of the units (the executables test_bo_units_*): the one of
+// prepareTestDir under test_bo_units/<name>
+std::string unitsDir(const std::string &name);
+
 void setEnvVar(const std::string &name, const std::string &value);
 
 void unsetEnvVar(const std::string &name);

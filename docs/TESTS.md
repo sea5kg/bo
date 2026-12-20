@@ -1,44 +1,68 @@
 # Tests
 
-The tests of bo are written in C++ (`src/tests/`); after the build the binaries are in
-`tmp/release/tests/`. Most of them start `bo server` in a subprocess and run the client, or a
-raw socket, against it; one is a unit test of the own crypto without the server:
+The tests of bo are in two places. In C++ (`src/tests/`, the binaries in `tmp/release/tests/`
+after the build): the units and the conformance test of the protocol — the label of a test in
+ctest is `unit` (no server is started) or `conformance` (the protocol through a raw socket). In
+python (`libpm/tests/`): every scenario, `bo` running against `bo server` (below), and the
+commands of `bo` alone.
 
 ```text
-test_bo_protocol   the conformance test of the protocol (docs/PROTOCOL.md): 200 checks
-test_bo_sync       the end-to-end test of 'bo sync': the file trees have to match
-test_bo_remote     remote commands, error handling and the CLI, 'bo diff', 'bo remote ls', the
-                   cache of the files of the server, 'bo sync <file|dir>' with and without
-                   -f, 'bo sync back', the rights of a file, the cache of the client (the
-                   SQLite base of BoFilesCache: without cache_path in the config, a base that
-                   is not one — the question about a new one), the patterns of 'bo ignore',
-                   the names of the files in the output of 'bo sync', 'bo remote run -b',
-                   the list of the processes started in the background, 'bo remote ps', the
-                   patterns of the client on the server, the base of the client on the wrapper
-                   of sea5kg: 180 checks
-test_bo_tls        TLS, the keys of the machines, the fingerprint pinning and the trust question,
-                   'tls_impl' of the client (the own crypto against a server of TLS does not
-                   understand it): 62 checks. With BO_TEST_TLS_IMPL=self-crypto the same
-                   checks over the own crypto of bo (the keys of X25519, the fingerprints)
-test_bo_server     the settings of the server (bo-server.yml, 'bo server init', --config-dir), the
-                   clients directories and the keys of the server (server.key, server-key-private),
-                   the cache of the files (the scan, the refresh, a base of an earlier version), the
-                   base of the server on the wrapper of sea5kg (bo_server_database: the files, the
-                   disk in one transaction, the patterns, a base of another program), 'allowed-dirs',
-                   the stop on SIGTERM, the rights of the clients (rights: remote-run, remote-ps),
-                   'tls-impl' (the server of the own crypto lets a client of it in and not a client
-                   of TLS), 'bo remote kill-process' with the right remote-kill (KILL_PROCESS /
-                   KILL_APPLY: the list, the question, exactly one or --all, SIGTERM and -9),
-                   'bo win-service' without the service manager: 228 checks
+test_bo_units_cache_server
+                   [unit] the cache of the files of the server (BoServerCacheFiles): the files
+                   received, deleted, read from the disk by the scan and by the refresh, kept in
+                   the file, a base of an earlier version, written from several threads: 42 checks
+test_bo_units_base_server
+                   [unit] the base of the server on the wrapper of sea5kg (bo_server_database):
+                   the files, the disk in one transaction, the patterns, the updates of the base,
+                   a base of another program: 16 checks
+test_bo_units_cache_client
+                   [unit] the cache of the client (BoFilesCache, an SQLite base): made by load(),
+                   kept in the file, the single rows written at once, a base of another program:
+                   13 checks
+test_bo_units_base_client
+                   [unit] the base of the client on the wrapper of sea5kg (bo_client_database):
+                   the files written, read back, replaced and removed; the updates of the base;
+                   a foreign base: 13 checks
+test_bo_units_ignore
+                   [unit] the patterns of 'bo ignore': the syntax of .gitignore, the matcher:
+                   6 checks
+test_bo_units_rights
+                   [unit] 'rights' of bo-server.yml as the settings read them: 7 checks
+test_bo_units_processes
+                   [unit] the list of the background processes of the server, and the start time
+                   of a process: 4 checks
 test_bo_self_crypto
-                   the own crypto of bo ('tls-impl: self-crypto'): SHA-256, HMAC and HKDF on the
-                   vectors of the RFCs, the randomness of the system, X25519 (RFC 7748), the
-                   handshake Noise_XX_25519_ChaChaPoly_SHA256 and its channel on the official
+                   [unit] the own crypto of bo ('tls-impl: self-crypto'): SHA-256, HMAC and HKDF
+                   on the vectors of the RFCs, the randomness of the system, X25519 (RFC 7748),
+                   the handshake Noise_XX_25519_ChaChaPoly_SHA256 and its channel on the official
                    vectors of the Noise protocol (noise-c and Cacophony) and on fresh keys; base64
                    and the files of the keys of X25519 (the private key in base64, the block of
-                   the public key, the fingerprint, what is made and what is refused). No server,
-                   a fraction of a second: 67 checks
+                   the public key, the fingerprint, what is made and what is refused): 67 checks,
+                   a fraction of a second
+test_bo_protocol   [conformance] the conformance test of the protocol (docs/PROTOCOL.md) through
+                   a raw socket: the sessions of synchronization, the snapshots the server
+                   refuses, a corrupted upload (a server of the test answers WRONG_MD5 to the real
+                   client), the files and their rights, the remote commands and the processes,
+                   the clients and their keys, the cache of the files of the server; and the
+                   settings of the server as the protocol sees them (every scenario of that part
+                   starts a server of its own, on another port): who may connect — the clients
+                   directories with their keys and the keys of the server itself —, allowed-dirs
+                   with '..' and a symbolic link out of the list, 'rights', the stop on SIGTERM,
+                   the answers to KILL_PROCESS / KILL_APPLY: 292 checks
 ```
+
+A test of the server's settings through the raw socket goes into `test_bo_protocol_server.cpp`.
+The units are an executable for a group — a file `test_bo_units_<group>.cpp` with its own
+`main()` — so that ctest shows every group apart; what they all are made of is compiled once
+(an object library in `src/tests/CMakeLists.txt`). A new group is a new file, added to
+`BO_TEST_UNITS` there.
+
+```sh
+$ ctest --test-dir tmp/release -L unit -j4      # only the tests that start no server, in parallel
+```
+
+`test_bo_units_cache_server` is bound by the disk: thousands of small transactions of SQLite,
+each with a fsync — about 25 seconds where a fsync is slow; the other units take under two.
 
 ## The tests in python
 
@@ -46,7 +70,7 @@ The tests of the commands are written in python; they are not in ctest (they sta
 and take longer). One command runs them all:
 
 ```sh
-$ ./pm.py tests                      # everything: ten seconds, and eleven minutes more under wine
+$ ./pm.py tests                      # everything: a minute and a half, and four minutes more under wine
 $ ./pm.py tests pubkey               # only the tests with 'pubkey' in the name
 $ ./pm.py tests wine                 # only the tests under wine
 ```
@@ -69,19 +93,53 @@ raises `unittest.SkipTest` with the reason when it can not run.
 They are the package `libpm/tests/`: a file `test_*.py` there, a function `test_*` of it is
 one test. Three kinds of them: `test_scenario_*.py` — a server, the project of the client and
 `bo` run in it (`libpm/utils_bo_scenario.py`); `test_command_*.py` — `bo` without the server
-(`libpm/utils_bo_commands.py`): both keys of a machine by `bo config pubkey`, `bo server init`
-with the keys for the own crypto; and `test_scenario_wine.py` — the windows build under Wine
-(below). `test_scenario_self_crypto.py` is the own crypto of bo on both sides: the sync, the
-question about the key of the server, a client without its key of X25519, the pinning by
+(`libpm/utils_bo_commands.py`); and `test_scenario_wine.py` — the windows build under Wine
+(below). The commands of `bo` alone: `test_command_keys.py` (the keys of a machine and of the
+server, `bo config pubkey`, `bo server init`) and `test_command_server.py` (`bo server` that
+does not start — no settings, a broken bo-server.yml, keys of the settings that do not pass —
+and `bo win-service` without the service manager). The scenarios of `bo` against the server, by
+the command:
+
+```text
+test_scenario_sync.py          'bo sync': the first sync and what it names, the changes, one
+                               directory, the names that need quoting, the whole tree, one path
+                               ('bo sync <file|dir>' and -f), the files the server can not write,
+                               the non-ascii names, the rights of the files
+test_scenario_sync_back.py     'bo sync back': what a build made on the server, the conflicts, -f,
+                               the paths
+test_scenario_client_cache.py  the cache of the client: its usual place when config.yml names
+                               none, a base that is not one
+test_scenario_diff.py          'bo diff': what 'bo sync' would do, without the server
+test_scenario_ignore.py        'bo ignore': add / show / remove, and that sync, sync back and diff
+                               do not touch what is ignored
+test_scenario_remote.py        'bo remote run' (the arguments, a long command, a long output
+                               line), 'bo remote run -b', 'bo remote ps', 'bo remote ls', the
+                               rights, 'bo remote kill-process'
+test_scenario_cli.py           a command of the config and its steps, the commands from a
+                               subdirectory, a directory that is not initialized
+test_scenario_server.py       the settings of the server as the client sees them: the keys of
+                               'bo server init', the default settings (nobody may connect until
+                               a key lies in clients), 'port', --config-dir, several clients
+                               directories, the keys of the server itself, allowed-dirs with
+                               'bo sync', what the log tells
+test_scenario_server_cache.py  the cache of the files of the server (its SQLite base)
+test_scenario_trust.py         whom the client trusts and whom the server lets in
+test_scenario_self_crypto.py   the own crypto of bo on both sides
+```
+
+`test_scenario_self_crypto.py` is the own crypto of bo on both sides: the sync, the question
+about the key of the server, a client without its key of X25519, the pinning by
 `tls_fingerprint`, a changed key of the server, and a side of TLS against a side of the own
-crypto. A file can be started itself too (`python3 -m libpm.tests.test_scenario_sync`). The
-runner is `libpm/utils_tests.py`, the subcommand `libpm/command_tests.py`.
+crypto. `test_scenario_trust.py` does the same for the trust with TLS and with the own crypto
+alike, as `BO_TEST_TLS_IMPL` says. A file can be started itself too
+(`python3 -m libpm.tests.test_scenario_sync`). The runner is `libpm/utils_tests.py`, the
+subcommand `libpm/command_tests.py`.
 
 ## Running
 
 ```sh
 $ ./build_simple.sh                 # the build, then ctest runs all the tests against ./bo
-$ tmp/release/tests/test_bo_tls     # one test directly
+$ tmp/release/tests/test_bo_protocol  # one test directly
 ```
 
 ## The own crypto of bo instead of TLS
@@ -107,7 +165,7 @@ certificates and of `tls-impl` itself go on over TLS. Without the variable, or w
 `BO_TEST_CLIENT` and `BO_TEST_SERVER` point the tests to another command, for example a
 sanitized build — or the windows binary under Wine (the conformance test needs the server only):
 ```sh
-$ BO_TEST_CLIENT=/tmp/bo-asan BO_TEST_SERVER=/tmp/bo-asan tmp/release/tests/test_bo_tls
+$ BO_TEST_CLIENT=/tmp/bo-asan BO_TEST_SERVER=/tmp/bo-asan tmp/release/tests/test_bo_protocol
 $ BO_TEST_SERVER="wine ./bo.exe" tmp/release/tests/test_bo_protocol
 ```
 
@@ -120,9 +178,12 @@ the archive the tests are skipped, and the line says what is missing (the suites
 too when the tests of C++ are not built). Three tests, each over TLS and over the own crypto
 of bo (the windows build takes the random numbers for it from BCryptGenRandom):
 
-- `test_wine_suites_tls` and `test_wine_suites_self_crypto`: the suites of C++ with the
-  windows server under Wine (`BO_TEST_SERVER="wine bo.exe"`), the client is `./bo` of this
-  machine. Under Wine the windows server runs the commands through cmd.exe with CRLF line
+- `test_wine_suites_tls` and `test_wine_suites_self_crypto`: the conformance suite of C++
+  with the windows server under Wine (`BO_TEST_SERVER="wine bo.exe"`), the client is `./bo` of
+  this machine — and the files of scenarios of python with it (`BO_SERVER` names the server; the
+  list of them is `SCENARIOS` in `libpm/utils_bo_wine.py`: every scenario that was a suite of
+  C++ comes there when it moves to python, and `SCENARIOS_KNOWN_UNDER_WINE` names the tests
+  of them that cmd.exe can not do: the pipes of a shell). Under Wine the windows server runs the commands through cmd.exe with CRLF line
   ends: the checks that compare the output of a remote command with a posix shell are known
   to fail there and are not counted.
 - `test_wine_windows_client_non_ascii_paths`: the windows client with the windows server on

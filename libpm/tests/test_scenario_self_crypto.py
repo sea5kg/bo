@@ -40,33 +40,18 @@
 handshake Noise_XX_25519_ChaChaPoly_SHA256 instead of TLS, both machines proving the second
 key of X25519."""
 
-import base64
-import hashlib
 import os
-from pathlib import Path
-import re
 import shutil
 import subprocess
+import sys
 
-from ..utils_bo_scenario import BO, Scenario, run_all
+from ..utils_bo_scenario import BO, Scenario, fingerprint, run_all, said
 from ..utils_tests import PLATFORM, kind
 
 KIND = "client:" + PLATFORM + "-server:" + PLATFORM  # the client and the server: bo of this machine
 
 
 CRYPTO = "self-crypto"  # both sides speak the own crypto of bo
-
-
-def fingerprint(public_key_file):
-    """sha256 of the 32 bytes of the key of X25519 in the file of a public key"""
-    text = Path(public_key_file).read_text(encoding="utf-8")
-    key = re.search(r"-----BEGIN BO X25519 PUBLIC KEY-----\n(.*?)\n-----END", text, re.S).group(1)
-    return hashlib.sha256(base64.b64decode(key)).hexdigest()
-
-
-def said(result):
-    """everything bo printed: its errors go to stderr"""
-    return result.stdout + result.stderr
 
 
 def client_config(scenario, tls_impl, fingerprint_of_server=None):
@@ -198,4 +183,4 @@ def test_self_crypto_a_changed_key_of_the_server():
 
 
 if __name__ == "__main__":
-    run_all(globals())
+    sys.exit(run_all(globals()))

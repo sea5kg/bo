@@ -10,6 +10,10 @@ jobs:
     - name: Check the sources (the license headers and the version in the files)
       run: |
         ./pm.py check
+    - name: "Check the python of libpm: pep8 and pylint (pm.py py-check)"
+      run: |
+        python3 -m pip install --break-system-packages pylint==4.2.0 pycodestyle==2.14.0
+        ./pm.py py-check
     - name: Configure and build (the application and the tests written in C++)
       run: |
         cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -20,3 +24,6 @@ jobs:
     - name: "Run the tests once more over the own crypto of bo (tls-impl: self-crypto instead of TLS)"
       run: |
         BO_TEST_TLS_IMPL=self-crypto ctest --test-dir build --output-on-failure
+    - name: "Run the scenarios in python (pm.py tests: bo against the server; the tests under wine are skipped)"
+      run: |
+        ./pm.py tests

@@ -9,14 +9,29 @@
 //   - the rights of a file: 'mode' of a snapshot entry
 //   - the cache of the files of the server: LIST_CACHED_FILES (the disk compared by the time of
 //     modification) and GET_FILE (the file from the server to the client)
+//   - a snapshot the server can not use: FAILED, and the connection is closed
+//   - a corrupted upload: a server of the test answers WRONG_MD5 to the real client, and the
+//     real server is not touched by it
 
 #include <algorithm>
+#include <cstring>
 #include <iostream>
+#include <thread>
 
+#include "bo/bo_tls.h"
+#include "bo/utils/bo_utils.h"
+#include "bo/utils/bo_yaml.h"
+#include "bo_global.h"
 #include "bo_test_protocol.h"
 
 namespace bo {
 namespace test {
+
+namespace {
+
+constexpr int SCRIPTED_PORT = 4320; // the scripted server of the test listens here
+
+} // namespace
 
 // ---------------------------------------------------------------------
 // an unknown command
@@ -278,8 +293,9 @@ void testProcesses(ProtocolState &state) {
 // ---------------------------------------------------------------------
 // the list of the files of the server
 
-// This server has no 'rights': nothing may be stopped. The right 'remote-kill' is checked
-// in test_bo_server (testRemoteKill)
+// This server has no 'rights': nothing may be stopped. The right 'remote-kill' is checked in
+// test_bo_protocol_server.cpp (testAccessKillProcess) and in the scenarios of python
+// (test_scenario_remote.py)
 void testKillProcess(ProtocolState &state) {
   const std::string noRight = "FAILED remote kill-process is not allowed for this client by the rights of the server";
   {
@@ -613,6 +629,226 @@ void testClientIgnore(ProtocolState &state) {
           "the patterns stay with the directory; without them the file is given out again");
   }
   removeFile(pathJoin(target, ignored));
+}
+
+// ---------------------------------------------------------------------
+// a snapshot the server can not use: FAILED, and the connection is closed
+
+// A raw client sends the snapshot and one ACTION_REQUEST.
+// Return (all the bytes received after the welcome, did the server close the connection)
+std::pair<std::string, bool> rawSyncSession(const std::string &targetDir, const std::string &snapshotText) {
+  RawClient client;
+  std::string received;
+  std::vector<std::pair<std::string, std::string>> params = {
+      {"TARGET_DIR", targetDir},
+      {"CACHE_MD5", md5_by_string(snapshotText)},
+      {"CACHE_SIZE", std::to_string(snapshotText.size())},
+      {"SEND_BUFFER_SIZE", "512"},
+      {"CACHE_SEND", "1"},
+  };
+  for (const auto &param : params) {
+    received += client.cmd(param.first, param.second);
+  }
+  client.send(snapshotText);
+  received += client.recv();
+  client.send(ACTION_REQUEST);
+  std::string data;
+  bool closed = client.readAll(data);
+  return {received + data, closed};
+}
+
+void testSnapshotRefused(ProtocolState &state) {
+  const std::string &target = state.targetDir;
+  std::pair<std::string, bool> session = rawSyncSession(
+      target, snapshot({{"hello.txt", entry({{"required_sync", "\"UPDATE\""}, {"size", "5"}})}}));
+  check(contains(session.first, "FAILED") && session.second, "a cache entry without md5 -> FAILED + close");
+  session = rawSyncSession(target, snapshot({{"../evil.txt",
+                                              entry({{"required_sync", "\"UPDATE\""},
+                                                     {"md5", "\"" + std::string(32, '0') + "\""},
+                                                     {"size", "5"},
+                                                     {"last_modify", "1.0"},
+                                                     {"last_modify_formatted", "\"x\""},
+                                                     {"version", "0"}})}}));
+  std::string evilFile = pathJoin(parentDir(target), "evil.txt");
+  check(contains(session.first, "FAILED") && session.second && !exists(evilFile),
+        "path with '..' -> FAILED + close, nothing written outside target dir");
+  session = rawSyncSession(target, "{[not yaml");
+  check(contains(session.first, "FAILED") && session.second, "non-YAML cache -> FAILED + close");
+}
+
+// ---------------------------------------------------------------------
+// a corrupted upload must not damage the file on the server
+
+// A server of the test for one session. It speaks the protocol like the real one up to the
+// upload of one file ("hello.txt") and answers WRONG_MD5 to it: so the reaction of the real
+// client to a refused upload is checked. Its certificate is the identity of the raw clients
+// of the tests; the certificate of the client is not checked here
+class ScriptedServer {
+public:
+  ScriptedServer() : m_listen(BO_INVALID_SOCKET) {
+  }
+
+  ~ScriptedServer() {
+    stop();
+  }
+
+  ScriptedServer(const ScriptedServer &) = delete;
+  ScriptedServer &operator=(const ScriptedServer &) = delete;
+
+  // listens on SCRIPTED_PORT
+  bool start(std::string &error) {
+    m_listen = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (m_listen == BO_INVALID_SOCKET) {
+      error = "socket() failed";
+      return false;
+    }
+    int reuse = 1;
+    ::setsockopt(m_listen, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char *>(&reuse), sizeof(reuse));
+    sockaddr_in address;
+    std::memset(&address, 0, sizeof(address));
+    address.sin_family = AF_INET;
+    address.sin_port = htons(static_cast<unsigned short>(SCRIPTED_PORT));
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (::bind(m_listen, reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0 || ::listen(m_listen, 4) != 0) {
+      error = "can not listen on the port " + std::to_string(SCRIPTED_PORT) + ": errno " + std::to_string(errno);
+      CLOSE_SOCKET(m_listen);
+      m_listen = BO_INVALID_SOCKET;
+      return false;
+    }
+    m_thread = std::thread(&ScriptedServer::acceptLoop, this);
+    return true;
+  }
+
+  void stop() {
+    if (m_listen == BO_INVALID_SOCKET) {
+      return;
+    }
+#ifdef _WIN32
+    ::shutdown(m_listen, SD_BOTH);
+#else
+    ::shutdown(m_listen, SHUT_RDWR);
+#endif
+    CLOSE_SOCKET(m_listen); // accept() fails: the thread ends
+    m_listen = BO_INVALID_SOCKET;
+    if (m_thread.joinable()) {
+      m_thread.join();
+    }
+  }
+
+private:
+  void acceptLoop() {
+    for (;;) {
+      BoSocketHandle socket = ::accept(m_listen, nullptr, nullptr);
+      if (socket == BO_INVALID_SOCKET) {
+        return;
+      }
+      serve(socket);
+    }
+  }
+
+  // one session: the welcome, the parameters, the snapshot, then the file gets WRONG_MD5
+  void serve(BoSocketHandle handle) {
+    Socket socket = Socket::fromHandle(handle);
+    socket.setTimeouts(10);
+    std::string error;
+    TlsContext context = TlsContext::createServer(testIdentity().certPath, testIdentity().keyPath, false, error);
+    if (!context.isValid() || !socket.startTls(context, true, error)) {
+      return;
+    }
+    if (!socket.sendAll(std::string("Welcome to bo server (") + WSJCPP_APP_VERSION + ")\nTARGET_DIR? ")) {
+      return;
+    }
+    long long cacheSize = 0;
+    std::string snapshotText;
+    for (;;) {
+      std::string line;
+      if (socket.readLine(line, 1024 * 1024) <= 0) {
+        return;
+      }
+      std::string command = trim(line);
+      size_t space = command.find(' ');
+      std::string name = space == std::string::npos ? command : command.substr(0, space);
+      std::string value = space == std::string::npos ? "" : trim(command.substr(space + 1));
+      if (name == "CACHE_SIZE") {
+        cacheSize = std::atoll(value.c_str());
+      }
+      if (name == "CACHE_SEND") { // "ACCEPTED" first, then the data, then "ACCEPTED" again
+        if (!socket.sendAll("ACCEPTED") || !receiveBytes(socket, cacheSize, snapshotText) ||
+            !socket.sendAll("ACCEPTED")) {
+          return;
+        }
+        continue;
+      }
+      if (name == "ACTION_REQUEST") {
+        long long size = 0;
+        YamlValue cache;
+        std::string yamlError;
+        if (yamlParse(snapshotText, cache, yamlError)) {
+          const YamlValue *entry = cache.find("hello.txt");
+          if (entry != nullptr && entry->find("size") != nullptr) {
+            entry->find("size")->toLongLong(size);
+          }
+        }
+        std::string data;
+        if (!socket.sendAll("ACTION_SEND_ME_FILE hello.txt") || !receiveBytes(socket, size, data)) {
+          return;
+        }
+        socket.sendAll("WRONG_MD5"); // the upload "is damaged": the client has to report it
+        return;
+      }
+      if (!socket.sendAll(name == "TARGET_DIR" ? "ACCEPTED " + value : "ACCEPTED")) {
+        return;
+      }
+    }
+  }
+
+  BoSocketHandle m_listen;
+  std::thread m_thread;
+};
+
+// no temporary files of the server ('.bo-*.tmp') are left in the directory
+bool noLeftovers(const std::string &dir) {
+  for (const std::string &name : listDir(dir)) {
+    if (startsWith(name, ".bo-")) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void testCorruptedUpload(ProtocolState &state) {
+  std::string workdir = pathJoin(state.testDir, "corrupted/project");
+  std::string targetDir = pathJoin(state.testDir, "corrupted/target");
+  makeDirs(workdir);
+  makeDirs(targetDir);
+  writeFile(pathJoin(workdir, "hello.txt"), "hello world\n");
+  writeTestConfig(workdir, targetDir, state.serverHome);
+  RunResult first = runBo({"sync"}, workdir, "y\n"); // the question about the key of the server
+  std::string targetFile = pathJoin(targetDir, "hello.txt");
+  std::string content;
+  check(first.exitCode == 0 && readFile(targetFile, content) && content == "hello world\n",
+        withGot("a corrupted upload: the file is synchronized before", first.output));
+  sleepSeconds(1.1);
+  writeFile(pathJoin(workdir, "hello.txt"), "corrupted attempt\n");
+  // the client is pointed at the scripted server for one sync: it answers WRONG_MD5
+  ScriptedServer scripted;
+  std::string error;
+  if (!scripted.start(error)) {
+    check(false, "the scripted server of the test starts: " + error);
+    return;
+  }
+  writeTestConfig(workdir, targetDir, state.serverHome, SCRIPTED_PORT);
+  RunResult result = runBo({"sync"}, workdir, "y\n"); // the question about the key of the scripted server
+  scripted.stop();
+  check(result.exitCode == 8 && contains(result.output, "WRONG_MD5"),
+        "sync reports WRONG_MD5 when the server does not accept the upload (exit " + std::to_string(result.exitCode) +
+            ")");
+  check(readFile(targetFile, content) && content == "hello world\n" && noLeftovers(targetDir),
+        "the real server is not touched by the refused upload");
+  writeTestConfig(workdir, targetDir, state.serverHome); // back to the real server
+  result = runBo({"sync"}, workdir);
+  check(result.exitCode == 0 && readFile(targetFile, content) && content == "corrupted attempt\n",
+        "the next sync retries the file");
 }
 
 // ---------------------------------------------------------------------

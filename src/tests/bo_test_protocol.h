@@ -85,6 +85,8 @@ void testBackgroundCommand(ProtocolState &state);
 void testProcesses(ProtocolState &state);
 void testKillProcess(ProtocolState &state);
 void testClientIgnore(ProtocolState &state);
+void testSnapshotRefused(ProtocolState &state);
+void testCorruptedUpload(ProtocolState &state);
 void testCachedFiles(ProtocolState &state);
 void testTwoClients(ProtocolState &state);
 void testServerAlive(ProtocolState &state);
@@ -92,6 +94,18 @@ void testServerAlive(ProtocolState &state);
 // test_bo_protocol_tls.cpp: the connection is TLS and the client has to be in the keys of the server
 void testTls(ProtocolState &state);
 void testClients(ProtocolState &state);
+
+// test_bo_protocol_server.cpp: the settings of the server as the protocol sees them — every
+// scenario starts a server of its own (on another port than the server of the test)
+void testAccessDefaultSettings();
+void testAccessPort();
+void testAccessClientsDirs();
+void testAccessClientsKey();
+void testAccessServerKeys();
+void testAccessAllowedDirs();
+void testAccessRights();
+void testAccessGracefulStop();
+void testAccessKillProcess();
 
 } // namespace test
 } // namespace bo

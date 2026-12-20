@@ -42,6 +42,7 @@ The binary is bo of the repository (bo.exe on windows) or the one named in the e
 """
 
 from contextlib import contextmanager
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -49,10 +50,12 @@ import shutil
 import subprocess
 import tempfile
 
-from .utils_bo_scenario import BO
+from .utils_bo_scenario import BO, body_of_block
 
 X25519_BEGIN = "-----BEGIN BO X25519 PUBLIC KEY-----"
 X25519_END = "-----END BO X25519 PUBLIC KEY-----"
+PEM_BEGIN = "-----BEGIN PUBLIC KEY-----"
+PEM_END = "-----END PUBLIC KEY-----"
 
 
 @contextmanager
@@ -70,13 +73,24 @@ def run_bo(home, *args, cwd=None):
     """'bo <args>' with BO_HOME = home (and in it, unless cwd is given)"""
     return subprocess.run(
         [BO, *args], cwd=str(cwd or home), env={**os.environ, "BO_HOME": str(home)},
-        input="", capture_output=True, text=True, encoding="utf-8", check=False,
+        input="", capture_output=True, text=True, encoding="utf-8", check=False, timeout=120,
     )
 
 
 def x25519_block(text):
     """The block of the public key of X25519 in the output of bo (the match, or None)"""
     return re.search(re.escape(X25519_BEGIN) + r"\n(.*?)\n" + re.escape(X25519_END), text, re.S)
+
+
+def pem_block(text):
+    """The block of the public key of openssl in the output of bo (the match, or None)"""
+    return re.search(re.escape(PEM_BEGIN) + r"\n(.*?)\n" + re.escape(PEM_END), text, re.S)
+
+
+def hash_of_key(public_key):
+    """The hash of a public key as bo prints it: the sha-256 of the DER form of the key (the
+    bytes its PEM block holds) — the way openssl computes it"""
+    return hashlib.sha256(body_of_block(public_key)).hexdigest()
 
 
 def fingerprints(text):

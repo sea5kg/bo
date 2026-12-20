@@ -211,16 +211,16 @@ What is not verified or not done yet:
 
 ## Tests
 
-The tests are written in C++ (`src/tests/`); `./build_simple.sh` runs them all through ctest.
-How to run one test, point the tests to another binary and check the windows build under
-Wine — see [docs/TESTS.md](docs/TESTS.md).
+The units and the conformance test of the protocol are written in C++ (`src/tests/`);
+`./build_simple.sh` runs them through ctest. How to run one test, point the tests to another
+binary and check the windows build under Wine — see [docs/TESTS.md](docs/TESTS.md).
 
-The tests of the commands are written in python (`libpm/tests/`: `test_scenario_*.py` start a
+The scenarios are written in python (`libpm/tests/`: `test_scenario_*.py` run `bo` against a
 server, `test_command_*.py` run `bo` alone, `test_scenario_wine.py` runs the windows build
 under Wine); one command runs them all:
 
 ```sh
-$ ./pm.py tests                        # everything: ten seconds, and eleven minutes more when wine is here
+$ ./pm.py tests                        # everything: a minute and a half, and four minutes more when wine is here
 $ ./pm.py tests pubkey                 # only the tests with 'pubkey' in the name
 $ ./pm.py tests wine                   # only the tests under wine
 ```

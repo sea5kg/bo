@@ -376,6 +376,7 @@ int main() {
   state.serverWorkDir = bo::test::pathJoin(state.testDir, "server_cwd");
   bo::makeDirs(state.targetDir);
   bo::makeDirs(state.serverWorkDir);
+  bo::makeDirs(state.serverHome); // the identity of the client of the test is made there by the start of the server
   bo::test::setEnvVar("BO_HOME", state.serverHome);
 
   bo::test::TestServer server;
@@ -392,8 +393,10 @@ int main() {
     bo::test::testTls(state);
     bo::test::testUnknownCommand(state);
     bo::test::testSnapshotErrors(state);
+    bo::test::testSnapshotRefused(state);
     bo::test::testActions(state);
     bo::test::testSkippedFile(state);
+    bo::test::testCorruptedUpload(state);
     bo::test::testUnicodePaths(state);
     bo::test::testFileErrors(state);
     bo::test::testFileMode(state);
@@ -409,6 +412,17 @@ int main() {
     bo::test::testTwoClients(state);
     bo::test::testServerAlive(state);
     bo::test::testClients(state);
+    // the settings of the server as the protocol sees them: every scenario starts a server of
+    // its own, on another port — the server of the test itself goes on
+    bo::test::testAccessDefaultSettings();
+    bo::test::testAccessPort();
+    bo::test::testAccessClientsDirs();
+    bo::test::testAccessClientsKey();
+    bo::test::testAccessServerKeys();
+    bo::test::testAccessAllowedDirs();
+    bo::test::testAccessRights();
+    bo::test::testAccessGracefulStop();
+    bo::test::testAccessKillProcess();
     bo::test::check(!bo::test::exists(bo::test::pathJoin(state.serverWorkDir, "test")),
                     "the server does not leave a 'test' file in its working directory");
   }

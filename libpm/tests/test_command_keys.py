@@ -47,8 +47,19 @@ import base64
 import hashlib
 import os
 import shutil
+import sys
 
-from ..utils_bo_commands import X25519_BEGIN, X25519_END, fingerprints, place, reason, run_bo, x25519_block
+from ..utils_bo_commands import (
+    X25519_BEGIN,
+    X25519_END,
+    fingerprints,
+    hash_of_key,
+    pem_block,
+    place,
+    reason,
+    run_bo,
+    x25519_block,
+)
 from ..utils_bo_scenario import run_all
 from ..utils_tests import PLATFORM
 
@@ -57,6 +68,7 @@ KIND = "bo:" + PLATFORM  # bo alone: there is no server
 
 # ---------------------------------------------------------------------
 # 'bo config pubkey': both keys of the machine
+
 
 def test_pubkey_prints_both_keys():
     """'bo config pubkey' makes both pairs of keys of the machine and prints both public keys
@@ -128,6 +140,7 @@ def test_pubkey_refuses_a_broken_private_key():
 # ---------------------------------------------------------------------
 # 'bo server init': the keys of the server for the own crypto
 
+
 def test_server_init_makes_the_keys_for_the_own_crypto():
     """'bo server init' makes the keys of the server, the pair of X25519 included; run again, it keeps everything"""
     with place("server") as settings:
@@ -184,4 +197,65 @@ def test_server_init_with_an_own_key_for_the_own_crypto():
 
 
 if __name__ == "__main__":
-    run_all(globals())
+    sys.exit(run_all(globals()))
+
+
+# ---------------------------------------------------------------------
+# the PEM key of openssl: what 'bo config pubkey' does with it
+
+
+def test_pubkey_makes_a_lost_pem_key_again():
+    """A lost id.pub is written from the private key again; 'bo config pubkey' works when the
+    identity exists already (it crashed once: the TLS library was not loaded in that path)"""
+    with place("pubkey") as home:
+        first = run_bo(home, "config", "pubkey")
+        block = pem_block(first.stdout)
+        assert first.returncode == 0 and block, first.stdout + first.stderr
+        again = run_bo(home, "config", "pubkey")
+        assert again.returncode == 0 and block.group(0) in again.stdout, again.stdout + again.stderr
+        (home / "id.pub").unlink()
+        restored = run_bo(home, "config", "pubkey")
+        assert restored.returncode == 0 and block.group(0) in restored.stdout, restored.stdout + restored.stderr
+        assert (home / "id.pub").is_file()
+
+
+def test_the_hash_of_the_key_is_sha256_of_its_der():
+    """'Public key sha256:' of the PEM key is the sha-256 of the DER form of the key — what
+    openssl computes for it"""
+    with place("pubkey") as home:
+        result = run_bo(home, "config", "pubkey")
+        printed = fingerprints(result.stdout)
+        reference = hash_of_key((home / "id.pub").read_text(encoding="utf-8"))
+        assert printed and printed[0] == reference, printed  # the key of openssl is the first one
+
+
+def test_the_files_of_the_keys_and_their_modes():
+    """A machine has id.key, id.crt, id.pub and the pair of X25519; a server has server.key,
+    server.crt, server.pub and its pair; the private keys are for the owner only"""
+    with place("keys") as home, place("keys") as settings:
+        run_bo(home, "config", "pubkey")
+        run_bo(settings, "server", "init", "--config-dir", settings)
+        for directory, stem in ((home, "id"), (settings, "server")):
+            names = sorted(path.name for path in directory.iterdir() if path.name.startswith(stem))
+            expected = [stem + ".key", stem + ".crt", stem + ".pub", stem + "-x25519.key", stem + "-x25519.pub"]
+            assert names == sorted(expected), names
+            if os.name != "nt":
+                for private in (stem + ".key", stem + "-x25519.key"):
+                    mode = (directory / private).stat().st_mode & 0o777
+                    assert mode == 0o600, f"{private} is not for the owner only: {mode:o}"
+
+
+def test_server_init_makes_the_settings_again_and_keeps_the_keys():
+    """The settings of the server are lost and its keys are there: 'bo server init' makes the
+    settings and the clients directory again, and keeps the keys"""
+    with place("server") as settings:
+        made = run_bo(settings, "server", "init", "--config-dir", settings)
+        assert made.returncode == 0, made.stdout + made.stderr
+        key = (settings / "server.key").read_bytes()
+        (settings / "bo-server.yml").unlink()
+        shutil.rmtree(settings / "clients")
+        again = run_bo(settings, "server", "init", "--config-dir", settings)
+        assert again.returncode == 0 and (settings / "bo-server.yml").is_file(), again.stdout + again.stderr
+        assert (settings / "clients").is_dir() and (settings / "server.key").read_bytes() == key, (
+            again.stdout + again.stderr
+        )

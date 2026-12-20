@@ -6,7 +6,6 @@
 - Prepare switcher for implement binary protocol (for example: PROTO_BIN and then send binary command and receive binary answer).
 - Add optional bo-config.yml to root of repository (need design of 'bo config init .').
 - Add new command to client 'bo remote diff' (to be done another way)
-- split unit-tests and smoke-tests
 - The local commands of the stacks ('local: ...' of 'bo config command') start through
   `std::system` (src/main.cpp) — a narrow call: on windows a command with non-ASCII letters
   works only thanks to the manifest of bo.exe. Start them the way the remote commands are

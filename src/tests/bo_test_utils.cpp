@@ -313,6 +313,10 @@ std::string prepareTestDir(const std::string &name) {
   return dir;
 }
 
+std::string unitsDir(const std::string &name) {
+  return prepareTestDir(pathJoin("test_bo_units", name));
+}
+
 void setEnvVar(const std::string &name, const std::string &value) {
 #ifdef _WIN32
   _putenv_s(name.c_str(), value.c_str());

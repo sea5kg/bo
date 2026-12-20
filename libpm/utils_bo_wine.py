@@ -38,10 +38,14 @@
 
 
 """ The windows build of bo under wine (linux): the archive bo-win-<version>.zip unpacked, and
-a wine prefix of its own. The prefix (about 1.2 GB) and the logs live in a directory of its own
-in the temporary directory of the system, or in BO_WINE_CHECK_DIR; the prefix is made anew for
-every run and removed when the tests are over (where the temporary directory is tmpfs it would
-keep 1.2 GB of the RAM between the runs otherwise). BO_WINE_CHECK_KEEP=1 keeps everything.
+a wine prefix of its own. What runs under wine: the suites of C++ with the windows server
+(SUITES), the files of scenarios of python with it (SCENARIOS, the client is bo of this
+machine), and the windows client with the windows server on paths with non-ascii letters.
+
+The prefix (about 1.2 GB) and the logs live in a directory of its own in the temporary
+directory of the system, or in BO_WINE_CHECK_DIR; the prefix is made anew for every run and
+removed when the tests are over (where the temporary directory is tmpfs it would keep 1.2 GB
+of the RAM between the runs otherwise). BO_WINE_CHECK_KEEP=1 keeps everything.
 
 When there is no wine here, or no windows archive (./pm.py build --win makes it), the tests
 are skipped: SkipTest says why.
@@ -58,6 +62,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 from unittest import SkipTest
@@ -66,7 +71,31 @@ import zipfile
 from .utils_bo_scenario import ROOT, quoted
 
 PORT = 4319  # of the suites and of the windows server: the tests run one after another
-SUITES = ["test_bo_sync", "test_bo_remote", "test_bo_tls", "test_bo_server", "test_bo_protocol"]
+SUITES = ["test_bo_protocol"]
+# The files of scenarios of libpm/tests that run with the windows server too: each one is started
+# as a program, with BO_SERVER naming the server under wine (the client is bo of this machine).
+# The scenarios that were suites of C++ come here as they move to python
+SCENARIOS = [
+    "test_scenario_client_cache",
+    "test_scenario_cli",
+    "test_scenario_diff",
+    "test_scenario_ignore",
+    "test_scenario_remote",
+    "test_scenario_server",
+    "test_scenario_server_cache",
+    "test_scenario_sync",
+    "test_scenario_sync_back",
+    "test_scenario_trust",
+]
+# The scenarios that are known to fail with a windows server under wine: cmd.exe has no pipes
+# of a shell and quotes its own way, and the paths it prints are windows ones
+SCENARIOS_KNOWN_UNDER_WINE = (
+    "test_remote_run_arguments_and_output",
+    "test_remote_run_in_background",
+    "test_remote_ps_running",
+)
+# the checks of the suites of C++ that are known to fail under wine (the docstring of the module
+# says why)
 KNOWN_UNDER_WINE = (
     'remote run |remote command works|output line is not truncated|bo remote run -b. returns at once'
     '|bo remote run -b. without -o|bo remote run -b.: the command was still running'
@@ -399,10 +428,11 @@ class WineBuild:
     # the suites with the windows server
 
     def suites(self, own_crypto):
-        """ The suites of C++ with the windows server under wine, the client is bo of this
-        machine (BO_TEST_CLIENT, BO_TEST_SERVER); own_crypto: BO_TEST_TLS_IMPL=self-crypto makes
-        them run over the own crypto of bo instead of TLS. Returns the problems: a check that
-        failed and is not known to fail under wine, a suite that exited with a code """
+        """ The suites of C++ and the files of scenarios with the windows server under wine, the
+        client is bo of this machine (BO_TEST_CLIENT and BO_TEST_SERVER for the suites, BO_SERVER
+        for the scenarios); own_crypto: BO_TEST_TLS_IMPL=self-crypto makes them run over the own
+        crypto of bo instead of TLS. Returns the problems: a check that failed and is not known
+        to fail under wine, a run that exited with a code """
         tests_dir = Path(os.environ.get("BO_TEST_TESTS_DIR") or ROOT / "tmp" / "release" / "tests")
         if not all(os.access(tests_dir / name, os.X_OK) for name in SUITES):
             raise SkipTest(f"the tests of C++ are not built in {tests_dir} (./build_simple.sh builds them)")
@@ -414,18 +444,26 @@ class WineBuild:
         problems = []
         for name in SUITES:
             problems += self._suite(name, tests_dir, extra_env, own_crypto)
+        for name in SCENARIOS:
+            problems += self._scenarios(name, own_crypto)
         return problems
 
-    def _suite(self, name, tests_dir, extra_env, own_crypto):
-        """ One suite: its line for the one who runs the tests, and its problems. A suite that
-        does not end (900 seconds) is killed, and wine is started anew for the next test """
-        log = ("own-crypto-" if own_crypto else "") + name + ".log"
+    def _logged(self, command, log, extra_env):
+        """ A test run with what it printed in the file 'log': the exit code and the lines of
+        the file. One that does not end (900 seconds) is killed, and wine is started anew for
+        the next test """
         try:
-            code = self.run_to_log([str(tests_dir / name)], log, timeout=900, cwd=ROOT, extra_env=extra_env)
+            code = self.run_to_log(command, log, timeout=900, cwd=ROOT, extra_env=extra_env)
             lines = (self.work / log).read_text(encoding="utf-8", errors="replace").splitlines()
         except BaseException:
             self.reset()
             raise
+        return code, lines
+
+    def _suite(self, name, tests_dir, extra_env, own_crypto):
+        """ One suite of C++: its line for the one who runs the tests, and its problems """
+        log = ("own-crypto-" if own_crypto else "") + name + ".log"
+        code, lines = self._logged([str(tests_dir / name)], log, extra_env)
         failed = [line[5:].strip() for line in lines if line.startswith("FAIL")]
         known = [line for line in failed if re.search(KNOWN_UNDER_WINE, line)]
         passed = sum(1 for line in lines if line.startswith("OK"))
@@ -435,6 +473,23 @@ class WineBuild:
             problems.append(f"{name} exited with the code {code}")
         if not self.free_port():
             problems.append(f"something still listens on the port {PORT} after {name}")
+        return problems
+
+    def _scenarios(self, name, own_crypto):
+        """ One file of scenarios of libpm/tests with the windows server under wine: its line
+        for the one who runs the tests, and its problems """
+        log = ("own-crypto-" if own_crypto else "") + name + ".log"
+        extra_env = {
+            "BO_SERVER": "wine " + str(self.bo_exe),
+            "BO_TEST_TLS_IMPL": "self-crypto" if own_crypto else "openssl",
+        }
+        code, lines = self._logged([sys.executable, "-m", "libpm.tests." + name], log, extra_env)
+        failed = [line[5:].strip() for line in lines if line.startswith("FAIL")]
+        known = [line for line in failed if line in SCENARIOS_KNOWN_UNDER_WINE]
+        say(f"{name}: {sum(1 for line in lines if line.startswith('OK'))} OK, {len(known)} known under wine")
+        problems = [name + ": " + line[:150] for line in failed if line not in known]
+        if code != 0 and not failed:
+            problems.append(f"{name} exited with the code {code}")
         return problems
 
     # ---------------------------------------------------------------------

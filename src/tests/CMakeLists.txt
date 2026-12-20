@@ -4,12 +4,15 @@
 # are linked into the tests; the applications under test are separate processes.
 #
 #   test_bo_protocol   the conformance test of the protocol (docs/PROTOCOL.md), a raw socket
-#   test_bo_sync       the end-to-end test of 'bo sync': the file trees have to match
-#   test_bo_remote     remote commands, error handling and the CLI
-#   test_bo_tls        TLS, the fingerprint pinning, the trust question, mutual authentication
-#   test_bo_server     the settings of the server: bo-server.yml, 'bo server init', --config-dir
-#   test_bo_self_crypto  the own crypto of bo (SHA-256, HMAC, HKDF, X25519, the Noise handshake):
-#                       a unit test without the server
+#   test_bo_units_*     the units of bo without the server, an executable for a group: the cache
+#                       of the files of the server, its base, the cache of the client, its base,
+#                       the patterns of 'bo ignore', the rights of the settings, the processes
+#   test_bo_self_crypto  the own crypto of bo (SHA-256, HMAC, HKDF, X25519, the Noise handshake)
+#
+# What a suite needs to run is the label of it in ctest: 'unit' (no server is started:
+# test_bo_units_*, test_bo_self_crypto) and 'conformance' (test_bo_protocol speaks to the server
+# through a raw socket). For example, the fast ones: ctest -L unit. The scenarios — bo against
+# a server — are the tests in python (libpm/tests, ./pm.py tests)
 
 # The own crypto of bo ('tls-impl: self-crypto'): behind Socket::startTls, so every test that
 # links the socket links it too; test_bo_self_crypto tests it as a whole
@@ -43,31 +46,64 @@ add_executable(test_bo_protocol
     test_bo_protocol.cpp
     test_bo_protocol_commands.cpp
     test_bo_protocol_tls.cpp
+    test_bo_protocol_server.cpp
     ${BO_TEST_HELPERS}
     ${BO_TEST_BO_SOURCES}
 )
-add_executable(test_bo_sync test_bo_sync.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
 # The cache of the files of the server and the cache of the client are SQLite databases: the
-# tests of them work with the bases through the classes themselves — both are on the wrapper
-# of sea5kg (bo_server_database, bo_client_database)
+# units work with the bases through the classes themselves — both are on the wrapper of
+# sea5kg (bo_server_database, bo_client_database)
 set(BO_TEST_WRAPPER "${CMAKE_CURRENT_SOURCE_DIR}/../../src.wsjcpp/sea5kg_sqlite3_wrapper/sea5kg_sqlite3_wrapper.cpp")
 set(BO_TEST_CACHE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/server/bo_server_cache_files.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/server/bo_server_database.cpp"
     ${BO_TEST_WRAPPER}
 )
-add_executable(test_bo_remote test_bo_remote.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES} ${BO_TEST_CACHE_SOURCES}
+# The units of bo without the server: the classes themselves, no 'bo' is started. An
+# executable for a group of them — a file test_bo_units_<group>.cpp with its own main() — so
+# that ctest shows every group apart: the cache of the files of the server, its base, the cache
+# of the client, its base, the patterns of 'bo ignore', the rights, the processes. What they all
+# are made of is compiled once, as an object library
+set(BO_TEST_UNITS
+    test_bo_units_cache_server
+    test_bo_units_base_server
+    test_bo_units_cache_client
+    test_bo_units_base_client
+    test_bo_units_ignore
+    test_bo_units_rights
+    test_bo_units_processes
+)
+add_library(bo_test_units_objects OBJECT
+    bo_test_utils.cpp
+    ${BO_TEST_BO_SOURCES}
+    ${BO_TEST_CACHE_SOURCES}
+    "${CMAKE_CURRENT_SOURCE_DIR}/../bo/server/bo_server_config.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/client/bo_client_files_cache.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/../bo/client/bo_client_database.cpp"
 )
-add_executable(test_bo_tls test_bo_tls.cpp ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES})
-# the test of the settings uses the configuration of the server itself and its cache of the
-# files (that one is an SQLite database)
-add_executable(test_bo_server test_bo_server.cpp "${CMAKE_CURRENT_SOURCE_DIR}/../bo/server/bo_server_config.cpp"
-    ${BO_TEST_HELPERS} ${BO_TEST_BO_SOURCES} ${BO_TEST_CACHE_SOURCES}
+target_include_directories(bo_test_units_objects PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/.." "${PROJECT_SOURCE_DIR}/src/third_party/sqlite3/src"
 )
+target_compile_definitions(bo_test_units_objects PRIVATE BO_TEST_BINARY_DIR="${CMAKE_BINARY_DIR}")
 
-foreach(BO_TEST_TARGET test_bo_protocol test_bo_sync test_bo_remote test_bo_tls test_bo_server)
+# the units are made of the object library and the file of their group; the base of the cache of
+# the files is SQLite, linked statically
+foreach(BO_TEST_UNIT ${BO_TEST_UNITS})
+    add_executable(${BO_TEST_UNIT} ${BO_TEST_UNIT}.cpp $<TARGET_OBJECTS:bo_test_units_objects>)
+    target_include_directories(${BO_TEST_UNIT} PRIVATE "${PROJECT_SOURCE_DIR}/src/third_party/sqlite3/src")
+    target_link_libraries(${BO_TEST_UNIT} sqlite3-static ${CMAKE_DL_LIBS})
+endforeach()
+
+# what every executable of the tests gets: the include directory of bo, where the built bo is
+# (for the tests that run it), the output directory, and the test in ctest with its label —
+# 'unit' for the units (no server is started), 'conformance' for test_bo_protocol (it speaks to
+# the server through a raw socket)
+foreach(BO_TEST_TARGET ${BO_TEST_UNITS} test_bo_protocol)
+    if(BO_TEST_TARGET STREQUAL "test_bo_protocol")
+        set(BO_TEST_LABEL conformance)
+    else()
+        set(BO_TEST_LABEL unit)
+    endif()
     target_include_directories(${BO_TEST_TARGET} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/..")
     target_compile_definitions(${BO_TEST_TARGET} PRIVATE
         BO_TEST_BINARY="$<TARGET_FILE:bo>"
@@ -84,6 +120,7 @@ foreach(BO_TEST_TARGET test_bo_protocol test_bo_sync test_bo_remote test_bo_tls 
     add_test(NAME ${BO_TEST_TARGET} COMMAND ${BO_TEST_TARGET})
     set_tests_properties(${BO_TEST_TARGET} PROPERTIES
         ENVIRONMENT "BO_TEST_CLIENT=$<TARGET_FILE:bo>;BO_TEST_SERVER=$<TARGET_FILE:bo>"
+        LABELS ${BO_TEST_LABEL}
     )
 endforeach()
 
@@ -105,9 +142,5 @@ if(WIN32)
 endif()
 set_target_properties(test_bo_self_crypto PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tests")
 add_test(NAME test_bo_self_crypto COMMAND test_bo_self_crypto)
+set_tests_properties(test_bo_self_crypto PROPERTIES LABELS unit)
 
-# the base of the cache of the files
-foreach(BO_TEST_TARGET test_bo_server test_bo_remote)
-    target_include_directories(${BO_TEST_TARGET} PRIVATE "${PROJECT_SOURCE_DIR}/src/third_party/sqlite3/src")
-    target_link_libraries(${BO_TEST_TARGET} sqlite3-static ${CMAKE_DL_LIBS})
-endforeach()

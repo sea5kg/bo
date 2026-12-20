@@ -6,8 +6,10 @@ Guidance for AI coding agents working in this repository.
 
 - Before every commit: `./pm.py check` has to pass (CI runs it too) — the license header at
   the top of the sources and scripts, and the version of `VERSION` everywhere a version is
-  named (`README.md`, `src/`, `docs/`, `tests/`, `build_simple.sh`): no other version there,
-  not even in a comment.
+  named (`README.md`, `src/`, `libpm/`, `docs/`, `build_simple.sh`): no other version there,
+  not even in a comment. For python also `./pm.py py-check` (pep8 and pylint of `libpm`, with
+  the tests; CI runs it too): a new file of python starts with the same license header as its
+  neighbours too.
 - After a task is completed: commit and push to `origin dev` (explicitly allowed by the maintainer).
 - Before starting a new task and before pushing: `git fetch origin`; if the remote moved,
   `git rebase origin/dev`. Never force-push.
@@ -40,7 +42,10 @@ Guidance for AI coding agents working in this repository.
   arguments: only the tests with one of them in the name): the package `libpm/tests/`, a file
   `test_*.py` there is a module of tests. They are not in ctest. A new test with the server goes
   into a file `test_scenario_<what>.py` (the helpers: `libpm/utils_bo_scenario.py`), a new one
-  without the server into `test_command_<what>.py` (`libpm/utils_bo_commands.py`).
+  without the server into `test_command_<what>.py` (`libpm/utils_bo_commands.py`). The scenario
+  A file of scenarios runs with the windows server under wine too when it is in `SCENARIOS`
+  of `libpm/utils_bo_wine.py` (the environment `BO_SERVER` names the server of a scenario; a
+  test cmd.exe can not do goes into `SCENARIOS_KNOWN_UNDER_WINE`).
 - The tests under wine (`libpm/tests/test_scenario_wine.py`, about eleven minutes) are a part of
   `./pm.py tests`: the suites with the windows server and the windows client with the windows
   server on non-ASCII paths, over TLS and over the own crypto. They need wine, the windows archive
@@ -50,13 +55,22 @@ Guidance for AI coding agents working in this repository.
   a new file of tests says it in its `KIND` (and `CRYPTO`), a test of another kind in the same
   file is marked with `kind()` (`libpm/utils_tests.py`); a test that can not run where it is
   raises `unittest.SkipTest` with the reason.
-- `test_bo_self_crypto` is a unit test without the server (the own crypto of bo: `src/bo/crypto/`,
-  Monocypher in `src/third_party/monocypher/`, the notes are in `misc/self_crypto.md`). The new
-  tests of that crypto go there, not into the tests with the server.
+- The tests of C++ that start no server are `test_bo_self_crypto` (the own crypto of bo:
+  `src/bo/crypto/`, Monocypher in `src/third_party/monocypher/`, the notes are in
+  `misc/self_crypto.md`) and the units `test_bo_units_<group>` — the label `unit` in ctest
+  (`ctest -L unit -j4`); `test_bo_protocol` is `conformance`.
+- The units are an executable for a group, a file `test_bo_units_<group>.cpp` with its own
+  `main()`: `cache_server`, `base_server`, `cache_client`, `base_client`, `ignore`, `rights`,
+  `processes`. A new test that needs neither the server nor bo goes into the file of its group;
+  a new group is a new file, added to `BO_TEST_UNITS` in `src/tests/CMakeLists.txt`. A new test
+  of the crypto goes into `test_bo_self_crypto`; a new test of the server's settings through the
+  raw socket goes into `test_bo_protocol_server.cpp` (a server of its own on ACCESS_PORT); a
+  scenario with `bo` against the server goes to python.
 - `BO_TEST_TLS_IMPL=self-crypto` in the environment runs ctest and `./pm.py tests`
   over the own crypto of bo (`tls-impl: self-crypto`) instead of TLS, with the same counts: run it
   after a change in `src/bo/crypto/`, `src/bo/bo_self_crypto.*` or in `src/tests/`.
 - `./pm.py check` - the license headers and the version in the files (a new file in `src/`,
   a script or a `CMakeLists.txt` starts with the same license header as its neighbours).
-- CI (`.github/workflows/ci.yml`): `./pm.py check`, then a fresh `cmake` build in `build/`
-  and ctest, once over TLS and once with `BO_TEST_TLS_IMPL=self-crypto`.
+- CI (`.github/workflows/ci.yml`): `./pm.py check`, `./pm.py py-check`, then a fresh `cmake`
+  build in `build/` and ctest, once over TLS and once with `BO_TEST_TLS_IMPL=self-crypto`, and
+  `./pm.py tests` (the tests under wine are skipped there: no wine, no windows archive).
