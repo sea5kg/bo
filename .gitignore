@@ -178,6 +178,7 @@ cython_debug/
 /.wsjcpp
 /bo-win-*.zip
 /bo-mac-*.zip
+/docker-bo
 
 # the cache of the files of the server: made by bo server in its config directory
 bo-server-cache-files.sqlite

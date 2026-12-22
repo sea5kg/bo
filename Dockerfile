@@ -1,7 +1,8 @@
 # ==========================================
 # Stage 1: Cross-platform build on Debian 11
 # ==========================================
-FROM debian:11-slim AS builder
+# FROM debian:11-slim AS builder
+FROM debian:12-slim AS builder
 
 ARG ZIG_VERSION=0.17.1
 
@@ -37,7 +38,7 @@ RUN test -f /src/VERSION && BO_VER=$(tr -d '[:space:]' < /src/VERSION | sed 's/^
     && cmake --build build -j$(nproc) \
     # Pack Linux release archive (matching bo-win / bo-mac structure)
     && mkdir -p /tmp/linux-pkg \
-    && cp build/bo /tmp/linux-pkg/bo \
+    && cp bo /tmp/linux-pkg/bo \
     && cp README.md /tmp/linux-pkg/ \
     && (cp LICENSE /tmp/linux-pkg/ || true) \
     && (cd /tmp/linux-pkg && zip -q -r "/dist/bo-linux-v${BO_VER}.zip" .) \
@@ -60,7 +61,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     openssl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=builder /src/build/bo /usr/local/bin/bo
+COPY --from=builder /src/bo /usr/local/bin/bo
 COPY --from=builder /dist/ /opt/bo-releases/
 
 RUN mkdir -p /etc/bo-server /var/bo-projects /export

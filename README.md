@@ -1,6 +1,6 @@
 # bo
 
-[![bo Verison](https://img.shields.io/badge/bo-v0.2.2-yellow.svg)](https://github.com/sea5kg/bo) [![bo ProgrammingLanguage](https://img.shields.io/badge/ProgrammingLanguage-c++-yellow.svg)](https://github.com/sea5kg/bo) [![Github Stars](https://img.shields.io/github/stars/sea5kg/bo.svg?label=github%20%E2%98%85)](https://github.com/sea5kg/bo/) [![Github Stars](https://img.shields.io/github/contributors/sea5kg/bo.svg)](https://github.com/sea5kg/bo/) [![Github Forks](https://img.shields.io/github/forks/sea5kg/bo.svg?label=github%20forks)](https://github.com/sea5kg/bo/)
+[![bo Verison](https://img.shields.io/badge/bo-v0.2.2-yellow.svg)](https://github.com/sea5kg/bo) [![bo ProgrammingLanguage](https://img.shields.io/badge/ProgrammingLanguage-c++-yellow.svg)](https://github.com/sea5kg/bo) [![Docker Pulls](https://img.shields.io/docker/pulls/sea5kg/bo.svg)](https://hub.docker.com/r/sea5kg/bo/)  [![Github Stars](https://img.shields.io/github/stars/sea5kg/bo.svg?label=github%20%E2%98%85)](https://github.com/sea5kg/bo/) [![Github Stars](https://img.shields.io/github/contributors/sea5kg/bo.svg)](https://github.com/sea5kg/bo/) [![Github Forks](https://img.shields.io/github/forks/sea5kg/bo.svg?label=github%20forks)](https://github.com/sea5kg/bo/)
 
 Utility for sync files (like rsync) and run build on remote server (or Virtual Machine in local network)
 
@@ -72,32 +72,32 @@ Documentation:
 ## Docker
 
 ```
-$ docker build -t bo-server:v0.2.2 .
+$ docker build -t bo:v0.2.2 .
 ```
 
 Run from command line:
 ```
-docker run \
+docker run --rm \
   --name bo-server \
   -p 4319:4319 \
-  -v $(pwd)/export:/export \
-  -v $(pwd)/bo-config:/etc/bo-server \
-  -v $(pwd)/bo-projects:/var/bo-projects \
-  bo-server:v0.2.2
+  -v $(pwd)/docker-bo/export:/export \
+  -v $(pwd)/docker-bo/config:/etc/bo-server \
+  -v $(pwd)/docker-bo/projects:/var/bo-projects \
+  bo:v0.2.2
 ```
 
 docker-compose.yml:
 ```
 services:
-  bo-server:
+  bo:
     image: sea5kg/bo:v0.2.2
     restart: unless-stopped
     ports:
       - "4319:4319"
     volumes:
-      - ./export:/export
-      - ./bo-config:/etc/bo-server
-      - ./bo-projects:/var/bo-projects
+      - ./docker-bo/export:/export
+      - ./docker-bo/config:/etc/bo-server
+      - ./docker-bo/projects:/var/bo-projects
 ```
 
 `/export` gets the archives of the client for every platform (`bo-<platform>-v<version>.zip`) and an

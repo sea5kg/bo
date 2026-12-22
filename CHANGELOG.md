@@ -2,6 +2,10 @@
 
 ## [v0.2.2] - (2026 Dec 22)
 
+### Packaging & Distribution
+
+- Pre-built Docker images & Linux binaries: Ready-to-use Docker images and pre-compiled Linux binaries are now provided with the release, eliminating the need to compile from source.
+
 ### Cryptography & Security
 
 - Native crypto stack (self-crypto): Vendored Monocypher 4.0.3 (X25519, ChaCha20-Poly1305) and implemented the Noise_XX_25519_ChaChaPoly_SHA256 handshake. Works end-to-end via tls-impl: self-crypto on the server and tls_impl on the client (openssl remains the default).
