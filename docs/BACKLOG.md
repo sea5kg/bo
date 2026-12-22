@@ -1,6 +1,6 @@
 # Backlog
 
-## [v0.2.2]
+## [v0.2.3]
 
 - Linux static build binaries (like for download and run)
 - Prepare switcher for implement binary protocol (for example: PROTO_BIN and then send binary command and receive binary answer).
