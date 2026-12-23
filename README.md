@@ -1,6 +1,6 @@
 # bo
 
-[![bo Verison](https://img.shields.io/badge/bo-v0.2.2-yellow.svg)](https://github.com/sea5kg/bo) [![bo ProgrammingLanguage](https://img.shields.io/badge/ProgrammingLanguage-c++-yellow.svg)](https://github.com/sea5kg/bo) [![Docker Pulls](https://img.shields.io/docker/pulls/sea5kg/bo.svg)](https://hub.docker.com/r/sea5kg/bo/)  [![Github Stars](https://img.shields.io/github/stars/sea5kg/bo.svg?label=github%20%E2%98%85)](https://github.com/sea5kg/bo/) [![Github Stars](https://img.shields.io/github/contributors/sea5kg/bo.svg)](https://github.com/sea5kg/bo/) [![Github Forks](https://img.shields.io/github/forks/sea5kg/bo.svg?label=github%20forks)](https://github.com/sea5kg/bo/)
+[![bo Verison](https://img.shields.io/badge/bo-v0.2.3-yellow.svg)](https://github.com/sea5kg/bo) [![bo ProgrammingLanguage](https://img.shields.io/badge/ProgrammingLanguage-c++-yellow.svg)](https://github.com/sea5kg/bo) [![Docker Pulls](https://img.shields.io/docker/pulls/sea5kg/bo.svg)](https://hub.docker.com/r/sea5kg/bo/)  [![Github Stars](https://img.shields.io/github/stars/sea5kg/bo.svg?label=github%20%E2%98%85)](https://github.com/sea5kg/bo/) [![Github Stars](https://img.shields.io/github/contributors/sea5kg/bo.svg)](https://github.com/sea5kg/bo/) [![Github Forks](https://img.shields.io/github/forks/sea5kg/bo.svg?label=github%20forks)](https://github.com/sea5kg/bo/)
 
 Utility for sync files (like rsync) and run build on remote server (or Virtual Machine in local network)
 
@@ -15,7 +15,7 @@ Setting up remote builds usually means gluing together `rsync`, `ssh`, and shell
 
 ```
 $ bo help
-Welcome to bo (v0.2.2)!
+Welcome to bo (v0.2.3)!
 Utility for sync files (like rsync) and run build on remote server (or Virtual Machine in local network)
 
 Usage:
@@ -72,7 +72,7 @@ Documentation:
 ## Docker
 
 ```
-$ docker build -t sea5kg/bo:v0.2.2 .
+$ docker build -t sea5kg/bo:v0.2.3 .
 ```
 
 Run from command line:
@@ -83,14 +83,14 @@ docker run --rm \
   -v $(pwd)/docker-bo/export:/export \
   -v $(pwd)/docker-bo/config:/etc/bo-server \
   -v $(pwd)/docker-bo/projects:/var/bo-projects \
-  sea5kg/bo:v0.2.2
+  sea5kg/bo:v0.2.3
 ```
 
 docker-compose.yml:
 ```
 services:
   bo:
-    image: sea5kg/bo:v0.2.2
+    image: sea5kg/bo:v0.2.3
     restart: unless-stopped
     ports:
       - "4319:4319"
@@ -145,7 +145,7 @@ packed into `bo-win-<version>.zip` in the root of the repository. Without the cr
 the build is skipped with a hint:
 
 ```text
-bo-win-v0.2.2.zip
+bo-win-v0.2.3.zip
   bo.exe                   needs only the system DLLs of windows
   libssl-3-x64.dll         OpenSSL, needed for TLS only: keep them next to bo.exe
   libcrypto-3-x64.dll
@@ -227,9 +227,9 @@ with zstd: python 3.14 or newer unpacks it itself, otherwise the module `zstanda
 program `zstd` is needed. When the libraries can not be had, the archives are not made.
 
 ```text
-bo-mac-arm64-v0.2.2.zip         Apple silicon; bo-mac-x86_64-v0.2.2.zip is for Intel
-  bo                       the program (not signed: macOS may ask before the first start)
-  libssl.3.dylib           OpenSSL, needed for TLS only: keep them next to bo
+  bo-mac-arm64-v0.2.3.zip         Apple silicon; bo-mac-x86_64-v0.2.3.zip is for Intel
+  bo                              the program (not signed: macOS may ask before the first start)
+  libssl.3.dylib                  OpenSSL, needed for TLS only: keep them next to bo
   libcrypto.3.dylib
   README.txt, LICENSE.txt, LICENSE-openssl.txt
 ```
@@ -574,7 +574,7 @@ On host machine init new target for directory:
 ```
 $ cd your-project.git
 $ bo config init
-Welcome to bo (v0.2.2)!
+Welcome to bo (v0.2.3)!
 Utility for sync files (like rsync) and run build on remote server (or Virtual Machine in local network)
 
 Server: 192.168.5.30

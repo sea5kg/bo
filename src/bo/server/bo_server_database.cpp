@@ -1,6 +1,6 @@
 /**********************************************************************************
  *
- * bo v0.2.2
+ * bo v0.2.3
  *
  * ______
  * ___  /_______    ____________  _______________
@@ -51,7 +51,7 @@ namespace {
 // does every commit make the disk flush the base? (server_database::setFsyncOfCommits)
 bool g_fsync_of_commits = true;
 
-// The columns the tables had before the wrapper came (the server of v0.2.2): a table 'files'
+// The columns the tables had before the wrapper came (the server of version 0.2.1): a table 'files'
 // or 'targets' without them is a base of another program
 const char *FILE_COLUMNS[] = {"target_dir", "path", "md5", "size", "updated_at", "client"};
 const char *TARGET_COLUMNS[] = {"target_dir", "scanned_at"};

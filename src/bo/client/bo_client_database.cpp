@@ -1,6 +1,6 @@
 /**********************************************************************************
  *
- * bo v0.2.2
+ * bo v0.2.3
  *
  * ______
  * ___  /_______    ____________  _______________
@@ -67,7 +67,7 @@ CLASS_DATABASE_UPDATE_END()
 
 // 'required_sync' becomes a number (0 — none, 1 — update, 2 — remove), so the table is made
 // anew. A table 'files' without our columns is a base of another program: it is refused.
-// The strings are the ones of the client of v0.2.2 before the wrapper came
+// The strings are the ones of the client of version 0.2.1 before the wrapper came
 CLASS_DATABASE_UPDATE_BEGIN(client_database, v001, v002, "required_sync as a number") {
   std::string error_of_count;
   long long columns = 0;
