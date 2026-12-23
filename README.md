@@ -72,7 +72,7 @@ Documentation:
 ## Docker
 
 ```
-$ docker build -t bo:v0.2.2 .
+$ docker build -t sea5kg/bo:v0.2.2 .
 ```
 
 Run from command line:
@@ -83,7 +83,7 @@ docker run --rm \
   -v $(pwd)/docker-bo/export:/export \
   -v $(pwd)/docker-bo/config:/etc/bo-server \
   -v $(pwd)/docker-bo/projects:/var/bo-projects \
-  bo:v0.2.2
+  sea5kg/bo:v0.2.2
 ```
 
 docker-compose.yml:
